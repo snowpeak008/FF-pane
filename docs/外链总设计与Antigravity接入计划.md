@@ -192,4 +192,5 @@ Tony 的设想：在 Antigravity 开一个专用对话，FF-pane 写好命令，
 
 - **自动检测不到**：Tony 的 App 装在 `F:\workwork\Codesoftware\Antigravity`，注册表卸载项里没有它，也不在常见目录。所以自动检测给出「当前设备未安装」。这正是需要手动配路径的情形。
 - **手动配了 `F:\workwork\Codesoftware\Antigravity` 后**：检测到 `Antigravity.exe`，来源 `configured`。
-- 界面（设置 → 工具 → 外链）还没在真窗口里点过，下一步由 Tony 或我用 e2e 验。
+- **界面真窗口验证（2026-11-30，e2e `tests/e2e/external-links.spec.ts`，2 条通过）**：真起 Electron，设置 → 工具 → 外链，用临时目录里的假 `Antigravity.exe`：路径里没有主程序时被拒绝且状态不变；填目录后显示「已检测到」；离开再回来配置还在；清除后回到自动找；配过的路径后来被删，显示「路径无效」。e2e 用自己的临时数据根，没有动 Tony 真实的登记表，也没有启动真实的 Antigravity。
+- 还没验：安装版里的实际界面观感（要等出新安装包）；Tony 真机上手动配 `F:\workwork\Codesoftware\Antigravity` 的点按钮流程（逻辑已用真实路径验过，见上）。
