@@ -22,6 +22,7 @@ import {
   startMainWatchdog,
   watchWindowResponsiveness,
 } from "./diagnostics";
+import { createExternalLinksHandlers } from "./external-links/links-main";
 import { createGeminiAccountHandlers } from "./gemini-account";
 import { createKnowledgeHandlers } from "./knowledge";
 import type { MemoryIndexService } from "./memory-index";
@@ -339,6 +340,11 @@ async function bootstrap(): Promise<void> {
   } else {
     console.log("[user-mods] 开发构建或自动化测试：不自动更新用户的 agy 插件");
   }
+  // 外链（计划 外链总设计与Antigravity接入计划.md 第一期）：认出外部软件装在哪、记用户配的路径。只读，不连接。
+  registerInvokeHandlers(
+    ipcMain,
+    createExternalLinksHandlers({ globalRoot: resolveGlobalRoot() }),
+  );
   // Claude 沙盒（T11.20）：设置里看状态、装、卸，走用户自己那份 Claude 的 claude sandbox 命令。
   registerInvokeHandlers(ipcMain, createClaudeSandboxHandlers());
 

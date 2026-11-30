@@ -578,6 +578,33 @@ export interface AgyPluginActionResult {
   readonly status: AgyPluginView;
 }
 
+/**
+ * 外链：FF-pane 和外部软件的连接（计划 docs/外链总设计与Antigravity接入计划.md §3.3）。
+ * 第一期只管「认出软件装在哪、记用户配的路径」，不连接、不读写对方的数据。
+ */
+export type ExternalLinkId = "antigravity";
+
+/** not-installed：没找到；path-invalid：用户配了路径但那里没有主程序；found：找到了。 */
+export type ExternalLinkState = "not-installed" | "path-invalid" | "found";
+
+export interface ExternalLinkView {
+  readonly id: ExternalLinkId;
+  readonly name: string;
+  readonly state: ExternalLinkState;
+  /** 用户手动配的路径（没配就没有）。配了就以它为准。 */
+  readonly configuredPath?: string;
+  readonly exePath?: string;
+  readonly installDir?: string;
+  /** 路径是怎么找到的：用户配的、注册表、常见目录。 */
+  readonly source?: "configured" | "registry" | "common";
+}
+
+export interface ExternalLinksActionResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly links: readonly ExternalLinkView[];
+}
+
 /** 设置里「Claude 沙盒」一栏看的状态（T11.20）。 */
 export interface ClaudeSandboxStatusView {
   /** 只有 Windows 要装（其他平台 Claude 自带的沙盒不用装）。 */
@@ -2029,6 +2056,18 @@ export interface IpcInvokeContracts {
   "agy-plugin:install": { request: undefined; response: AgyPluginActionResult };
   /** 用户点「卸载」。 */
   "agy-plugin:uninstall": { request: undefined; response: AgyPluginActionResult };
+  /** 外链：列出外部软件和它们的安装状态（只读，每次现查）。 */
+  "external-links:list": { request: undefined; response: readonly ExternalLinkView[] };
+  /** 用户手动配某个软件的安装路径（填目录或主程序都行）；路径里没有主程序就拒绝。 */
+  "external-links:set-path": {
+    request: { readonly id: ExternalLinkId; readonly path: string };
+    response: ExternalLinksActionResult;
+  };
+  /** 清掉用户配的路径，改回自动查找。 */
+  "external-links:clear-path": {
+    request: { readonly id: ExternalLinkId };
+    response: ExternalLinksActionResult;
+  };
   /** T11.20：Claude 版本够不够、Windows 沙盒装没装。 */
   "claude-sandbox:status": { request: undefined; response: ClaudeSandboxStatusView };
   /** T11.20：`claude sandbox install`（界面先确认；会弹一次 UAC）。 */
@@ -2306,6 +2345,9 @@ export const INVOKE_CHANNELS = [
   "agy-plugin:status",
   "agy-plugin:install",
   "agy-plugin:uninstall",
+  "external-links:list",
+  "external-links:set-path",
+  "external-links:clear-path",
   "runtimes:reasoning-effort-levels",
   "secrets:masked-tail",
   "config:get",

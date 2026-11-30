@@ -1,0 +1,194 @@
+/**
+ * 外链在主进程的接线：IPC 处理、真实的文件系统和注册表查询、登记表落盘。
+ * 规矩和判断都在 `links.ts`；这里只把真实依赖接上去。
+ *
+ * 只读对方软件的「在不在、在哪」：看文件是否存在、读注册表卸载项里的名字和安装目录。
+ * 不启动它、不读它的数据目录、不碰它的 app.asar。
+ */
+
+import { execFile } from "node:child_process";
+import { statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { writeTextAtomic } from "@ff-pane/storage";
+import type { ExternalLinksActionResult } from "../../shared-ipc/contracts";
+import type { InvokeHandlers } from "../../shared-ipc/server";
+import {
+  buildLinkViews,
+  findLinkDef,
+  LINKS_CONFIG_FILE_NAME,
+  type LinkDetectDeps,
+  type LinksConfig,
+  parseLinksConfig,
+  resolveExePath,
+  withInstallPath,
+} from "./links";
+
+const REG_TIMEOUT_MS = 8000;
+
+const UNINSTALL_KEYS = [
+  "HKCUSoftwareMicrosoftWindowsCurrentVersionUninstall",
+  "HKLMSoftwareMicrosoftWindowsCurrentVersionUninstall",
+  "HKLMSoftwareWOW6432NodeMicrosoftWindowsCurrentVersionUninstall",
+] as const;
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** reg.exe 的输出是系统本地编码（中文系统是 GBK），先按 UTF-8 严格解，不行再按 GBK。 */
+export function decodeRegOutput(buffer: Buffer): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    try {
+      return new TextDecoder("gbk").decode(buffer);
+    } catch {
+      return buffer.toString("latin1");
+    }
+  }
+}
+
+/**
+ * 从 `reg query <键> /s` 的输出里挑出名字带提示词的卸载项，给出它们的安装目录。
+ * 先用 InstallLocation；没有就取 DisplayIcon 或 UninstallString 所在目录。
+ */
+export function parseUninstallDirs(output: string, nameHint: string): string[] {
+  const hint = nameHint.toLowerCase();
+  const dirs: string[] = [];
+  // 每个卸载项以一行 HKEY_ 开头，后面跟若干「名字    类型    值」。
+  for (const block of output.split(/\r?\n(?=HKEY_)/)) {
+    const values = new Map<string, string>();
+    for (const line of block.split(/\r?\n/)) {
+      const match = /^\s+(\S[^\t]*?)\s{2,}REG_\w+\s{2,}(.*)$/.exec(line);
+      if (match?.[1] !== undefined && match[2] !== undefined) {
+        values.set(match[1], match[2].trim());
+      }
+    }
+    const displayName = values.get("DisplayName");
+    if (displayName === undefined || !displayName.toLowerCase().includes(hint)) {
+      continue;
+    }
+    const location = values.get("InstallLocation");
+    if (location !== undefined && location !== "") {
+      dirs.push(location.replace(/^"(.*)"$/, "$1"));
+      continue;
+    }
+    for (const key of ["DisplayIcon", "UninstallString"]) {
+      const raw = values.get(key);
+      if (raw !== undefined && raw !== "") {
+        const path = /^"([^"]+)"/.exec(raw)?.[1] ?? raw.split(",")[0] ?? raw;
+        dirs.push(dirname(path));
+        break;
+      }
+    }
+  }
+  return dirs;
+}
+
+function queryRegistry(key: string): Promise<string> {
+  return new Promise((done) => {
+    execFile(
+      "reg.exe",
+      ["query", key, "/s"],
+      {
+        encoding: "buffer",
+        timeout: REG_TIMEOUT_MS,
+        windowsHide: true,
+        maxBuffer: 32 * 1024 * 1024,
+      },
+      (_error, stdout) => {
+        done(Buffer.isBuffer(stdout) ? decodeRegOutput(stdout) : "");
+      },
+    );
+  });
+}
+
+export function createLinkDetectDeps(env: NodeJS.ProcessEnv = process.env): LinkDetectDeps {
+  return {
+    isFile,
+    isDirectory,
+    env,
+    registryInstallDirs: async (nameHint) => {
+      if (process.platform !== "win32") {
+        return [];
+      }
+      const outputs = await Promise.all(UNINSTALL_KEYS.map((key) => queryRegistry(key)));
+      return outputs.flatMap((output) => parseUninstallDirs(output, nameHint));
+    },
+  };
+}
+
+export interface ExternalLinksMainOptions {
+  /** FF-pane 自己的数据根（登记表放这里；开发版和安装版各用各的）。 */
+  readonly globalRoot: string;
+  readonly env?: NodeJS.ProcessEnv;
+  /** 测试注入。 */
+  readonly deps?: LinkDetectDeps;
+}
+
+async function readConfig(file: string): Promise<LinksConfig> {
+  try {
+    return parseLinksConfig(await readFile(file, "utf8"));
+  } catch {
+    return parseLinksConfig(undefined);
+  }
+}
+
+type ExternalLinksChannel =
+  | "external-links:list"
+  | "external-links:set-path"
+  | "external-links:clear-path";
+
+export function createExternalLinksHandlers(
+  options: ExternalLinksMainOptions,
+): Pick<InvokeHandlers, ExternalLinksChannel> {
+  const deps = options.deps ?? createLinkDetectDeps(options.env);
+  const file = join(options.globalRoot, LINKS_CONFIG_FILE_NAME);
+
+  const result = async (
+    config: LinksConfig,
+    error?: string,
+  ): Promise<ExternalLinksActionResult> => ({
+    ok: error === undefined,
+    ...(error !== undefined ? { error } : {}),
+    links: await buildLinkViews(config, deps),
+  });
+
+  return {
+    "external-links:list": async () => buildLinkViews(await readConfig(file), deps),
+    "external-links:set-path": async ({ id, path }) => {
+      const config = await readConfig(file);
+      const def = findLinkDef(id);
+      if (def === undefined) {
+        return await result(config, `不认识的外链：${String(id)}`);
+      }
+      const exePath = resolveExePath(def, path, deps);
+      if (exePath === undefined) {
+        return await result(config, `在这个路径下没找到 ${def.exeName}：${path}`);
+      }
+      // 存主程序所在目录（填 exe 还是填目录都归一成目录）；之后挪了位置，只要重配一次。
+      const next = withInstallPath(config, id, dirname(exePath));
+      await writeTextAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+      return await result(next);
+    },
+    "external-links:clear-path": async ({ id }) => {
+      const config = await readConfig(file);
+      const next = withInstallPath(config, id, undefined);
+      await writeTextAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+      return await result(next);
+    },
+  };
+}

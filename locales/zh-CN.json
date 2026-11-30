@@ -1650,5 +1650,29 @@
     "confirmRemoveBody": "卸载后，新开的 agy 窗口没有 ffpane 工具。已开着的窗口不受影响，直到重开。",
     "notice": "没有添加 ffpane 工具插件：这个窗口没有 ffpane 工具（汇报、收件箱等）。可以到 设置 → 模型 → Provider →「本机已登录」→ agy 里添加。",
     "noticeForeign": "agy 里有一个同名插件，不是 FF-pane 添加的：这个窗口没有 ffpane 工具。"
+  },
+  "externalLinks": {
+    "title": "外链",
+    "intro": "FF-pane 能连接的外部软件。这一步只认软件装在哪：不启动它、不读它的数据、不往里面写东西。",
+    "refresh": "重新检测",
+    "state": {
+      "not-installed": "当前设备未安装",
+      "path-invalid": "路径无效",
+      "found": "已检测到"
+    },
+    "source": {
+      "configured": "用的是你配置的路径",
+      "registry": "从系统已安装程序里找到",
+      "common": "在常见安装目录里找到"
+    },
+    "hintNotInstalled": "当前设备未安装，或装在了别处。装在别处的话，在下面填安装目录（或主程序）就行。",
+    "hintPathInvalid": "你配置的路径里没有主程序：{{path}}。请改路径，或清除后让 FF-pane 自己找。",
+    "pathPlaceholder": "安装目录或主程序的完整路径，例如 F:\\Apps\\Antigravity",
+    "pathLabel": "{{name}} 的安装路径",
+    "pick": "选择安装目录",
+    "save": "保存路径",
+    "clear": "清除路径",
+    "saved": "已保存安装路径",
+    "saveFailed": "保存失败"
   }
 }

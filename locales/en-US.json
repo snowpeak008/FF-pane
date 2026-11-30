@@ -1650,5 +1650,29 @@
     "confirmRemoveBody": "After removal, new agy windows have no ffpane tools. Windows that are already open are unaffected until reopened.",
     "notice": "The ffpane tools plugin is not added: this window has no ffpane tools (reports, inbox, etc.). Add it in Settings → Models → Provider → Local login → agy.",
     "noticeForeign": "agy has a plugin with this name that FF-pane did not add: this window has no ffpane tools."
+  },
+  "externalLinks": {
+    "title": "External links",
+    "intro": "External software FF-pane can link to. This step only finds where it is installed: it does not start it, read its data, or write anything into it.",
+    "refresh": "Detect again",
+    "state": {
+      "not-installed": "Not installed on this device",
+      "path-invalid": "Path invalid",
+      "found": "Detected"
+    },
+    "source": {
+      "configured": "Using the path you configured",
+      "registry": "Found in installed programs",
+      "common": "Found in a common install folder"
+    },
+    "hintNotInstalled": "Not installed on this device, or installed elsewhere. If elsewhere, enter the install folder (or the main program) below.",
+    "hintPathInvalid": "The configured path has no main program: {{path}}. Fix the path, or clear it and let FF-pane search.",
+    "pathPlaceholder": "Full path to the install folder or main program, e.g. F:\\Apps\\Antigravity",
+    "pathLabel": "Install path of {{name}}",
+    "pick": "Choose install folder",
+    "save": "Save path",
+    "clear": "Clear path",
+    "saved": "Install path saved",
+    "saveFailed": "Could not save"
   }
 }
