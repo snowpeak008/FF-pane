@@ -194,3 +194,24 @@ Tony 的设想：在 Antigravity 开一个专用对话，FF-pane 写好命令，
 - **手动配了 `F:\workwork\Codesoftware\Antigravity` 后**：检测到 `Antigravity.exe`，来源 `configured`。
 - **界面真窗口验证（2026-11-30，e2e `tests/e2e/external-links.spec.ts`，2 条通过）**：真起 Electron，设置 → 工具 → 外链，用临时目录里的假 `Antigravity.exe`：路径里没有主程序时被拒绝且状态不变；填目录后显示「已检测到」；离开再回来配置还在；清除后回到自动找；配过的路径后来被删，显示「路径无效」。e2e 用自己的临时数据根，没有动 Tony 真实的登记表，也没有启动真实的 Antigravity。
 - 还没验：安装版里的实际界面观感（要等出新安装包）；Tony 真机上手动配 `F:\workwork\Codesoftware\Antigravity` 的点按钮流程（逻辑已用真实路径验过，见上）。
+
+### 12.3 第二期（2026-11-30，Tony 说直接开始；中途暂停，待续）
+
+已做：
+- **只读 MCP 工具**：`links_list`（外链状态）、`plan_list`（列各项目 docs 下的 .md）、`plan_read`（读一份，上限 256KB 截断）。三个都标只读。
+- **本机通道**（`links-channel.ts`）：Windows 命名管道，不开网络端口。FF-pane 每次启动重写接入口令文件 `external-links-endpoint.json`（管道名加随机令牌），退出时删；令牌不写进 Antigravity 的任何配置，小进程每次调用现读。没有口令文件或管道连不上，工具返回「FF-pane 没有在运行」。
+- **路径护栏**：只认相对 docs 的 `.md`；绝对路径、`..`、盘符、符号链接指到 docs 外、非 md，一律拒绝。
+- **出口日志**：`external-links-egress.log`，一行一条（时间、工具、项目、路径、字节数、是否出错），不记内容，超 1MB 换新。
+- **小进程** `links-mcp.js`（`src/mcp/links-server.ts`，已进构建）和 **外链插件 `ffpane-links`**：复用工作台插件的装、卸、更新、台账、归属标记（`agy-plugin.ts` 改成按插件定义参数化，默认仍是工作台插件，原有测试全过）。设置 → 工具 → 外链里多一块面板：添加（先确认）、更新、卸载；启动时只自动更新已装的（仅安装版）。安装包卸载脚本也加了 `ffpane-links` 的清理（只认固定名字加标记）。
+- 不改用户的 `~/.gemini/antigravity/mcp_config.json`。
+
+验证：
+- 单测 20 条（路径护栏、通道令牌、没运行、日志、插件内容）；全套 3211 条通过；类型检查、biome、i18n 通过。
+- 真机：用真的小进程加真的通道读了本项目的计划文档，三个工具和越界拒绝都正常；真 `agy plugin validate` 通过（只提示没有 logo）。
+- e2e 3 条通过（含插件面板：点添加弹确认、取消后什么都没装）。
+
+**还没做 / 没验证（续做时从这里开始）**：
+1. **没有真的把插件装进 Tony 的 agy**（装会写 `~/.gemini/config/plugins`，要 Tony 在设置里自己点「添加」，或明确说可以由我装）。
+2. **没验证 Antigravity App 里能否看到并调用 `ffpane-links` 的三个工具**——这是第二期的验收标准，要 Tony 在 App 里看。
+3. 没验证 Antigravity 拉起小进程时的工作目录和环境变量对 `ELECTRON_RUN_AS_NODE` 的处理（工作台插件在 agy 里是可行的，App 里未知）。
+4. 安装版需要出新安装包才能在 Tony 的机器上用。

@@ -1673,6 +1673,28 @@
     "save": "Save path",
     "clear": "Clear path",
     "saved": "Install path saved",
-    "saveFailed": "Could not save"
+    "saveFailed": "Could not save",
+    "plugin": {
+      "title": "Link tool plugin (read-only)",
+      "intro": "Once added, Antigravity and the agy CLI get read-only tools to read development plans and see link status. It installs a plugin into agy's global plugin folder (~/.gemini/config/plugins); remove it here any time, and uninstalling FF-pane removes it too. When FF-pane is not running the tools say so. Every read is logged (which file and how big, never the content). Requires the agy CLI.",
+      "add": "Add",
+      "update": "Update",
+      "remove": "Remove",
+      "done": "Done",
+      "failed": "Failed",
+      "lastError": "Last automatic update failed: {{error}}",
+      "confirmAddTitle": "Add the link tool plugin?",
+      "confirmAddBody": "Installs a plugin named ffpane-links into ~/.gemini/config/plugins. It is read-only: it can only read .md plans under each project's docs folder and link status, and changes nothing.",
+      "confirmRemoveTitle": "Remove the link tool plugin?",
+      "confirmRemoveBody": "Deletes ffpane-links from agy's plugin folder. Antigravity will no longer see these tools.",
+      "state": {
+        "missing": "agy not found",
+        "notInstalled": "Not added",
+        "foreign": "A same-named plugin exists that FF-pane did not install",
+        "disabled": "Added but disabled",
+        "current": "Added",
+        "stale": "Added, needs update"
+      }
+    }
   }
 }

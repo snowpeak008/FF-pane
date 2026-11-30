@@ -10,10 +10,15 @@ import { FolderOpen, RefreshCw } from "lucide-react";
 import { type ReactElement, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import type { ExternalLinkView } from "../../../../shared-ipc/contracts";
+import type {
+  AgyPluginActionResult,
+  AgyPluginView,
+  ExternalLinkView,
+} from "../../../../shared-ipc/contracts";
 import { InlineLoading } from "../../components/states/LoadingState";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { Input } from "../../components/ui/Input";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { invokeQuery, queryData } from "../../ipc/query";
@@ -157,6 +162,160 @@ function LinkRow({
   );
 }
 
+function pluginTone(view: AgyPluginView): "success" | "warning" | "neutral" | "danger" {
+  switch (view.state) {
+    case "installed":
+      return view.current && view.enabled ? "success" : "warning";
+    case "not-installed":
+      return "neutral";
+    case "foreign":
+      return "warning";
+    default:
+      return "danger";
+  }
+}
+
+function pluginText(t: (key: string) => string, view: AgyPluginView): string {
+  switch (view.state) {
+    case "agy-missing":
+      return t("externalLinks.plugin.state.missing");
+    case "not-installed":
+      return t("externalLinks.plugin.state.notInstalled");
+    case "foreign":
+      return t("externalLinks.plugin.state.foreign");
+    case "installed":
+      if (!view.enabled) {
+        return t("externalLinks.plugin.state.disabled");
+      }
+      return view.current
+        ? t("externalLinks.plugin.state.current")
+        : t("externalLinks.plugin.state.stale");
+  }
+}
+
+/** 外链插件：装进 agy 的全局插件目录，Antigravity 软件里也能用。用户点了才装，可卸载。 */
+function LinksPluginPanel(): ReactElement {
+  const { t } = useTranslation();
+  const query = useInvokeQuery("external-links:plugin-status");
+  const view = queryData(query.state);
+  const [busy, setBusy] = useState(false);
+  const [confirmAdd, setConfirmAdd] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  const run = async (kind: "install" | "uninstall"): Promise<void> => {
+    setBusy(true);
+    const settled = await invokeQuery(
+      kind === "install" ? "external-links:plugin-install" : "external-links:plugin-uninstall",
+    );
+    setBusy(false);
+    if (settled.status === "error") {
+      toast.error(settled.error.message);
+    } else {
+      const result: AgyPluginActionResult = settled.data;
+      if (result.ok) {
+        toast.success(t("externalLinks.plugin.done"));
+      } else {
+        toast.error(result.error ?? t("externalLinks.plugin.failed"));
+      }
+    }
+    query.refetch();
+  };
+
+  if (query.state.status === "error") {
+    return (
+      <p className="text-xs text-danger-text" data-testid="links-plugin-error">
+        {query.state.error.message}
+      </p>
+    );
+  }
+  if (view === undefined) {
+    return <InlineLoading />;
+  }
+  const installed = view.state === "installed";
+  const stale = view.state === "installed" && !view.current;
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3"
+      data-testid="links-plugin-panel"
+      data-state={view.state}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-fg">{t("externalLinks.plugin.title")}</span>
+        <Badge tone={pluginTone(view)} data-testid="links-plugin-state">
+          {pluginText(t, view)}
+        </Badge>
+      </div>
+      <p className="text-xs text-fg-muted">{t("externalLinks.plugin.intro")}</p>
+      {view.state === "installed" && view.lastError !== undefined ? (
+        <p className="text-xs text-warning-text">
+          {t("externalLinks.plugin.lastError", { error: view.lastError })}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        {view.state === "not-installed" ? (
+          <Button
+            size="sm"
+            loading={busy}
+            disabled={busy}
+            data-testid="links-plugin-add"
+            onClick={() => setConfirmAdd(true)}
+          >
+            {t("externalLinks.plugin.add")}
+          </Button>
+        ) : null}
+        {stale ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={busy}
+            disabled={busy}
+            data-testid="links-plugin-update"
+            onClick={() => void run("install")}
+          >
+            {t("externalLinks.plugin.update")}
+          </Button>
+        ) : null}
+        {installed ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={busy}
+            disabled={busy}
+            data-testid="links-plugin-remove"
+            onClick={() => setConfirmRemove(true)}
+          >
+            {t("externalLinks.plugin.remove")}
+          </Button>
+        ) : null}
+      </div>
+      <ConfirmDialog
+        open={confirmAdd}
+        onOpenChange={setConfirmAdd}
+        title={t("externalLinks.plugin.confirmAddTitle")}
+        description={t("externalLinks.plugin.confirmAddBody")}
+        tone="primary"
+        confirmLabel={t("externalLinks.plugin.add")}
+        onConfirm={() => {
+          setConfirmAdd(false);
+          void run("install");
+        }}
+      />
+      <ConfirmDialog
+        open={confirmRemove}
+        onOpenChange={setConfirmRemove}
+        title={t("externalLinks.plugin.confirmRemoveTitle")}
+        description={t("externalLinks.plugin.confirmRemoveBody")}
+        tone="primary"
+        confirmLabel={t("externalLinks.plugin.remove")}
+        onConfirm={() => {
+          setConfirmRemove(false);
+          void run("uninstall");
+        }}
+      />
+    </div>
+  );
+}
+
 export function ExternalLinksSection(): ReactElement {
   const { t } = useTranslation();
   const query = useInvokeQuery("external-links:list");
@@ -189,6 +348,7 @@ export function ExternalLinksSection(): ReactElement {
       ) : (
         links.map((link) => <LinkRow key={link.id} link={link} onChanged={() => query.refetch()} />)
       )}
+      <LinksPluginPanel />
     </section>
   );
 }

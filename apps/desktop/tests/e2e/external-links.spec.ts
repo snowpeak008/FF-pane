@@ -91,3 +91,24 @@ test("配过的路径后来被删了：显示路径无效，并提示改路径",
 
   await page.getByTestId("external-link-antigravity-clear").click();
 });
+
+test("外链工具插件面板：显示状态；点添加只弹确认，取消不装任何东西", async () => {
+  const { page } = launched;
+  await gotoRoute(page, "/settings?group=tools");
+  const panel = page.getByTestId("links-plugin-panel");
+  await expect(panel).toBeVisible();
+  // 状态取决于跑测机器有没有装 agy 和有没有添加过，这里只要求是已知状态之一。
+  await expect(panel).toHaveAttribute(
+    "data-state",
+    /^(agy-missing|not-installed|foreign|installed)$/,
+  );
+
+  const state = await panel.getAttribute("data-state");
+  if (state === "not-installed") {
+    await page.getByTestId("links-plugin-add").click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(panel).toHaveAttribute("data-state", "not-installed");
+  }
+});

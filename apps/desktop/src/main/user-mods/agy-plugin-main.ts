@@ -10,10 +10,12 @@ import { basename, dirname, join, resolve } from "node:path";
 import { writeTextAtomic } from "@ff-pane/storage";
 import type { AgyPluginActionResult, AgyPluginView } from "../../shared-ipc/contracts";
 import type { InvokeHandlers } from "../../shared-ipc/server";
+import { AGY_LINKS_PLUGIN_NAME } from "../external-links/links-plugin";
 import { agyCommandEnv, resolveAgyTarget } from "../workbench/agy-cli";
 import {
   AGY_PLUGIN_NAME,
   AGY_PLUGIN_OWNER_FILE,
+  type AgyPluginDef,
   type AgyPluginDeps,
   type AgyPluginFiles,
   type AgyPluginResult,
@@ -24,6 +26,7 @@ import {
   hasOwnerMarker,
   installAgyPlugin,
   uninstallAgyPlugin,
+  WORKBENCH_PLUGIN_DEF,
 } from "./agy-plugin";
 import { readLedger, USER_MODS_FILE_NAME, writeLedger } from "./ledger";
 
@@ -42,10 +45,14 @@ export interface AgyPluginMainOptions {
 }
 
 /** 兜底删目录前的护栏：必须正好是 `<插件目录>/ffpane-workbench`。 */
-export function assertOwnPluginDir(target: string, pluginsDir: string): void {
+export function assertOwnPluginDir(
+  target: string,
+  pluginsDir: string,
+  ownNames: readonly string[] = [AGY_PLUGIN_NAME],
+): void {
   const resolved = resolve(target);
   if (
-    basename(resolved) !== AGY_PLUGIN_NAME ||
+    !ownNames.includes(basename(resolved)) ||
     resolve(dirname(resolved)) !== resolve(pluginsDir)
   ) {
     throw new Error(`refusing to remove ${resolved}`);
@@ -56,7 +63,7 @@ export function createAgyPluginDeps(options: AgyPluginMainOptions): AgyPluginDep
   const env = options.env ?? process.env;
   const pluginsDir = join(options.home ?? homedir(), ".gemini", "config", "plugins");
   const ledgerFile = join(options.globalRoot, USER_MODS_FILE_NAME);
-  const stageDir = join(options.globalRoot, "agy-plugin-stage", AGY_PLUGIN_NAME);
+  const stageRoot = join(options.globalRoot, "agy-plugin-stage");
   return {
     resolveAgy: () => resolveAgyTarget(env),
     runAgy: (args) =>
@@ -101,8 +108,9 @@ export function createAgyPluginDeps(options: AgyPluginMainOptions): AgyPluginDep
       }
       return Object.keys(files).length === 0 ? undefined : files;
     },
-    writeStage: async (files: AgyPluginFiles) => {
-      // 每次整个重建，免得暂存目录里留着上次的文件。
+    writeStage: async (files: AgyPluginFiles, pluginName: string) => {
+      // 暂存目录名就是插件名（agy 按目录名认插件）；每次整个重建，免得留着上次的文件。
+      const stageDir = join(stageRoot, pluginName);
       await rm(stageDir, { recursive: true, force: true });
       await mkdir(stageDir, { recursive: true });
       for (const [name, text] of Object.entries(files)) {
@@ -111,7 +119,7 @@ export function createAgyPluginDeps(options: AgyPluginMainOptions): AgyPluginDep
       return stageDir;
     },
     removeDir: async (dir) => {
-      assertOwnPluginDir(dir, pluginsDir);
+      assertOwnPluginDir(dir, pluginsDir, [AGY_PLUGIN_NAME, AGY_LINKS_PLUGIN_NAME]);
       // 删之前再确认一次归属标记。
       const markerText = await readFile(join(dir, AGY_PLUGIN_OWNER_FILE), "utf8").catch(
         () => undefined,
@@ -170,6 +178,27 @@ export function createAgyPluginHandlers(
   };
 }
 
+type LinksPluginChannel =
+  | "external-links:plugin-status"
+  | "external-links:plugin-install"
+  | "external-links:plugin-uninstall";
+
+/** 外链插件（ffpane-links）的 IPC：和工作台插件同一套规矩，只是名字和内容不同。 */
+export function createLinksPluginHandlers(
+  options: AgyPluginMainOptions,
+  def: AgyPluginDef,
+): Pick<InvokeHandlers, LinksPluginChannel> {
+  const deps = createAgyPluginDeps(options);
+  return {
+    "external-links:plugin-status": async () =>
+      toView(await getAgyPluginStatus(deps, options.spec, def)),
+    "external-links:plugin-install": async () =>
+      toResult(await installAgyPlugin(deps, options.spec, def)),
+    "external-links:plugin-uninstall": async () =>
+      toResult(await uninstallAgyPlugin(deps, options.spec, def)),
+  };
+}
+
 /** 状态查询给别处用（比如管理者开 agy 窗口时要不要提示没装插件）。 */
 export function createAgyPluginStatusReader(
   options: AgyPluginMainOptions,
@@ -194,20 +223,23 @@ export function shouldAutoUpdateAgyPlugin(input: {
  * 启动时调用，不阻塞启动、不抛。只更新「已装且过期」的；没装的什么都不做。
  * 返回一句话给日志。
  */
-export async function runAgyPluginAutoUpdate(options: AgyPluginMainOptions): Promise<string> {
+export async function runAgyPluginAutoUpdate(
+  options: AgyPluginMainOptions,
+  def: AgyPluginDef = WORKBENCH_PLUGIN_DEF,
+): Promise<string> {
   try {
-    const result = await autoUpdateAgyPlugin(createAgyPluginDeps(options), options.spec);
+    const result = await autoUpdateAgyPlugin(createAgyPluginDeps(options), options.spec, def);
     switch (result.action) {
       case "updated":
-        return "agy ffpane 插件已自动更新";
+        return `agy ${def.name} 插件已自动更新`;
       case "deferred":
-        return `agy ffpane 插件更新推迟：${result.reason}`;
+        return `agy ${def.name} 插件更新推迟：${result.reason}`;
       case "failed":
-        return `agy ffpane 插件更新失败：${result.error}`;
+        return `agy ${def.name} 插件更新失败：${result.error}`;
       default:
-        return `agy ffpane 插件无需处理：${result.reason}`;
+        return `agy ${def.name} 插件无需处理：${result.reason}`;
     }
   } catch (error) {
-    return `agy ffpane 插件检查出错：${error instanceof Error ? error.message : String(error)}`;
+    return `agy ${def.name} 插件检查出错：${error instanceof Error ? error.message : String(error)}`;
   }
 }

@@ -1673,6 +1673,28 @@
     "save": "保存路径",
     "clear": "清除路径",
     "saved": "已保存安装路径",
-    "saveFailed": "保存失败"
+    "saveFailed": "保存失败",
+    "plugin": {
+      "title": "外链工具插件（只读）",
+      "intro": "添加后，Antigravity 软件和 agy 命令行里就有「读开发计划、看外链状态」这几个只读工具。会在 agy 的全局插件目录（~/.gemini/config/plugins）里装一个插件，随时可以在这里卸载，卸载 FF-pane 时也会一并移除。FF-pane 没在运行时，这些工具会说明「FF-pane 没有在运行」。每次读取都会记一行日志（只记读了哪个文件、多大，不记内容）。需要先装好 agy 命令行。",
+      "add": "添加",
+      "update": "更新",
+      "remove": "卸载",
+      "done": "完成",
+      "failed": "没成功",
+      "lastError": "上次自动更新没成功：{{error}}",
+      "confirmAddTitle": "添加外链工具插件？",
+      "confirmAddBody": "会在 ~/.gemini/config/plugins 里装一个名为 ffpane-links 的插件。它只读：只能读各项目 docs 目录下的 .md 计划文档和外链状态，不能改任何东西。",
+      "confirmRemoveTitle": "卸载外链工具插件？",
+      "confirmRemoveBody": "会从 agy 的插件目录里删除 ffpane-links。Antigravity 里就看不到这些工具了。",
+      "state": {
+        "missing": "没找到 agy",
+        "notInstalled": "未添加",
+        "foreign": "有同名插件但不是 FF-pane 装的",
+        "disabled": "已添加但被禁用",
+        "current": "已添加",
+        "stale": "已添加，内容需要更新"
+      }
+    }
   }
 }

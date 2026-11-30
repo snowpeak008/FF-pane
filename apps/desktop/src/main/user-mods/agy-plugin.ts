@@ -44,6 +44,18 @@ export interface AgyPluginSpec {
   readonly execPath: string;
   /** workbench-mcp.js 所在目录。 */
   readonly moduleDir: string;
+  /** 外链插件（ffpane-links）读接入口令的文件路径；工作台插件用不到。路径不是机密，令牌在文件里、不进插件。 */
+  readonly endpointFile?: string;
+}
+
+/**
+ * 一种 FF-pane 装进 agy 的插件：固定名字加生成内容。
+ * 工作台插件（ffpane-workbench，给命令行窗口）和外链插件（ffpane-links，给 Antigravity）共用同一套
+ * 装、卸、更新、台账和归属标记，只有名字和内容不同。
+ */
+export interface AgyPluginDef {
+  readonly name: string;
+  readonly build: (spec: AgyPluginSpec) => AgyPluginFiles;
 }
 
 /** 生成插件的三个文件。内容只取决于安装位置，不带 FF-pane 版本，免得每次升级都算「过期」。 */
@@ -75,6 +87,11 @@ export function buildAgyPluginFiles(spec: AgyPluginSpec): AgyPluginFiles {
     [AGY_PLUGIN_OWNER_FILE]: `${JSON.stringify(owner, null, 2)}\n`,
   };
 }
+
+export const WORKBENCH_PLUGIN_DEF: AgyPluginDef = {
+  name: AGY_PLUGIN_NAME,
+  build: buildAgyPluginFiles,
+};
 
 /** 键排序后序列化，用来比较「内容是否一致」，不受缩进和键顺序影响。 */
 function canonical(value: unknown): string {
@@ -149,7 +166,8 @@ export interface AgyPluginDeps {
   /** 读已装插件目录里我们关心的三个文件；目录不存在返回 undefined。 */
   readonly readInstalled: (dir: string) => Promise<AgyPluginFiles | undefined>;
   /** 把文件写进暂存目录（FF-pane 自己的数据目录里），返回目录路径。 */
-  readonly writeStage: (files: AgyPluginFiles) => Promise<string>;
+  /** name 是插件固定名字，各插件各用各的暂存子目录。 */
+  readonly writeStage: (files: AgyPluginFiles, name: string) => Promise<string>;
   /** 只在 `agy plugin uninstall` 失败时兜底，调用前已确认有我们的标记。 */
   readonly removeDir: (dir: string) => Promise<void>;
   /** agy 的插件目录（`~/.gemini/config/plugins`）。 */
@@ -207,13 +225,14 @@ function sameContent(installed: AgyPluginFiles, expected: AgyPluginFiles): boole
 export async function getAgyPluginStatus(
   deps: AgyPluginDeps,
   spec: AgyPluginSpec,
+  def: AgyPluginDef = WORKBENCH_PLUGIN_DEF,
 ): Promise<AgyPluginStatus> {
   if (deps.resolveAgy() === undefined) {
     return { state: "agy-missing" };
   }
   const listed = await deps.runAgy(["plugin", "list", "--json"]);
-  const found = parseList(listed.output).find((item) => item.name === AGY_PLUGIN_NAME);
-  const dir = found?.path ?? join(deps.pluginsDir(), AGY_PLUGIN_NAME);
+  const found = parseList(listed.output).find((item) => item.name === def.name);
+  const dir = found?.path ?? join(deps.pluginsDir(), def.name);
   const installed = await deps.readInstalled(dir);
   if (found === undefined && installed === undefined) {
     return { state: "not-installed" };
@@ -225,10 +244,10 @@ export async function getAgyPluginStatus(
     // 目录还在、agy 却不认（被用户在 agy 里卸过但留了残渣之类）：当没装，不去补。
     return { state: "not-installed" };
   }
-  const entry = findEntry(await deps.readLedger(), "agy-plugin", AGY_PLUGIN_NAME);
+  const entry = findEntry(await deps.readLedger(), "agy-plugin", def.name);
   return {
     state: "installed",
-    current: sameContent(installed ?? {}, buildAgyPluginFiles(spec)),
+    current: sameContent(installed ?? {}, def.build(spec)),
     enabled: found.enabled,
     path: dir,
     ...(entry?.lastError !== undefined ? { lastError: entry.lastError } : {}),
@@ -249,17 +268,18 @@ async function record(
   spec: AgyPluginSpec,
   path: string,
   patch: { readonly lastError?: string },
+  def: AgyPluginDef,
 ): Promise<void> {
   const ledger = await deps.readLedger();
-  const old = findEntry(ledger, "agy-plugin", AGY_PLUGIN_NAME);
+  const old = findEntry(ledger, "agy-plugin", def.name);
   const now = deps.now();
   // 更新失败时只记错误：磁盘上装的还是旧内容，台账里的摘要和版本不能改成「新内容」。
   const failed = patch.lastError !== undefined && old !== undefined;
   const entry: UserModEntry = {
     kind: "agy-plugin",
-    name: AGY_PLUGIN_NAME,
+    name: def.name,
     path,
-    digest: failed ? old.digest : agyPluginDigest(buildAgyPluginFiles(spec)),
+    digest: failed ? old.digest : agyPluginDigest(def.build(spec)),
     writtenBy: failed ? old.writtenBy : deps.appVersion,
     installedAt: old?.installedAt ?? now,
     updatedAt: failed ? old.updatedAt : now,
@@ -272,8 +292,9 @@ async function record(
 export async function installAgyPlugin(
   deps: AgyPluginDeps,
   spec: AgyPluginSpec,
+  def: AgyPluginDef = WORKBENCH_PLUGIN_DEF,
 ): Promise<AgyPluginResult> {
-  const before = await getAgyPluginStatus(deps, spec);
+  const before = await getAgyPluginStatus(deps, spec, def);
   if (before.state === "agy-missing") {
     return { ok: false, error: "没找到 agy，先安装 agy。", status: before };
   }
@@ -284,7 +305,7 @@ export async function installAgyPlugin(
       status: before,
     };
   }
-  const stage = await deps.writeStage(buildAgyPluginFiles(spec));
+  const stage = await deps.writeStage(def.build(spec), def.name);
   const validated = await deps.runAgy(["plugin", "validate", stage]);
   if (validated.code !== 0) {
     return {
@@ -297,20 +318,21 @@ export async function installAgyPlugin(
   if (installed.code !== 0) {
     return { ok: false, error: `agy 没装上插件：${tail(installed.output)}`, status: before };
   }
-  const after = await getAgyPluginStatus(deps, spec);
+  const after = await getAgyPluginStatus(deps, spec, def);
   if (after.state !== "installed" || !after.current) {
     return { ok: false, error: "装完后核对不一致，请重试。", status: after };
   }
-  await record(deps, spec, after.path, {});
-  return { ok: true, status: await getAgyPluginStatus(deps, spec) };
+  await record(deps, spec, after.path, {}, def);
+  return { ok: true, status: await getAgyPluginStatus(deps, spec, def) };
 }
 
 /** 卸载：只卸有我们标记的。 */
 export async function uninstallAgyPlugin(
   deps: AgyPluginDeps,
   spec: AgyPluginSpec,
+  def: AgyPluginDef = WORKBENCH_PLUGIN_DEF,
 ): Promise<AgyPluginResult> {
-  const before = await getAgyPluginStatus(deps, spec);
+  const before = await getAgyPluginStatus(deps, spec, def);
   if (before.state === "foreign") {
     return {
       ok: false,
@@ -319,18 +341,18 @@ export async function uninstallAgyPlugin(
     };
   }
   if (before.state === "installed") {
-    const done = await deps.runAgy(["plugin", "uninstall", AGY_PLUGIN_NAME]);
+    const done = await deps.runAgy(["plugin", "uninstall", def.name]);
     if (done.code !== 0) {
       // 兜底：已确认有我们的标记，直接删这个目录。
       await deps.removeDir(before.path);
     }
-    const after = await getAgyPluginStatus(deps, spec);
+    const after = await getAgyPluginStatus(deps, spec, def);
     if (after.state === "installed" || after.state === "foreign") {
       return { ok: false, error: `没卸干净：${tail(done.output)}`, status: after };
     }
   }
-  await deps.writeLedger(removeEntry(await deps.readLedger(), "agy-plugin", AGY_PLUGIN_NAME));
-  return { ok: true, status: await getAgyPluginStatus(deps, spec) };
+  await deps.writeLedger(removeEntry(await deps.readLedger(), "agy-plugin", def.name));
+  return { ok: true, status: await getAgyPluginStatus(deps, spec, def) };
 }
 
 export type AgyPluginAutoUpdate =
@@ -346,8 +368,9 @@ export type AgyPluginAutoUpdate =
 export async function autoUpdateAgyPlugin(
   deps: AgyPluginDeps,
   spec: AgyPluginSpec,
+  def: AgyPluginDef = WORKBENCH_PLUGIN_DEF,
 ): Promise<AgyPluginAutoUpdate> {
-  const status = await getAgyPluginStatus(deps, spec);
+  const status = await getAgyPluginStatus(deps, spec, def);
   if (status.state === "agy-missing") {
     return { action: "none", reason: "没装 agy" };
   }
@@ -356,24 +379,24 @@ export async function autoUpdateAgyPlugin(
   }
   if (status.state === "not-installed") {
     const ledger = await deps.readLedger();
-    if (findEntry(ledger, "agy-plugin", AGY_PLUGIN_NAME) !== undefined) {
-      await deps.writeLedger(removeEntry(ledger, "agy-plugin", AGY_PLUGIN_NAME));
+    if (findEntry(ledger, "agy-plugin", def.name) !== undefined) {
+      await deps.writeLedger(removeEntry(ledger, "agy-plugin", def.name));
     }
     return { action: "none", reason: "没添加插件，不补装" };
   }
   if (status.current) {
     if (status.lastError !== undefined) {
-      await record(deps, spec, status.path, {});
+      await record(deps, spec, status.path, {}, def);
     }
     return { action: "none", reason: "已是最新" };
   }
   if (deps.agyWindowsRunning()) {
     return { action: "deferred", reason: "有 agy 窗口开着，等它们关了下次再更新" };
   }
-  const result = await installAgyPlugin(deps, spec);
+  const result = await installAgyPlugin(deps, spec, def);
   if (result.ok) {
     return { action: "updated" };
   }
-  await record(deps, spec, status.path, { lastError: result.error });
+  await record(deps, spec, status.path, { lastError: result.error }, def);
   return { action: "failed", error: result.error };
 }

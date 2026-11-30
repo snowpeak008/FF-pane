@@ -22,6 +22,20 @@
       IfFileExists "$R8\ffpane-owner.json" 0 ffpane_agy_plugin_done
         RMDir /r "$R8"
     ffpane_agy_plugin_done:
+;; 外链工具插件 ffpane-links：同样只认固定名字 + 归属标记。
+    StrCpy $R8 "$PROFILE\.gemini\config\plugins\ffpane-links"
+    IfFileExists "$R8\ffpane-owner.json" 0 ffpane_links_plugin_done
+      nsExec::ExecToStack '"$SYSDIR\cmd.exe" /c findstr /R /C:"owner.*ff-pane" "$R8\ffpane-owner.json"'
+      Pop $0
+      Pop $1
+      StrCmp $0 "0" 0 ffpane_links_plugin_done
+      IfFileExists "$LOCALAPPDATA\agy\bin\agy.exe" 0 ffpane_links_plugin_rmdir
+        nsExec::ExecToLog '"$LOCALAPPDATA\agy\bin\agy.exe" plugin uninstall ffpane-links'
+        Pop $0
+      ffpane_links_plugin_rmdir:
+      IfFileExists "$R8\ffpane-owner.json" 0 ffpane_links_plugin_done
+        RMDir /r "$R8"
+    ffpane_links_plugin_done:
     IfSilent ffpane_sandbox_done
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "要同时卸载 Claude 沙盒吗？$\r$\n$\r$\n它是 FF-pane 的「可改+跑命令」Claude 窗口用来限制写入范围的，会删掉本机的 srt-sandbox 账户和它的网络过滤规则，Windows 会再弹一次管理员确认。$\r$\n$\r$\n如果你在 FF-pane 外面也用 Claude 沙盒，选「否」。" IDYES ffpane_sandbox_remove IDNO ffpane_sandbox_done
     ffpane_sandbox_remove:

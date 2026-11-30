@@ -2068,6 +2068,12 @@ export interface IpcInvokeContracts {
     request: { readonly id: ExternalLinkId };
     response: ExternalLinksActionResult;
   };
+  /** 外链插件（ffpane-links，装进 agy 的全局插件目录，Antigravity 软件里也能用）：状态，只读。 */
+  "external-links:plugin-status": { request: undefined; response: AgyPluginView };
+  /** 用户点「添加」或「更新」。 */
+  "external-links:plugin-install": { request: undefined; response: AgyPluginActionResult };
+  /** 用户点「卸载」。 */
+  "external-links:plugin-uninstall": { request: undefined; response: AgyPluginActionResult };
   /** T11.20：Claude 版本够不够、Windows 沙盒装没装。 */
   "claude-sandbox:status": { request: undefined; response: ClaudeSandboxStatusView };
   /** T11.20：`claude sandbox install`（界面先确认；会弹一次 UAC）。 */
@@ -2348,6 +2354,9 @@ export const INVOKE_CHANNELS = [
   "external-links:list",
   "external-links:set-path",
   "external-links:clear-path",
+  "external-links:plugin-status",
+  "external-links:plugin-install",
+  "external-links:plugin-uninstall",
   "runtimes:reasoning-effort-levels",
   "secrets:masked-tail",
   "config:get",

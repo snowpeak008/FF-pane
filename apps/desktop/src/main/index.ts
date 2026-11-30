@@ -22,7 +22,12 @@ import {
   startMainWatchdog,
   watchWindowResponsiveness,
 } from "./diagnostics";
-import { createExternalLinksHandlers } from "./external-links/links-main";
+import { LINKS_PLUGIN_DEF } from "./external-links/links-plugin";
+import { LINKS_ENDPOINT_FILE_NAME } from "./external-links/links-protocol";
+import {
+  createExternalLinksHandlers,
+  startExternalLinksChannel,
+} from "./external-links/links-main";
 import { createGeminiAccountHandlers } from "./gemini-account";
 import { createKnowledgeHandlers } from "./knowledge";
 import type { MemoryIndexService } from "./memory-index";
@@ -39,6 +44,7 @@ import {
 import {
   type AgyPluginMainOptions,
   createAgyPluginHandlers,
+  createLinksPluginHandlers,
   createAgyPluginStatusReader,
   runAgyPluginAutoUpdate,
   shouldAutoUpdateAgyPlugin,
@@ -345,6 +351,30 @@ async function bootstrap(): Promise<void> {
     ipcMain,
     createExternalLinksHandlers({ globalRoot: resolveGlobalRoot() }),
   );
+  // 外链插件（ffpane-links）：同样由用户在设置里添加，启动时只更新已装的。
+  const linksPluginOptions: AgyPluginMainOptions = {
+    ...agyPluginOptions,
+    spec: {
+      ...agyPluginOptions.spec,
+      endpointFile: join(resolveGlobalRoot(), LINKS_ENDPOINT_FILE_NAME),
+    },
+  };
+  registerInvokeHandlers(ipcMain, createLinksPluginHandlers(linksPluginOptions, LINKS_PLUGIN_DEF));
+  if (
+    shouldAutoUpdateAgyPlugin({ isPackaged: app.isPackaged, automatedTest: isAutomatedTestEnv() })
+  ) {
+    void runAgyPluginAutoUpdate(linksPluginOptions, LINKS_PLUGIN_DEF).then((line) =>
+      console.log(`[user-mods] ${line}`),
+    );
+  }
+  // 外链通道：只读，口令文件放自己的数据目录，退出时关。
+  void startExternalLinksChannel({ globalRoot: resolveGlobalRoot() }).then((handle) => {
+    if (handle !== undefined) {
+      app.once("will-quit", () => {
+        void handle.close();
+      });
+    }
+  });
   // Claude 沙盒（T11.20）：设置里看状态、装、卸，走用户自己那份 Claude 的 claude sandbox 命令。
   registerInvokeHandlers(ipcMain, createClaudeSandboxHandlers());
 

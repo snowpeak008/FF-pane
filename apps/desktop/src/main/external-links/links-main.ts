@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { writeTextAtomic } from "@ff-pane/storage";
+import { createProjectRegistry, writeTextAtomic } from "@ff-pane/storage";
 import type { ExternalLinksActionResult } from "../../shared-ipc/contracts";
 import type { InvokeHandlers } from "../../shared-ipc/server";
 import {
@@ -23,6 +23,13 @@ import {
   resolveExePath,
   withInstallPath,
 } from "./links";
+import {
+  createEgressLogger,
+  createLinksToolExecutor,
+  LINKS_EGRESS_LOG_FILE_NAME,
+  type LinksChannelHandle,
+  startLinksChannel,
+} from "./links-channel";
 
 const REG_TIMEOUT_MS = 8000;
 
@@ -191,4 +198,41 @@ export function createExternalLinksHandlers(
       return await result(next);
     },
   };
+}
+
+/**
+ * 启动外链通道（Antigravity 里的外链插件经它读计划和外链状态，只读）。
+ * 失败只记日志、不影响 FF-pane 启动；返回的句柄在退出时关。
+ */
+export async function startExternalLinksChannel(options: {
+  readonly globalRoot: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly deps?: LinkDetectDeps;
+}): Promise<LinksChannelHandle | undefined> {
+  try {
+    const detectDeps = options.deps ?? createLinkDetectDeps(options.env);
+    const configFile = join(options.globalRoot, LINKS_CONFIG_FILE_NAME);
+    const registry = createProjectRegistry(join(options.globalRoot, "projects.json"));
+    const execute = createLinksToolExecutor({
+      listLinks: async () => buildLinkViews(await readConfig(configFile), detectDeps),
+      listProjects: async () =>
+        (await registry.listProjects()).map((p) => ({
+          id: String(p.id),
+          name: p.name,
+          rootPath: p.rootPath,
+        })),
+      logEgress: createEgressLogger(join(options.globalRoot, LINKS_EGRESS_LOG_FILE_NAME)),
+      now: () => Date.now(),
+    });
+    return await startLinksChannel({
+      globalRoot: options.globalRoot,
+      execute,
+      log: (message) => console.log(`[external-links] ${message}`),
+    });
+  } catch (error) {
+    console.error(
+      `[external-links] 通道没启动：${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
 }
