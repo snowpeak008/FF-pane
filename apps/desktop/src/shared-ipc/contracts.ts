@@ -703,6 +703,10 @@ export interface RemoteDeviceView {
   /** 最近一次打招呼时对方开放给我的项目（还没连上过就没有）。 */
   readonly shares?: readonly RemotePeerShareView[];
   readonly paused?: boolean;
+  /** 这次走的是局域网还是云服务器中转。 */
+  readonly route?: "lan" | "relay";
+  /** 对方经云服务器接受连接时在服务器上的端口。 */
+  readonly relayPort?: number;
 }
 
 /** A 端：一个远程工作区（本机项目挂上对方的开放项目）。 */
@@ -783,6 +787,26 @@ export interface RemoteClientSessionView {
 export interface RemoteSandboxStatusView {
   readonly state: "installed" | "not-installed" | "outdated" | "unsupported" | "unknown";
   readonly detail?: string;
+}
+
+/** 云服务器中转（第四期）。 */
+export interface RemoteRelayView {
+  readonly host?: string;
+  readonly port: number;
+  readonly user: string;
+  /** 核对过的服务器指纹；没有就是还没核对。 */
+  readonly fingerprint?: string;
+  /** 本机经服务器接受连接（要同时开着「允许别的电脑连接」）。 */
+  readonly publish: boolean;
+  readonly listenPort: number;
+  readonly state: "off" | "connecting" | "online" | "error";
+  readonly error?: string;
+}
+
+export interface RemoteRelayResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly relay: RemoteRelayView;
 }
 
 /** 审计日志一条（两端共用）。 */
@@ -2327,7 +2351,7 @@ export interface IpcInvokeContracts {
     response: { readonly found: readonly RemoteFoundView[] };
   };
   "remote:probe": {
-    request: { readonly host: string; readonly port: number };
+    request: { readonly host: string; readonly port: number; readonly viaRelayPort?: number };
     response: {
       readonly ok: boolean;
       readonly error?: string;
@@ -2341,6 +2365,7 @@ export interface IpcInvokeContracts {
       readonly port: number;
       readonly code: string;
       readonly hostKey: string;
+      readonly viaRelayPort?: number;
     };
     response: RemoteClientResult;
   };
@@ -2361,6 +2386,29 @@ export interface IpcInvokeContracts {
     response: { readonly entries: readonly RemoteAuditEntryView[] };
   };
   "remote:audit-clear": { request: undefined; response: { readonly ok: boolean } };
+  /** 云服务器中转：配置、核对服务器指纹、生成服务器设置脚本。 */
+  "remote:relay-view": { request: undefined; response: RemoteRelayView };
+  "remote:relay-set": {
+    request: {
+      readonly host: string;
+      readonly port: number;
+      readonly user: string;
+      readonly publish: boolean;
+      readonly listenPort: number;
+    };
+    response: RemoteRelayResult;
+  };
+  "remote:relay-probe": {
+    request: undefined;
+    response: {
+      readonly ok: boolean;
+      readonly error?: string;
+      readonly hostKey?: string;
+      readonly fingerprint?: string;
+    };
+  };
+  "remote:relay-trust": { request: { readonly hostKey: string }; response: RemoteRelayResult };
+  "remote:relay-script": { request: undefined; response: { readonly script: string } };
   /** 远程会话的沙盒：状态、安装（弹一次 UAC）。 */
   "remote:sandbox-status": { request: undefined; response: RemoteSandboxStatusView };
   "remote:sandbox-install": {
@@ -2714,6 +2762,11 @@ export const INVOKE_CHANNELS = [
   "remote:workspace-remove",
   "remote:audit-list",
   "remote:audit-clear",
+  "remote:relay-view",
+  "remote:relay-set",
+  "remote:relay-probe",
+  "remote:relay-trust",
+  "remote:relay-script",
   "remote:sandbox-status",
   "remote:sandbox-install",
   "remote:host-sessions",

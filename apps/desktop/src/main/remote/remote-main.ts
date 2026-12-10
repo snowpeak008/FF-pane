@@ -19,6 +19,7 @@ import { isValidHost } from "./client-config";
 import { isRemoteShell, isValidPort } from "./host-config";
 import { HostSessions } from "./host-sessions";
 import type { KeyVault } from "./identity";
+import { isRelayUser } from "./relay";
 import { RemoteService } from "./remote-service";
 import { installSandbox, readSandboxStatus } from "./sandbox-admin";
 
@@ -104,25 +105,33 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
       return service.clientView();
     },
     "remote:discover": async () => ({ found: await service.discover() }),
-    "remote:probe": async ({ host: address, port }) => {
-      if (!isValidHost(address) || !isValidPort(port)) {
+    "remote:probe": async ({ host: address, port, viaRelayPort }) => {
+      const relayPort = isValidPort(viaRelayPort) ? viaRelayPort : undefined;
+      if (relayPort === undefined && (!isValidHost(address) || !isValidPort(port))) {
         return { ok: false, error: "地址或端口不对" };
       }
       try {
-        return { ok: true, ...(await service.probe(address, port)) };
+        return { ok: true, ...(await service.probe(address, port, relayPort)) };
       } catch (error) {
         return { ok: false, error: message(error) };
       }
     },
-    "remote:pair": ({ host: address, port, code, hostKey }) =>
+    "remote:pair": ({ host: address, port, code, hostKey, viaRelayPort }) =>
       client(() => {
-        if (!isValidHost(address) || !isValidPort(port)) {
+        const relayPort = isValidPort(viaRelayPort) ? viaRelayPort : undefined;
+        if (relayPort === undefined && (!isValidHost(address) || !isValidPort(port))) {
           throw new Error("地址或端口不对");
         }
         if (!/^\d{6}$/.test(String(code).trim())) {
           throw new Error("配对码是 6 位数字");
         }
-        return service.pair({ host: address, port, code: String(code), hostKey: String(hostKey) });
+        return service.pair({
+          host: address,
+          port,
+          code: String(code),
+          hostKey: String(hostKey),
+          ...(relayPort !== undefined ? { viaRelayPort: relayPort } : {}),
+        });
       }),
     "remote:device-remove": ({ deviceId }) => client(() => service.removeDevice(String(deviceId))),
     "remote:workspace-add": ({ projectId, deviceId, remoteProjectId, label }) =>
@@ -140,6 +149,44 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
       await clearAuditLog(service.auditLogFile);
       return { ok: true };
     },
+    "remote:relay-view": () => service.relayView(),
+    "remote:relay-set": async ({ host: address, port, user, publish, listenPort }) => {
+      try {
+        const text = String(address ?? "").trim();
+        if (text !== "" && !isValidHost(text)) {
+          throw new Error("服务器地址不对");
+        }
+        if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535) {
+          throw new Error("SSH 端口不对");
+        }
+        if (!isRelayUser(user)) {
+          throw new Error("账户名只能是小写字母、数字、下划线、减号");
+        }
+        if (!isValidPort(listenPort)) {
+          throw new Error("服务器上的端口要在 1024 到 65535 之间");
+        }
+        await service.setRelay({ host: text, port, user, publish: publish === true, listenPort });
+        return { ok: true, relay: await service.relayView() };
+      } catch (error) {
+        return { ok: false, error: message(error), relay: await service.relayView() };
+      }
+    },
+    "remote:relay-probe": async () => {
+      try {
+        return { ok: true, ...(await service.probeRelay()) };
+      } catch (error) {
+        return { ok: false, error: message(error) };
+      }
+    },
+    "remote:relay-trust": async ({ hostKey }) => {
+      try {
+        await service.trustRelay(String(hostKey));
+        return { ok: true, relay: await service.relayView() };
+      } catch (error) {
+        return { ok: false, error: message(error), relay: await service.relayView() };
+      }
+    },
+    "remote:relay-script": async () => ({ script: await service.relayScript() }),
     "remote:sandbox-status": () => readSandboxStatus(resolveSrtWinPath()),
     "remote:sandbox-install": async () => {
       const result = await installSandbox(resolveSrtWinPath());

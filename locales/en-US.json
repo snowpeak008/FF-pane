@@ -1791,7 +1791,11 @@
       "remove": "Remove",
       "noShares": "The other side has not opened any project to this computer.",
       "removeTitle": "Remove this device?",
-      "removeBody": "Remote workspaces on it are removed too. The pairing record on the other side has to be removed there."
+      "removeBody": "Remote workspaces on it are removed too. The pairing record on the other side has to be removed there.",
+      "route": {
+        "lan": "LAN",
+        "relay": "Via relay"
+      }
     },
     "add": {
       "title": "Add a device",
@@ -1806,7 +1810,9 @@
       "code": "6-digit code",
       "pair": "Pair",
       "pairFailed": "Pairing failed",
-      "paired": "Paired"
+      "paired": "Paired",
+      "viaRelay": "Through the cloud relay (other side not on this network)",
+      "relayPort": "Other side's port on the server"
     },
     "workspaces": {
       "title": "Remote workspaces",
@@ -1874,6 +1880,30 @@
       "hint": "At \"Edit + run commands\", commands from other computers run under a sandbox account and can only write this project. Without the sandbox such commands are refused. It is the same sandbox Claude windows use; install once.",
       "confirmTitle": "Install the sandbox?",
       "confirmBody": "Windows asks once for administrator approval. It creates a restricted account named srt-sandbox and lets it read the tools in your user folder (credential stores excluded); the first time can take a few minutes."
+    },
+    "relay": {
+      "title": "Cloud relay",
+      "hint": "When the two computers are not on the same network, relay through your own cloud server. The server only uses its built-in SSH, no FF-pane; encryption is end-to-end between the two computers, the server cannot see commands or file contents. Use the same server on both computers and run the setup script below on the server once for each.",
+      "host": "Server address",
+      "port": "SSH port",
+      "user": "Account on the server",
+      "save": "Save",
+      "check": "Check server",
+      "confirm": "Server fingerprint is {{fp}}. Same as on the server (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub)?",
+      "trust": "Yes, this server",
+      "trusted": "Server fingerprint checked: {{fp}}",
+      "publish": "Accept other computers through this server (needs \"Allow other computers to connect\" on)",
+      "listenPort": "Port on the server",
+      "listenPortHint": "Tell the other side this port: {{port}}",
+      "script": "Copy server setup script",
+      "scriptHint": "Run once on the server as root: creates a dedicated account and adds this computer's key (forwarding only, no login). Run again after adding devices or changing the port.",
+      "scriptCopied": "Setup script copied",
+      "state": {
+        "off": "Not in use",
+        "connecting": "Connecting to server",
+        "online": "Connected to server",
+        "error": "Cannot reach server"
+      }
     }
   }
 }

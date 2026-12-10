@@ -42,6 +42,8 @@ export interface HostHandlerDeps {
   /** 给这台电脑攒着的提示（比如 B 的主人手动执行过的命令），取一次清一次。 */
   readonly takeNotes?: (deviceId: string) => readonly string[];
   readonly execute?: HostExecutor;
+  /** 本机经云服务器接受连接时在服务器上开的端口（告诉对方，第四期）。 */
+  readonly relayPort?: () => number | undefined;
   readonly audit?: AuditLogger;
   readonly now: () => number;
 }
@@ -76,6 +78,7 @@ export function createHostHandler(deps: HostHandlerDeps) {
         deviceId: self.deviceId,
         name: self.name,
         paused: deps.isPaused(peer.deviceId),
+        ...(deps.relayPort?.() !== undefined ? { relayPort: deps.relayPort() } : {}),
         shares: peerShares(config, peer)
           .filter((s) => names.has(s.projectId))
           .map((s) => ({

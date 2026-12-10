@@ -11,9 +11,18 @@ import type {
   RemoteFoundView,
   RemoteHostView,
   RemotePeerShareView,
+  RemoteRelayView,
 } from "../../shared-ipc/contracts";
 import { type AuditLogger, auditFile, createAuditLogger } from "./audit";
-import { pairWithDevice, probeHostKey, RemoteDevicePool } from "./client";
+import {
+  type ConnectTarget,
+  type LocalIdentity,
+  openConnection,
+  pairWithDevice,
+  probeHostKey,
+  RemoteConnectError,
+  RemoteDevicePool,
+} from "./client";
 import {
   addWorkspace,
   type ClientConfig,
@@ -22,6 +31,7 @@ import {
   readClientConfig,
   withDevice,
   withDeviceName,
+  withDeviceRelayPort,
   withoutDevice,
   withoutWorkspace,
   writeClientConfig,
@@ -62,7 +72,22 @@ import {
 } from "./identity";
 import { PairingCodes } from "./pairing";
 import type { RemoteRequest, RemoteResponse } from "./protocol";
+import {
+  openRelayTunnel,
+  probeRelayHostKey,
+  type RelayConfig,
+  RelayPublisher,
+  readRelayConfig,
+  relayConfigFile,
+  relayReady,
+  relayServerScript,
+  writeRelayConfig,
+} from "./relay";
 import type { RemoteToolDeps, RemoteWorkspaceInfo } from "./remote-tool";
+import type { Client } from "./ssh2-lib";
+
+/** 只经云服务器连的设备，局域网地址处填这个。 */
+export const RELAY_ONLY_HOST = "relay";
 
 export interface RemoteServiceOptions {
   readonly globalRoot: string;
@@ -148,7 +173,180 @@ export class RemoteService {
       },
       now: this.now,
       onStatus: () => this.options.onChanged?.(),
+      open: (device, identity) => this.openDevice(device, identity),
     });
+    this.publisher = new RelayPublisher({
+      config: () => this.readRelay(),
+      privateKey: () => this.me().privateKey,
+      accept: (stream) => {
+        if (this.server !== undefined) {
+          this.server.injectSocket(stream);
+        } else {
+          stream.destroy();
+        }
+      },
+      log: this.log,
+      onState: () => this.options.onChanged?.(),
+    });
+  }
+
+  // ---------- 第四期：云服务器中转 ----------
+
+  private readonly publisher: RelayPublisher;
+  private publishedPort: number | undefined;
+  /** 每台设备这次走的是哪条路。 */
+  private readonly routes = new Map<string, "lan" | "relay">();
+
+  private get relayFile(): string {
+    return relayConfigFile(this.options.globalRoot);
+  }
+
+  readRelay(): Promise<RelayConfig> {
+    return readRelayConfig(this.relayFile, this.me().deviceId);
+  }
+
+  async updateRelay(fn: (config: RelayConfig) => RelayConfig): Promise<RelayConfig> {
+    const next = fn(await this.readRelay());
+    await writeRelayConfig(this.relayFile, next);
+    this.publishedPort = next.listenPort;
+    // 只有开着「允许连接」时才经服务器接受连接
+    if (this.server !== undefined) {
+      this.publisher.restart();
+    } else {
+      this.publisher.stop();
+    }
+    return next;
+  }
+
+  relayState(): { readonly state: string; readonly error?: string } {
+    return {
+      state: this.publisher.state,
+      ...(this.publisher.error !== undefined ? { error: this.publisher.error } : {}),
+    };
+  }
+
+  route(deviceId: string): "lan" | "relay" | undefined {
+    return this.routes.get(deviceId);
+  }
+
+  async relayView(): Promise<RemoteRelayView> {
+    const config = await this.readRelay();
+    const fingerprint = config.hostKey !== undefined ? fingerprintOf(config.hostKey) : undefined;
+    return {
+      ...(config.host !== undefined ? { host: config.host } : {}),
+      port: config.port,
+      user: config.user,
+      ...(fingerprint !== undefined ? { fingerprint } : {}),
+      publish: config.publish,
+      listenPort: config.listenPort,
+      state: this.publisher.state,
+      ...(this.publisher.error !== undefined ? { error: this.publisher.error } : {}),
+    };
+  }
+
+  /** 改服务器设置。地址、端口变了，之前核对的服务器指纹作废。 */
+  async setRelay(input: {
+    readonly host: string;
+    readonly port: number;
+    readonly user: string;
+    readonly publish: boolean;
+    readonly listenPort: number;
+  }): Promise<void> {
+    await this.updateRelay((c) => {
+      const host = input.host.trim();
+      const sameServer = c.host === host && c.port === input.port;
+      const { hostKey: _old, host: _h, ...rest } = c;
+      return {
+        ...rest,
+        ...(host !== "" ? { host } : {}),
+        port: input.port,
+        user: input.user,
+        publish: input.publish,
+        listenPort: input.listenPort,
+        ...(sameServer && c.hostKey !== undefined ? { hostKey: c.hostKey } : {}),
+      };
+    });
+  }
+
+  async probeRelay(): Promise<{ hostKey: string; fingerprint: string }> {
+    const config = await this.readRelay();
+    if (config.host === undefined) {
+      throw new Error("先填服务器地址");
+    }
+    return probeRelayHostKey(config.host, config.port);
+  }
+
+  async trustRelay(hostKey: string): Promise<void> {
+    if (fingerprintOf(hostKey) === undefined) {
+      throw new Error("服务器的钥匙认不出来");
+    }
+    await this.updateRelay((c) => ({ ...c, hostKey: hostKey.trim() }));
+  }
+
+  /** 本机这把钥匙在服务器上的设置脚本。 */
+  async relayScript(): Promise<string> {
+    const config = await this.readRelay();
+    const devices = (await readClientConfig(this.clientFile)).devices;
+    const openPorts = [
+      ...new Set(devices.map((d) => d.relayPort).filter((p): p is number => p !== undefined)),
+    ];
+    return relayServerScript({
+      user: config.user,
+      publicKey: this.me().publicKey,
+      deviceName: this.me().name,
+      ...(config.publish ? { listenPort: config.listenPort } : {}),
+      openPorts,
+    });
+  }
+
+  /** 连一台设备：先试局域网（短超时），不通再经云服务器。 */
+  private async openDevice(device: KnownDevice, identity: LocalIdentity): Promise<Client> {
+    const relay = await this.readRelay();
+    const canRelay = device.relayPort !== undefined && relayReady(relay);
+    let lanError: unknown;
+    if (device.host !== RELAY_ONLY_HOST) {
+      try {
+        const client = await openConnection({ host: device.host, port: device.port }, identity, {
+          expectedHostKey: device.hostKey,
+          timeoutMs: canRelay ? 4000 : 8000,
+        });
+        this.routes.set(device.deviceId, "lan");
+        return client;
+      } catch (error) {
+        if (
+          !canRelay ||
+          (error instanceof RemoteConnectError &&
+            error.kind !== "unreachable" &&
+            error.kind !== "timeout")
+        ) {
+          throw error;
+        }
+        lanError = error;
+      }
+    }
+    if (!canRelay || device.relayPort === undefined || !relayReady(relay)) {
+      throw lanError ?? new Error("这台设备没有局域网地址，本机也没配云服务器中转");
+    }
+    const stream = await openRelayTunnel(relay, identity.privateKey, device.relayPort);
+    const client = await openConnection(
+      { host: "relay", port: device.relayPort, sock: stream },
+      identity,
+      {
+        expectedHostKey: device.hostKey,
+      },
+    );
+    this.routes.set(device.deviceId, "relay");
+    return client;
+  }
+
+  /** 经云服务器连对方（配对前核对指纹、配对时用）。 */
+  private async relayTarget(relayPort: number): Promise<ConnectTarget> {
+    const relay = await this.readRelay();
+    if (!relayReady(relay)) {
+      throw new Error("本机还没配好云服务器（地址、核对过的服务器指纹）");
+    }
+    const stream = await openRelayTunnel(relay, this.me().privateKey, relayPort);
+    return { host: "relay", port: relayPort, sock: stream };
   }
 
   private get hostFile(): string {
@@ -224,7 +422,9 @@ export class RemoteService {
             } as RemoteResponse),
       audit: this.audit,
       now: this.now,
+      relayPort: () => (this.publisher.state === "online" ? this.publishedPort : undefined),
     });
+    this.publishedPort = (await this.readRelay()).listenPort;
     try {
       this.server = await startHostServer(
         {
@@ -258,6 +458,7 @@ export class RemoteService {
         { port: this.options.discoveryPort ?? discoveryPort(), log: this.log },
       );
       this.log(`允许连接：在端口 ${this.server.port} 上听`);
+      this.publisher.start();
     } catch (error) {
       this.server = undefined;
       const message = error instanceof Error ? error.message : String(error);
@@ -269,6 +470,7 @@ export class RemoteService {
   }
 
   private async stopServer(): Promise<void> {
+    this.publisher.stop();
     this.responder?.close();
     this.responder = undefined;
     const server = this.server;
@@ -433,6 +635,7 @@ export class RemoteService {
   private deviceView(device: KnownDevice): RemoteDeviceView {
     const status = this.pool.status(device.deviceId);
     const hello = this.hellos.get(device.deviceId);
+    const route = this.routes.get(device.deviceId);
     return {
       deviceId: device.deviceId,
       name: device.name,
@@ -441,6 +644,8 @@ export class RemoteService {
       port: device.port,
       state: status.state,
       ...(status.error !== undefined ? { error: status.error } : {}),
+      ...(route !== undefined && status.state === "online" ? { route } : {}),
+      ...(device.relayPort !== undefined ? { relayPort: device.relayPort } : {}),
       ...(hello !== undefined ? { shares: hello.shares, paused: hello.paused } : {}),
     };
   }
@@ -483,6 +688,11 @@ export class RemoteService {
       if (name !== device.name) {
         await this.updateClient((c) => withDeviceName(c, device.deviceId, name));
       }
+      const relayPort =
+        typeof response["relayPort"] === "number" ? response["relayPort"] : undefined;
+      if (relayPort !== undefined && relayPort !== device.relayPort) {
+        await this.updateClient((c) => withDeviceRelayPort(c, device.deviceId, relayPort));
+      }
     }
     return response;
   }
@@ -502,8 +712,14 @@ export class RemoteService {
       .map((f) => ({ ...f, known: known.has(f.deviceId) }));
   }
 
-  probe(host: string, port: number): Promise<{ hostKey: string; fingerprint: string }> {
-    return probeHostKey({ host, port });
+  async probe(
+    host: string,
+    port: number,
+    viaRelayPort?: number,
+  ): Promise<{ hostKey: string; fingerprint: string }> {
+    return probeHostKey(
+      viaRelayPort !== undefined ? await this.relayTarget(viaRelayPort) : { host, port },
+    );
   }
 
   /** 配对。成功后登记设备并记下它开放给我的项目。 */
@@ -512,14 +728,20 @@ export class RemoteService {
     readonly port: number;
     readonly code: string;
     readonly hostKey: string;
+    /** 经云服务器配对：对方在服务器上的端口。 */
+    readonly viaRelayPort?: number;
   }): Promise<KnownDevice> {
     const fingerprint = fingerprintOf(input.hostKey);
     if (fingerprint === undefined) {
       throw new Error("对方的钥匙认不出来");
     }
     const me = this.me();
+    const target =
+      input.viaRelayPort !== undefined
+        ? await this.relayTarget(input.viaRelayPort)
+        : { host: input.host, port: input.port };
     const response = await pairWithDevice(
-      { host: input.host, port: input.port },
+      target,
       { deviceId: me.deviceId, privateKey: me.privateKey },
       { expectedHostKey: input.hostKey, code: input.code.trim(), myName: me.name },
     );
@@ -535,9 +757,10 @@ export class RemoteService {
       name: typeof response["name"] === "string" ? response["name"].slice(0, 40) : input.host,
       hostKey: input.hostKey.trim(),
       fingerprint,
-      host: input.host,
-      port: input.port,
+      host: input.viaRelayPort !== undefined ? RELAY_ONLY_HOST : input.host,
+      port: input.viaRelayPort !== undefined ? input.viaRelayPort : input.port,
       addedAt: this.now(),
+      ...(input.viaRelayPort !== undefined ? { relayPort: input.viaRelayPort } : {}),
     };
     this.pool.disconnect(deviceId);
     await this.updateClient((c) => withDevice(c, device));
@@ -715,6 +938,7 @@ export class RemoteService {
   }
 
   async close(): Promise<void> {
+    this.publisher.stop();
     await this.sessions?.close();
     this.pool.close();
     await this.stopServer();

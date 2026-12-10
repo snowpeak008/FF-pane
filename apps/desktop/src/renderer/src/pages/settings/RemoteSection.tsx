@@ -25,6 +25,7 @@ import type {
   RemoteHostResult,
   RemoteHostView,
   RemotePeerShareView,
+  RemoteRelayView,
   RemoteSandboxStatusView,
   RemoteShellKind,
 } from "../../../../shared-ipc/contracts";
@@ -612,6 +613,9 @@ function AddDeviceForm({
   const [probe, setProbe] = useState<{ hostKey: string; fingerprint: string } | undefined>();
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+  // 经云服务器：填对方在服务器上的端口（对方设置 → 远程 → 云服务器里看得到）
+  const [viaRelay, setViaRelay] = useState(false);
+  const [relayPort, setRelayPort] = useState("");
 
   const search = async (): Promise<void> => {
     setSearching(true);
@@ -628,8 +632,9 @@ function AddDeviceForm({
     setProbe(undefined);
     setBusy(true);
     const settled = await invokeQuery("remote:probe", {
-      host: address.trim(),
-      port: Number(portText),
+      host: address.trim() === "" ? "relay" : address.trim(),
+      port: Number(portText) || 47210,
+      ...(viaRelay ? { viaRelayPort: Number(relayPort) } : {}),
     });
     setBusy(false);
     if (settled.status === "error") {
@@ -655,10 +660,11 @@ function AddDeviceForm({
     const result = await act<RemoteClientResult>(
       () =>
         invokeQuery("remote:pair", {
-          host: host.trim(),
-          port: Number(port),
+          host: host.trim() === "" ? "relay" : host.trim(),
+          port: Number(port) || 47210,
           code: code.trim(),
           hostKey: probe.hostKey,
+          ...(viaRelay ? { viaRelayPort: Number(relayPort) } : {}),
         }),
       t("remote.add.pairFailed"),
     );
@@ -717,31 +723,58 @@ function AddDeviceForm({
           </Button>
         </div>
       ))}
+      <label className="flex items-center gap-2 text-xs text-fg">
+        <input
+          type="checkbox"
+          checked={viaRelay}
+          data-testid="remote-add-via-relay"
+          onChange={(e) => {
+            setViaRelay(e.target.checked);
+            setProbe(undefined);
+          }}
+        />
+        {t("remote.add.viaRelay")}
+      </label>
       <div className="flex flex-wrap items-center gap-2">
-        <Input
-          className="w-48"
-          placeholder={t("remote.add.host")}
-          value={host}
-          data-testid="remote-add-host"
-          onChange={(e) => {
-            setHost(e.target.value);
-            setProbe(undefined);
-          }}
-        />
-        <Input
-          className="w-24"
-          value={port}
-          aria-label={t("remote.host.port")}
-          data-testid="remote-add-port"
-          onChange={(e) => {
-            setPort(e.target.value);
-            setProbe(undefined);
-          }}
-        />
+        {viaRelay ? (
+          <Input
+            className="w-48"
+            placeholder={t("remote.add.relayPort")}
+            value={relayPort}
+            data-testid="remote-add-relay-port"
+            onChange={(e) => {
+              setRelayPort(e.target.value.replace(/\D/g, ""));
+              setProbe(undefined);
+            }}
+          />
+        ) : (
+          <>
+            <Input
+              className="w-48"
+              placeholder={t("remote.add.host")}
+              value={host}
+              data-testid="remote-add-host"
+              onChange={(e) => {
+                setHost(e.target.value);
+                setProbe(undefined);
+              }}
+            />
+            <Input
+              className="w-24"
+              value={port}
+              aria-label={t("remote.host.port")}
+              data-testid="remote-add-port"
+              onChange={(e) => {
+                setPort(e.target.value);
+                setProbe(undefined);
+              }}
+            />
+          </>
+        )}
         <Button
           size="sm"
           variant="secondary"
-          disabled={host.trim() === "" || busy}
+          disabled={(viaRelay ? relayPort.trim() === "" : host.trim() === "") || busy}
           loading={busy && probe === undefined}
           data-testid="remote-add-check"
           onClick={() => void check(host, port)}
@@ -932,6 +965,11 @@ function MyDevicesPanel(): ReactElement {
             >
               {t(`remote.state.${device.state}`)}
             </Badge>
+            {device.route !== undefined ? (
+              <Badge tone="neutral" data-testid={`remote-device-${device.deviceId}-route`}>
+                {t(`remote.devices.route.${device.route}`)}
+              </Badge>
+            ) : null}
             {device.paused === true ? (
               <Badge tone="warning">{t("remote.devices.paused")}</Badge>
             ) : null}
@@ -1031,6 +1069,228 @@ function MyDevicesPanel(): ReactElement {
   );
 }
 
+// ---------- 云服务器中转 ----------
+
+function RelayPanel(): ReactElement {
+  const { t } = useTranslation();
+  const [view, setView] = useState<RemoteRelayView | undefined>();
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState("22");
+  const [user, setUser] = useState("ffpane");
+  const [listenPort, setListenPort] = useState("");
+  const [probe, setProbe] = useState<{ hostKey: string; fingerprint: string } | undefined>();
+  const [script, setScript] = useState<string | undefined>();
+  const [publishShown, setPublishShown] = useState<boolean | undefined>();
+  const [busy, setBusy] = useState(false);
+
+  const fill = useCallback((next: RemoteRelayView): void => {
+    setView(next);
+    setHost(next.host ?? "");
+    setPort(String(next.port));
+    setUser(next.user);
+    setListenPort(String(next.listenPort));
+  }, []);
+
+  useEffect(() => {
+    void invokeQuery("remote:relay-view").then((settled) => {
+      if (settled.status === "success") {
+        fill(settled.data);
+      }
+    });
+    const timer = setInterval(() => {
+      void invokeQuery("remote:relay-view").then((settled) => {
+        if (settled.status === "success") {
+          setView(settled.data);
+        }
+      });
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [fill]);
+
+  const save = async (publish: boolean): Promise<void> => {
+    setBusy(true);
+    const settled = await invokeQuery("remote:relay-set", {
+      host,
+      port: Number(port),
+      user,
+      publish,
+      listenPort: Number(listenPort),
+    });
+    setBusy(false);
+    if (settled.status === "error") {
+      toast.error(settled.error.message);
+      return;
+    }
+    if (!settled.data.ok) {
+      toast.error(settled.data.error ?? t("remote.saveFailed"));
+    }
+    fill(settled.data.relay);
+  };
+
+  const check = async (): Promise<void> => {
+    setBusy(true);
+    const settled = await invokeQuery("remote:relay-probe");
+    setBusy(false);
+    if (settled.status === "error" || !settled.data.ok || settled.data.hostKey === undefined) {
+      toast.error(
+        settled.status === "error"
+          ? settled.error.message
+          : (settled.data.error ?? t("remote.add.probeFailed")),
+      );
+      return;
+    }
+    setProbe({ hostKey: settled.data.hostKey, fingerprint: settled.data.fingerprint ?? "" });
+  };
+
+  const trust = async (): Promise<void> => {
+    if (probe === undefined) {
+      return;
+    }
+    const settled = await invokeQuery("remote:relay-trust", { hostKey: probe.hostKey });
+    if (settled.status === "success") {
+      setProbe(undefined);
+      fill(settled.data.relay);
+    }
+  };
+
+  const showScript = async (): Promise<void> => {
+    const settled = await invokeQuery("remote:relay-script");
+    if (settled.status === "success") {
+      setScript(settled.data.script);
+      try {
+        await navigator.clipboard.writeText(settled.data.script);
+        toast.success(t("remote.relay.scriptCopied"));
+      } catch {
+        // 复制不了就只显示
+      }
+    }
+  };
+
+  if (view === undefined) {
+    return <InlineLoading />;
+  }
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3"
+      data-testid="remote-relay"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-fg">{t("remote.relay.title")}</span>
+        <Badge
+          tone={view.state === "online" ? "success" : view.state === "error" ? "danger" : "neutral"}
+          data-testid="remote-relay-state"
+        >
+          {t(`remote.relay.state.${view.state}`)}
+        </Badge>
+      </div>
+      <p className="text-2xs text-fg-subtle">{t("remote.relay.hint")}</p>
+      {view.error !== undefined ? <p className="text-2xs text-danger-text">{view.error}</p> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          className="w-56"
+          placeholder={t("remote.relay.host")}
+          value={host}
+          data-testid="remote-relay-host"
+          onChange={(e) => setHost(e.target.value)}
+        />
+        <Input
+          className="w-20"
+          value={port}
+          aria-label={t("remote.relay.port")}
+          data-testid="remote-relay-port"
+          onChange={(e) => setPort(e.target.value)}
+        />
+        <Input
+          className="w-28"
+          value={user}
+          aria-label={t("remote.relay.user")}
+          data-testid="remote-relay-user"
+          onChange={(e) => setUser(e.target.value)}
+        />
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          data-testid="remote-relay-save"
+          onClick={() => void save(view.publish)}
+        >
+          {t("remote.relay.save")}
+        </Button>
+      </div>
+      {view.host !== undefined ? (
+        view.fingerprint !== undefined ? (
+          <p className="text-2xs text-fg-muted" data-testid="remote-relay-fingerprint">
+            {t("remote.relay.trusted", { fp: shortFp(view.fingerprint) })}
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void check()}>
+              {t("remote.relay.check")}
+            </Button>
+            {probe !== undefined ? (
+              <>
+                <span className="break-all text-2xs text-fg">
+                  {t("remote.relay.confirm", { fp: probe.fingerprint })}
+                </span>
+                <Button size="sm" variant="primary" onClick={() => void trust()}>
+                  {t("remote.relay.trust")}
+                </Button>
+              </>
+            ) : null}
+          </div>
+        )
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2 text-xs text-fg">
+          <input
+            type="checkbox"
+            checked={publishShown ?? view.publish}
+            data-testid="remote-relay-publish"
+            onChange={(e) => {
+              const next = e.target.checked;
+              // 先按用户点的显示，保存完以结果为准
+              setPublishShown(next);
+              void save(next).then(() => setPublishShown(undefined));
+            }}
+          />
+          {t("remote.relay.publish")}
+        </label>
+        <Input
+          className="w-24"
+          value={listenPort}
+          aria-label={t("remote.relay.listenPort")}
+          data-testid="remote-relay-listen-port"
+          onChange={(e) => setListenPort(e.target.value)}
+          onBlur={() => {
+            if (listenPort !== String(view.listenPort)) {
+              void save(view.publish);
+            }
+          }}
+        />
+        <span className="text-2xs text-fg-subtle">
+          {t("remote.relay.listenPortHint", { port: view.listenPort })}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid="remote-relay-script"
+          onClick={() => void showScript()}
+        >
+          {t("remote.relay.script")}
+        </Button>
+        <span className="text-2xs text-fg-subtle">{t("remote.relay.scriptHint")}</span>
+      </div>
+      {script !== undefined ? (
+        <pre className="max-h-48 overflow-auto rounded-sm bg-surface-sunken p-2 text-2xs text-fg">
+          {script}
+        </pre>
+      ) : null}
+    </div>
+  );
+}
+
 // ---------- 审计日志 ----------
 
 function AuditPanel(): ReactElement {
@@ -1122,6 +1382,7 @@ export function RemoteSection(): ReactElement {
       <p className="text-xs text-fg-muted">{t("remote.intro")}</p>
       <ThisDevicePanel />
       <MyDevicesPanel />
+      <RelayPanel />
       <AuditPanel />
     </section>
   );

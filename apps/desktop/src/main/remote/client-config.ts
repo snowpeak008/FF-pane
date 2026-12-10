@@ -26,6 +26,8 @@ export interface KnownDevice {
   readonly host: string;
   readonly port: number;
   readonly addedAt: number;
+  /** 对方经云服务器接受连接时，它在服务器上开的端口（第四期）。 */
+  readonly relayPort?: number;
 }
 
 export interface RemoteWorkspace {
@@ -88,6 +90,7 @@ function parseDevice(raw: unknown): KnownDevice | undefined {
     host: r["host"],
     port: r["port"],
     addedAt: typeof r["addedAt"] === "number" ? r["addedAt"] : 0,
+    ...(isValidPort(r["relayPort"]) ? { relayPort: r["relayPort"] } : {}),
   };
 }
 
@@ -153,6 +156,23 @@ export function withDeviceAddress(
   return {
     ...config,
     devices: config.devices.map((d) => (d.deviceId === deviceId ? { ...d, host, port } : d)),
+  };
+}
+
+export function withDeviceRelayPort(
+  config: ClientConfig,
+  deviceId: string,
+  relayPort: number | undefined,
+): ClientConfig {
+  return {
+    ...config,
+    devices: config.devices.map((d) => {
+      if (d.deviceId !== deviceId) {
+        return d;
+      }
+      const { relayPort: _old, ...rest } = d;
+      return relayPort === undefined ? rest : { ...rest, relayPort };
+    }),
   };
 }
 
