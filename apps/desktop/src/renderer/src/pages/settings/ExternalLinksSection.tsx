@@ -5,9 +5,10 @@
  * 装了也可以手动配安装路径，之后 FF-pane 以这个路径为准。
  * 第一期只认软件在哪，不连接它、不读它的数据、不往里面写东西。
  * 第三期加「允许领任务和回报」开关（默认关）：开了以后，外链插件的 task_next / task_wait / task_report 才能用。
+ * 第四期加「复制专用对话提示词」和出口日志（看发出过什么、清空）。
  */
 
-import { FolderOpen, RefreshCw } from "lucide-react";
+import { Copy, FolderOpen, RefreshCw } from "lucide-react";
 import { type ReactElement, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -193,6 +194,124 @@ function LinkRow({
         {t("externalLinks.allowTasks.label", { name: link.name })}
       </label>
       <p className="text-2xs text-fg-subtle">{t("externalLinks.allowTasks.hint")}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          className="gap-1"
+          data-testid={`external-link-${link.id}-copy-prompt`}
+          onClick={() => {
+            void navigator.clipboard
+              .writeText(t("externalLinks.prompt.text"))
+              .then(() => toast.success(t("externalLinks.prompt.copied")))
+              .catch(() => toast.error(t("externalLinks.prompt.copyFailed")));
+          }}
+        >
+          <Copy aria-hidden size={14} />
+          {t("externalLinks.prompt.copy")}
+        </Button>
+        <span className="text-2xs text-fg-subtle">{t("externalLinks.prompt.hint")}</span>
+      </div>
+    </div>
+  );
+}
+
+function formatTime(at: number): string {
+  return new Date(at).toLocaleString();
+}
+
+/** 出口日志：外链插件每次调用记一行（发了什么、多大，不记内容）。默认只显示最近一次的时间，点开看记录。 */
+function EgressLogPanel(): ReactElement {
+  const { t } = useTranslation();
+  const query = useInvokeQuery("external-links:egress-list");
+  const data = queryData(query.state);
+  const [open, setOpen] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const entries = data?.entries ?? [];
+  const last = entries[0];
+
+  const clear = async (): Promise<void> => {
+    const settled = await invokeQuery("external-links:egress-clear");
+    if (settled.status === "error") {
+      toast.error(settled.error.message);
+    }
+    query.refetch();
+  };
+
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3"
+      data-testid="links-egress-panel"
+      data-count={entries.length}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-fg">{t("externalLinks.egress.title")}</span>
+        <span className="text-xs text-fg-muted" data-testid="links-egress-last">
+          {last !== undefined
+            ? t("externalLinks.egress.last", { time: formatTime(last.at), tool: last.tool })
+            : t("externalLinks.egress.none")}
+        </span>
+      </div>
+      <p className="text-xs text-fg-muted">{t("externalLinks.egress.intro")}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          data-testid="links-egress-toggle"
+          disabled={entries.length === 0}
+          onClick={() => {
+            setOpen((value) => !value);
+            query.refetch();
+          }}
+        >
+          {open ? t("externalLinks.egress.hide") : t("externalLinks.egress.show")}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid="links-egress-clear"
+          disabled={entries.length === 0}
+          onClick={() => setConfirmClear(true)}
+        >
+          {t("externalLinks.egress.clear")}
+        </Button>
+      </div>
+      {open && entries.length > 0 ? (
+        <ul
+          className="flex max-h-64 flex-col gap-0.5 overflow-auto font-mono text-2xs text-fg-muted"
+          data-testid="links-egress-list"
+        >
+          {entries.map((entry) => (
+            <li
+              key={`${entry.at}-${entry.tool}-${entry.taskId ?? entry.path ?? ""}`}
+              className={entry.error !== undefined ? "text-warning-text" : undefined}
+            >
+              {t("externalLinks.egress.row", {
+                time: formatTime(entry.at),
+                tool: entry.tool,
+                target: [entry.project, entry.path ?? entry.taskId].filter(Boolean).join(" / "),
+                bytes: entry.bytes,
+              })}
+              {entry.error !== undefined
+                ? t("externalLinks.egress.error", { error: entry.error })
+                : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <ConfirmDialog
+        open={confirmClear}
+        onOpenChange={setConfirmClear}
+        title={t("externalLinks.egress.confirmClearTitle")}
+        description={t("externalLinks.egress.confirmClearBody")}
+        tone="primary"
+        confirmLabel={t("externalLinks.egress.clear")}
+        onConfirm={() => {
+          setConfirmClear(false);
+          setOpen(false);
+          void clear();
+        }}
+      />
     </div>
   );
 }
@@ -384,6 +503,7 @@ export function ExternalLinksSection(): ReactElement {
         links.map((link) => <LinkRow key={link.id} link={link} onChanged={() => query.refetch()} />)
       )}
       <LinksPluginPanel />
+      <EgressLogPanel />
     </section>
   );
 }

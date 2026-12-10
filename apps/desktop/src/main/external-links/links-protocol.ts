@@ -99,6 +99,26 @@ export const LINKS_MCP_TOOLS: readonly McpToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: "handoff_read",
+    description:
+      "新对话开始时先调这个：看上次对话留下的交接、你手上还没回报的任务、还有几个任务等你领。需要用户在 FF-pane 里允许领任务。",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "handoff_save",
+    description:
+      "写交接：对话太长要换新对话前（工具结果会提示你），把做到哪、注意事项写下来，新对话用 handoff_read 接上。会覆盖上一次的交接，最多 4000 字。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        note: { type: "string", description: "交接内容：做到哪、没做完的、注意事项" },
+      },
+      required: ["note"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 /** 要等待的工具：小进程和通道都得给它比普通调用更长的超时。 */

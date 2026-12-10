@@ -23,6 +23,7 @@ import { dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { writeTextAtomic } from "@ff-pane/storage";
 import type { McpToolResult } from "../../mcp/protocol";
 import type { ExternalLinkView } from "../../shared-ipc/contracts";
+import { countClaim, describeHandoff, readHandoff, renewalHint, saveHandoff } from "./link-handoff";
 import {
   claimNextLinkTask,
   describeClaimedTask,
@@ -76,6 +77,8 @@ export interface LinksToolDeps {
   readonly link?: LinkIdentity;
   /** 用户有没有允许这个外链领任务和回报。没给就当不允许。 */
   readonly tasksAllowed?: () => Promise<boolean>;
+  /** 交接文件（handoff_save / handoff_read 和「该换新对话」的计数）。没给就不提供交接。 */
+  readonly handoffFile?: string;
   /** 测试注入：task_wait 两次查之间怎么等。 */
   readonly waitSleep?: (ms: number) => Promise<void>;
 }
@@ -280,6 +283,8 @@ export function createLinksToolExecutor(
       case "task_next":
       case "task_wait":
       case "task_report":
+      case "handoff_read":
+      case "handoff_save":
         return await taskTool(name, args);
       default:
         return { text: `不认识的工具：${name}`, isError: true };
@@ -287,7 +292,7 @@ export function createLinksToolExecutor(
   };
 
   async function taskTool(
-    name: "task_next" | "task_wait" | "task_report",
+    name: "task_next" | "task_wait" | "task_report" | "handoff_read" | "handoff_save",
     args: Readonly<Record<string, unknown>>,
   ): Promise<McpToolResult> {
     const link = deps.link;
@@ -306,6 +311,23 @@ export function createLinksToolExecutor(
         return await finish(name, { text: found.error, isError: true });
       }
       scope = [found.project];
+    }
+    if (name === "handoff_read" || name === "handoff_save") {
+      if (deps.handoffFile === undefined) {
+        return await finish(name, { text: "这个版本的 FF-pane 没有提供交接。", isError: true });
+      }
+      if (name === "handoff_save") {
+        const note = typeof args["note"] === "string" ? args["note"] : "";
+        if (note.trim() === "") {
+          return await finish(name, { text: "note 不能为空。", isError: true });
+        }
+        const saved = await saveHandoff(deps.handoffFile, note, deps.now());
+        return await finish(name, {
+          text: `交接已保存（${saved.note?.length ?? 0} 字）。现在可以请用户开一个新对话，新对话先调 handoff_read。`,
+        });
+      }
+      const state = await readHandoff(deps.handoffFile);
+      return await finish(name, { text: await describeHandoff(state, scope, link) });
     }
     if (name === "task_report") {
       const taskId = str(args["taskId"]);
@@ -330,9 +352,13 @@ export function createLinksToolExecutor(
           : status === "progress"
             ? "已记下进度，租期已续。"
             : "已记下，FF-pane 的管理者会处理。可以用 task_next 领下一个。";
+      const hint =
+        status !== "progress" && deps.handoffFile !== undefined
+          ? renewalHint((await readHandoff(deps.handoffFile)).claimsSinceHandoff)
+          : undefined;
       return await finish(
         name,
-        { text: `任务 ${taskId}：${after}` },
+        { text: `任务 ${taskId}：${after}${hint ?? ""}` },
         { project: outcome.project.name, taskId },
       );
     }
@@ -350,9 +376,17 @@ export function createLinksToolExecutor(
       return await finish(name, { text: "暂无派给你的任务。" });
     }
     const brief = await readBrief(claimed.project.rootPath, claimed.task.brief);
+    let hint: string | undefined;
+    if (deps.handoffFile !== undefined) {
+      try {
+        hint = renewalHint(await countClaim(deps.handoffFile));
+      } catch {
+        // 计数写不进去不影响领任务
+      }
+    }
     return await finish(
       name,
-      { text: describeClaimedTask(claimed, brief) },
+      { text: `${describeClaimedTask(claimed, brief)}${hint ?? ""}` },
       { project: claimed.project.name, taskId: claimed.task.id },
     );
   }

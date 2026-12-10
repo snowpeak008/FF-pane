@@ -13,10 +13,17 @@ import { dirname, join } from "node:path";
 import { createProjectRegistry, writeTextAtomic } from "@ff-pane/storage";
 import type { ExternalLinksActionResult } from "../../shared-ipc/contracts";
 import type { InvokeHandlers } from "../../shared-ipc/server";
+import {
+  clearEgressLog,
+  handoffFile,
+  readEgressEntries,
+  readLinkTaskSummary,
+} from "./link-handoff";
 import { recycleExpiredLinkTasks } from "./link-tasks";
 import {
   buildLinkViews,
   findLinkDef,
+  LINK_DEFS,
   LINKS_CONFIG_FILE_NAME,
   type LinkDetectDeps,
   type LinksConfig,
@@ -170,7 +177,10 @@ type ExternalLinksChannel =
   | "external-links:list"
   | "external-links:set-path"
   | "external-links:clear-path"
-  | "external-links:set-allow-tasks";
+  | "external-links:set-allow-tasks"
+  | "external-links:task-summary"
+  | "external-links:egress-list"
+  | "external-links:egress-clear";
 
 export function createExternalLinksHandlers(
   options: ExternalLinksMainOptions,
@@ -219,6 +229,32 @@ export function createExternalLinksHandlers(
       await writeTextAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
       return await result(next);
     },
+    "external-links:task-summary": async ({ projectId }) => {
+      const registry = createProjectRegistry(join(options.globalRoot, "projects.json"));
+      const project = (await registry.listProjects()).find((p) => p.id === projectId);
+      if (project === undefined) {
+        return [];
+      }
+      const config = await readConfig(file);
+      const now = Date.now();
+      return await Promise.all(
+        LINK_DEFS.map((def) =>
+          readLinkTaskSummary(
+            project.rootPath,
+            { id: def.id, name: def.name },
+            linkAllowsTasks(config, def.id),
+            now,
+          ),
+        ),
+      );
+    },
+    "external-links:egress-list": async () => ({
+      entries: await readEgressEntries(join(options.globalRoot, LINKS_EGRESS_LOG_FILE_NAME)),
+    }),
+    "external-links:egress-clear": async () => {
+      await clearEgressLog(join(options.globalRoot, LINKS_EGRESS_LOG_FILE_NAME));
+      return { ok: true };
+    },
   };
 }
 
@@ -257,6 +293,7 @@ export async function startExternalLinksChannel(options: {
         ? {
             link: { id: antigravity.id, name: antigravity.name },
             tasksAllowed: async () => linkAllowsTasks(await readConfig(configFile), antigravity.id),
+            handoffFile: handoffFile(options.globalRoot, antigravity.id),
           }
         : {}),
     });

@@ -1653,7 +1653,7 @@
   },
   "externalLinks": {
     "title": "外链",
-    "intro": "FF-pane 能连接的外部软件。这一步只认软件装在哪：不启动它、不读它的数据、不往里面写东西。",
+    "intro": "FF-pane 能连接的外部软件。FF-pane 不启动它、不读它的数据、不往它的对话里输入；它要读计划、领任务，都是自己通过下面的外链插件来问 FF-pane。",
     "refresh": "重新检测",
     "state": {
       "not-installed": "当前设备未安装",
@@ -1677,6 +1677,32 @@
     "allowTasks": {
       "label": "允许 {{name}} 领任务和回报",
       "hint": "打开后，Antigravity 里的对话可以通过外链插件领 FF-pane 管理者派给它的任务，并回报进度和结果。回报只记进任务账本，做完也要经检查和管理者判定才算完成。默认关闭，随时可以关。"
+    },
+    "prompt": {
+      "copy": "复制专用对话提示词",
+      "hint": "在 Antigravity 里开一个专用对话，粘贴进去，它就会去 FF-pane 领任务。",
+      "copied": "已复制，去 Antigravity 的专用对话里粘贴",
+      "copyFailed": "复制失败",
+      "text": "你是 FF-pane 的外部执行者，通过 ffpane-links 工具和 FF-pane 协作。\n1. 先调 handoff_read，看上次对话留下的交接和你手上还没回报的任务，有就先做完它们。\n2. 用 task_next 领任务，按任务里的说明在给出的项目目录里干活，用你自己的权限和审批；干活期间用 task_report status=progress 报进度。\n3. 做完用 task_report status=done，写 summary、changedFiles、remaining；卡住用 blocked，做不了用 failed。\n4. 再用 task_next 领下一个。返回「暂无」时调一次 task_wait；仍然「暂无」就结束这一轮，不要反复空调，等我再叫你。\n5. 工具结果提示该换新对话时，做完手上的任务后用 handoff_save 写交接，再告诉我开新对话。"
+    },
+    "badge": {
+      "waiting": "{{name}} 待领 {{count}}",
+      "hint": "有任务派给了 {{name}}，等它来领。FF-pane 不能叫醒它，请到它的专用对话里让它领任务。点一下复制提示词。",
+      "hintStale": "派给 {{name}} 的任务已经等了 {{minutes}} 分钟没人领。请到它的专用对话里让它领任务。点一下复制提示词。",
+      "hintNotAllowed": "有任务派给了 {{name}}，但设置 → 外链里还没允许它领任务，任务会一直等着。点一下复制提示词。"
+    },
+    "egress": {
+      "title": "出口日志",
+      "intro": "外链插件每次调用都记一行：什么时候、哪个工具、哪个项目的哪个文件或任务、发出多少字节。不记内容。",
+      "last": "最近一次调用：{{time}}（{{tool}}）",
+      "none": "还没有调用记录",
+      "show": "查看记录",
+      "hide": "收起",
+      "clear": "清空",
+      "row": "{{time}}  {{tool}}  {{target}}  {{bytes}} 字节",
+      "error": "  出错：{{error}}",
+      "confirmClearTitle": "清空出口日志？",
+      "confirmClearBody": "会删掉所有调用记录。之后的调用照常记。"
     },
     "plugin": {
       "title": "外链工具插件",

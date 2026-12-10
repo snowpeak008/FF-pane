@@ -227,7 +227,7 @@ describe("本机通道与小进程", () => {
     expect(out.text).toContain("没有在运行");
   });
 
-  it("走完整的 MCP：tools/list 是三个只读工具加三个任务工具", async () => {
+  it("走完整的 MCP：tools/list 是只读工具、任务工具和交接工具", async () => {
     const options = createLinksMcpOptions(undefined);
     const response = await handleMcpMessage(
       { jsonrpc: "2.0", id: 1, method: "tools/list" },
@@ -243,11 +243,13 @@ describe("本机通道与小进程", () => {
       "task_next",
       "task_wait",
       "task_report",
+      "handoff_read",
+      "handoff_save",
     ]);
     const readOnly = LINKS_MCP_TOOLS.filter((t) => t.annotations?.readOnlyHint === true).map(
       (t) => t.name,
     );
-    expect(readOnly).toEqual(["links_list", "plan_list", "plan_read"]);
+    expect(readOnly).toEqual(["links_list", "plan_list", "plan_read", "handoff_read"]);
   });
 });
 

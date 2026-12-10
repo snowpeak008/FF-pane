@@ -28,6 +28,7 @@ import { PageHeader } from "../../layout/PageHeader";
 import { useWorkbenchStore } from "../../stores/workbench";
 import { useWorkbenchCanvasStore } from "../../stores/workbench-canvas";
 import { GridLayout } from "./GridLayout";
+import { LinkTasksBadge } from "./LinkTasksBadge";
 import { NewWindowDialog, type NewWindowDialogResult } from "./NewWindowDialog";
 import { TabBar } from "./TabBar";
 import { WorkbenchCanvasPanel } from "./WorkbenchCanvasPanel";
@@ -325,6 +326,7 @@ export function WorkbenchPage(): ReactElement {
         }
         actions={
           <>
+            <LinkTasksBadge projectId={entry.id} />
             <WorkbenchResourcesIcon />
             <Tooltip
               content={
