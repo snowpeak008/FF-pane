@@ -228,6 +228,8 @@ test("画板图片走 ffpane-canvas://：缩略图、大图、带标记预览；
       .poll(() => existsSync(join(canvasDir, "revisions", "big.png.marked.png")))
       .toBe(true);
 
+    // 气泡输入框交了以后会收起；收起前按 Esc 只会收起它，所以先等它收起。
+    await expect(input).toHaveCount(0);
     // Esc 先关大图，再按一次关画板。
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("canvas-viewer")).toHaveCount(0);

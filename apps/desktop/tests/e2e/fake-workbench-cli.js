@@ -460,7 +460,11 @@ async function main() {
     }
     process.stdout.write("FFPANE_CHILD_MARKER=1\n");
     await new Promise((resolve) => setTimeout(resolve, 20000));
-    const report = await tool("ffpane_report", { status: "done", summary: "执行做完了" });
+    const report = await tool("ffpane_report", {
+      status: "done",
+      summary: "执行做完了",
+      checks: [{ command: "e2e 假检查", result: "pass" }],
+    });
     process.stdout.write(`FFPANE_TEAM_REPORT=${report.text}\n`);
     keepAlive();
     return;
@@ -511,7 +515,11 @@ async function main() {
     process.stdout.write("FFPANE_CHILD_MARKER=1\n");
     // 留时间给界面收下子窗口并把布局存回去，再汇报。
     await new Promise((resolve) => setTimeout(resolve, 5000));
-    const report = await tool("ffpane_report", { status: "done", summary: "执行做完了" });
+    const report = await tool("ffpane_report", {
+      status: "done",
+      summary: "执行做完了",
+      checks: [{ command: "e2e 假检查", result: "pass" }],
+    });
     process.stdout.write(`FFPANE_WATCH_REPORT=${report.text}\n`);
     keepAlive();
     return;
@@ -567,7 +575,11 @@ async function main() {
       keepAlive();
       return;
     }
-    const report = await tool("ffpane_report", { status: "done", summary: "前端完成" });
+    const report = await tool("ffpane_report", {
+      status: "done",
+      summary: "前端完成",
+      checks: [{ command: "e2e 假检查", result: "pass" }],
+    });
     const opened = await tool("ffpane_open_window", {
       cli: "claude",
       role: "worker",

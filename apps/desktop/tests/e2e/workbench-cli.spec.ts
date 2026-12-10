@@ -602,7 +602,8 @@ test("Codex 由 notify 报出会话编号，续接 argv 为 resume <id>", async 
     expect(argv[0]).toBe("resume");
     expect(argv).toContain(claimedId);
     expect(argv).not.toContain("--last");
-    expect(argv).not.toContain("--dangerously-bypass-hook-trust");
+    // T11.7（Tony 2026-11-28 定）：内联 PostToolUse hook 要带免审核参数才会跑。
+    expect(argv).toContain("--dangerously-bypass-hook-trust");
     expect(argv.join("\n")).toContain("notify=[");
     expect(argv.join("\n")).not.toContain("features.hooks");
   } finally {
@@ -957,7 +958,8 @@ test("T10.6：Codex notify 的 agent-turn-complete 之后才自动投递", async
     expect(notifyArgv[0]?.toLowerCase()).toMatch(/node(?:\.exe)?$/);
     expect(notifyArgv[1]).toMatch(/workbench-hook\.mjs$/);
     expect(notifyArgv.join("\n")).not.toMatch(/cmd\.exe|powershell|\.cmd|\.bat/i);
-    expect(argv).not.toContain("--dangerously-bypass-hook-trust");
+    // T11.7（Tony 2026-11-28 定）：内联 PostToolUse hook 要带免审核参数才会跑。
+    expect(argv).toContain("--dangerously-bypass-hook-trust");
     expect(argv.join("\n")).not.toContain("features.hooks");
 
     await pane.getByTestId("workbench-role-badge").click();
