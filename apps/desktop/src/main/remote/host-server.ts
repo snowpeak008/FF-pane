@@ -10,7 +10,6 @@
  */
 
 import type { Duplex } from "node:stream";
-import { type AuthContext, type Connection, Server, utils } from "ssh2";
 import { isAllowedLanSource } from "./addresses";
 import type { HostConfig, PairedPeer } from "./host-config";
 import { isDeviceId } from "./host-config";
@@ -24,6 +23,7 @@ import {
   type RemoteResponse,
   remoteError,
 } from "./protocol";
+import { type AuthContext, type Connection, Server, utils } from "./ssh2-lib";
 
 /** 中转进来的连接在 ssh2 看来的「来源地址」（不是合法 IP，局域网上的人冒充不了）。 */
 export const RELAY_SOURCE_MARK = "ffpane-relay";

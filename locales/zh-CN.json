@@ -743,7 +743,8 @@
       "workbench": "工作台",
       "models": "模型",
       "tools": "工具",
-      "skills": "技能"
+      "skills": "技能",
+      "remote": "远程"
     },
     "providers": {
       "title": "模型来源（Provider）",
@@ -1722,6 +1723,110 @@
         "disabled": "已添加但被禁用",
         "current": "已添加",
         "stale": "已添加，内容需要更新"
+      }
+    }
+  },
+  "remote": {
+    "title": "远程",
+    "intro": "两台电脑都装 FF-pane，就能让这台的 AI 在另一台上干活（在对方的 PowerShell 或 cmd 里跑命令、读写对方开放的项目），token 只花在发起的这台。也可以反过来，允许别的电脑连本机。只走局域网，对方的主人自己点同意、随时能暂停和断开。",
+    "saveFailed": "没保存成功",
+    "state": {
+      "online": "在线",
+      "offline": "离线",
+      "connecting": "正在连",
+      "key-mismatch": "钥匙不对",
+      "denied": "被拒绝"
+    },
+    "shell": {
+      "powershell": "PowerShell",
+      "cmd": "cmd"
+    },
+    "host": {
+      "title": "本机",
+      "fingerprint": "指纹 {{fp}}",
+      "name": "名字",
+      "enabled": "允许别的电脑连接",
+      "enabledHint": "打开后本机在局域网上等别的 FF-pane 来连。只有配对过的电脑能进来，只能碰下面开放的项目。",
+      "port": "端口",
+      "listening": "正在等连接（端口 {{port}}）",
+      "notListening": "没在等连接",
+      "firewall": "第一次打开时 Windows 防火墙会问要不要允许 FF-pane 联网：只勾「专用网络」，不要勾「公用网络」。"
+    },
+    "shares": {
+      "title": "开放的项目",
+      "hint": "别的电脑只能碰这里列的项目。每个项目设一个最高权限档：对方窗口的档再高，在本机也不超过这一档。「可改+跑命令」时命令在沙盒里跑，只能写这个项目。",
+      "empty": "还没有开放项目。",
+      "missing": "（项目已删除）",
+      "maxPermission": "最高权限",
+      "upTo": "最高：{{level}}",
+      "shell": "命令行",
+      "remove": "收回",
+      "pick": "选一个项目开放",
+      "add": "开放"
+    },
+    "pairing": {
+      "title": "配对码",
+      "create": "生成配对码",
+      "cancel": "作废",
+      "status": "还剩 {{seconds}} 秒、可试 {{tries}} 次。请对方核对本机指纹开头是 {{fp}}。",
+      "hint": "勾上这次要给对方的项目，再生成配对码，告诉对方。配对码 5 分钟有效、最多试 5 次、用一次就作废。"
+    },
+    "peers": {
+      "title": "已配对的电脑",
+      "empty": "还没有电脑配对过。",
+      "paused": "已暂停",
+      "pause": "暂停",
+      "resume": "恢复",
+      "disconnect": "断开",
+      "remove": "移除",
+      "projects": "能用：",
+      "removeTitle": "移除这台电脑？",
+      "removeBody": "移除后它马上断开，以后也连不上，要再用得重新配对。"
+    },
+    "devices": {
+      "title": "我连的设备",
+      "hint": "配对过的设备。设备开放给本机的项目，可以挂到本机某个项目上，成为这个项目的远程工作区。",
+      "refresh": "刷新",
+      "paused": "对方暂停了",
+      "remove": "移除",
+      "noShares": "对方没给本机开放项目。",
+      "removeTitle": "移除这台设备？",
+      "removeBody": "挂在它上面的远程工作区也会一起去掉。对方那边的配对记录要对方自己移除。"
+    },
+    "add": {
+      "title": "添加设备",
+      "discover": "在局域网里找",
+      "noneFound": "没找到。确认对方打开了「允许别的电脑连接」，或者手动填地址。",
+      "known": "已添加",
+      "use": "连这台",
+      "host": "对方的地址，比如 192.168.1.20",
+      "check": "下一步",
+      "probeFailed": "连不上对方",
+      "confirmFingerprint": "对方的指纹开头是 {{fp}}。请和对方屏幕上「本机」那里显示的对一下，一样再填配对码。",
+      "code": "6 位配对码",
+      "pair": "配对",
+      "pairFailed": "配对没成功",
+      "paired": "配对成功"
+    },
+    "workspaces": {
+      "title": "远程工作区",
+      "hint": "本机项目里的 AI 窗口可以用工作台的远程工具在这些工作区里跑命令、读写文件。名字给 AI 和你叫，同一个项目里不能重。",
+      "empty": "还没有远程工作区。",
+      "pickProject": "挂到本机哪个项目",
+      "label": "工作区名字",
+      "mount": "挂上",
+      "line": "本机「{{project}}」→ {{device}} 的「{{remote}}」",
+      "remove": "去掉"
+    },
+    "audit": {
+      "title": "远程操作记录",
+      "hint": "本机收到的和发出的远程操作都记在这里（命令原文、文件路径、结果），文件内容不记。",
+      "clear": "清空",
+      "empty": "还没有记录。",
+      "owner": "本机主人",
+      "side": {
+        "host": "收到",
+        "client": "发出"
       }
     }
   }

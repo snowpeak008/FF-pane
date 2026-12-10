@@ -743,7 +743,8 @@
       "workbench": "Workbench",
       "models": "Models",
       "tools": "Tools",
-      "skills": "Skills"
+      "skills": "Skills",
+      "remote": "Remote"
     },
     "providers": {
       "title": "Model providers",
@@ -1722,6 +1723,110 @@
         "disabled": "Added but disabled",
         "current": "Added",
         "stale": "Added, needs update"
+      }
+    }
+  },
+  "remote": {
+    "title": "Remote",
+    "intro": "With FF-pane on both computers, AI on this computer can work on another one (run commands in its PowerShell or cmd, read and write the projects it opens to you); tokens are spent only on the computer that starts the work. You can also let other computers connect to this one. LAN only; the other owner agrees explicitly and can pause or disconnect at any time.",
+    "saveFailed": "Could not save",
+    "state": {
+      "online": "Online",
+      "offline": "Offline",
+      "connecting": "Connecting",
+      "key-mismatch": "Key mismatch",
+      "denied": "Denied"
+    },
+    "shell": {
+      "powershell": "PowerShell",
+      "cmd": "cmd"
+    },
+    "host": {
+      "title": "This computer",
+      "fingerprint": "Fingerprint {{fp}}",
+      "name": "Name",
+      "enabled": "Allow other computers to connect",
+      "enabledHint": "When on, this computer waits on the LAN for other FF-panes. Only paired computers get in, and only to the projects opened below.",
+      "port": "Port",
+      "listening": "Waiting for connections (port {{port}})",
+      "notListening": "Not listening",
+      "firewall": "The first time, Windows Firewall asks whether FF-pane may use the network: tick only \"Private networks\", not \"Public networks\"."
+    },
+    "shares": {
+      "title": "Opened projects",
+      "hint": "Other computers can only touch the projects listed here. Each has a maximum permission: however high the other window's level, it never exceeds this one here. With \"Edit + run commands\", commands run in a sandbox and can only write this project.",
+      "empty": "No project opened yet.",
+      "missing": "(project deleted)",
+      "maxPermission": "Maximum permission",
+      "upTo": "Up to: {{level}}",
+      "shell": "Shell",
+      "remove": "Close",
+      "pick": "Pick a project to open",
+      "add": "Open"
+    },
+    "pairing": {
+      "title": "Pairing code",
+      "create": "Create pairing code",
+      "cancel": "Cancel",
+      "status": "{{seconds}} s left, {{tries}} tries left. Ask the other side to check this computer's fingerprint starts with {{fp}}.",
+      "hint": "Tick the projects to give this time, create a code and tell it to the other side. The code is valid for 5 minutes, 5 tries, single use."
+    },
+    "peers": {
+      "title": "Paired computers",
+      "empty": "No computer has paired yet.",
+      "paused": "Paused",
+      "pause": "Pause",
+      "resume": "Resume",
+      "disconnect": "Disconnect",
+      "remove": "Remove",
+      "projects": "Can use:",
+      "removeTitle": "Remove this computer?",
+      "removeBody": "It is disconnected at once and cannot connect again unless it pairs again."
+    },
+    "devices": {
+      "title": "My devices",
+      "hint": "Paired devices. A project a device opens to this computer can be mounted on one of your projects as a remote workspace.",
+      "refresh": "Refresh",
+      "paused": "Paused by the other side",
+      "remove": "Remove",
+      "noShares": "The other side has not opened any project to this computer.",
+      "removeTitle": "Remove this device?",
+      "removeBody": "Remote workspaces on it are removed too. The pairing record on the other side has to be removed there."
+    },
+    "add": {
+      "title": "Add a device",
+      "discover": "Find on LAN",
+      "noneFound": "None found. Check that the other side turned on \"Allow other computers to connect\", or enter the address.",
+      "known": "Added",
+      "use": "Use this",
+      "host": "Address, e.g. 192.168.1.20",
+      "check": "Next",
+      "probeFailed": "Could not reach the other side",
+      "confirmFingerprint": "The other side's fingerprint starts with {{fp}}. Compare it with \"This computer\" on the other screen; if it matches, enter the pairing code.",
+      "code": "6-digit code",
+      "pair": "Pair",
+      "pairFailed": "Pairing failed",
+      "paired": "Paired"
+    },
+    "workspaces": {
+      "title": "Remote workspaces",
+      "hint": "AI windows in your project can run commands and read/write files in these workspaces with the workbench remote tool. The name is how you and the AI refer to it; unique within a project.",
+      "empty": "No remote workspace yet.",
+      "pickProject": "Mount on which project",
+      "label": "Workspace name",
+      "mount": "Mount",
+      "line": "Local \"{{project}}\" → \"{{remote}}\" on {{device}}",
+      "remove": "Remove"
+    },
+    "audit": {
+      "title": "Remote activity",
+      "hint": "Remote operations this computer received or sent (command text, file paths, results). File contents are not logged.",
+      "clear": "Clear",
+      "empty": "Nothing yet.",
+      "owner": "Local owner",
+      "side": {
+        "host": "In",
+        "client": "Out"
       }
     }
   }

@@ -3,7 +3,6 @@
  * 覆盖：核对指纹、配对成功、码错作废、过期、用过作废、移除后连不上、钥匙变了拒绝、hello 只给开放的项目。
  */
 
-import { utils } from "ssh2";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   openConnection,
@@ -25,6 +24,7 @@ import { createHostHandler } from "../src/main/remote/host-handler";
 import { type HostServerHandle, startHostServer } from "../src/main/remote/host-server";
 import { fingerprintOf } from "../src/main/remote/identity";
 import { PAIRING_MAX_TRIES, PairingCodes } from "../src/main/remote/pairing";
+import { generateEd25519KeyPair } from "../src/main/remote/ssh2-lib";
 
 const servers: HostServerHandle[] = [];
 const pools: RemoteDevicePool[] = [];
@@ -38,8 +38,7 @@ afterEach(async () => {
 });
 
 function keyPair(): { privateKey: string; publicKey: string } {
-  const pair = utils.generateKeyPairSync("ed25519");
-  return { privateKey: pair.private, publicKey: pair.public.trim() };
+  return { ...generateEd25519KeyPair() };
 }
 
 const A_ID = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";

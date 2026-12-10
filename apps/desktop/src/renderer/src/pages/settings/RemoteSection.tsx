@@ -1,0 +1,1041 @@
+/**
+ * 设置 →「远程」（docs/远程主机开发计划.md R1.8）。
+ *
+ * 两块：
+ * - 本机：名字、指纹、允许别的电脑连接（端口）、开放的项目（上限、命令行）、配对码、已配对的电脑；
+ * - 我连的设备：局域网里找、手动填地址、核对指纹、填配对码；每台设备开放给我的项目可以挂到本机项目上（远程工作区）。
+ * 外加审计日志：两边做过什么都查得到。
+ */
+
+import {
+  type ProjectRegistryEntry,
+  WORKBENCH_PERMISSION_LEVELS,
+  type WorkbenchPermissionLevel,
+} from "@ff-pane/shared";
+import { RefreshCw, Search } from "lucide-react";
+import { type ReactElement, useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+import type {
+  RemoteAuditEntryView,
+  RemoteClientResult,
+  RemoteClientView,
+  RemoteDeviceView,
+  RemoteFoundView,
+  RemoteHostResult,
+  RemoteHostView,
+  RemotePeerShareView,
+  RemoteShellKind,
+} from "../../../../shared-ipc/contracts";
+import { InlineLoading } from "../../components/states/LoadingState";
+import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
+import { Input } from "../../components/ui/Input";
+import { inputVariants } from "../../components/ui/input.variants";
+import { invokeQuery } from "../../ipc/query";
+import { cn } from "../../lib/cn";
+
+const selectClass = cn(inputVariants({}), "w-40 cursor-pointer");
+const SHELLS: readonly RemoteShellKind[] = ["powershell", "cmd"];
+
+function shortFp(fingerprint: string): string {
+  return fingerprint.replace(/^SHA256:/, "").slice(0, 8);
+}
+
+function useProjects(): readonly ProjectRegistryEntry[] {
+  const [projects, setProjects] = useState<readonly ProjectRegistryEntry[]>([]);
+  useEffect(() => {
+    void invokeQuery("projects:list").then((settled) => {
+      if (settled.status === "success") {
+        setProjects(settled.data);
+      }
+    });
+  }, []);
+  return projects;
+}
+
+/** 调一个改设置的通道：失败弹出原因，成功把最新的样子交回去。 */
+async function act<T extends { ok: boolean; error?: string }>(
+  run: () => ReturnType<typeof invokeQuery>,
+  fallback: string,
+): Promise<T | undefined> {
+  const settled = await run();
+  if (settled.status === "error") {
+    toast.error(settled.error.message);
+    return undefined;
+  }
+  const data = settled.data as T;
+  if (!data.ok) {
+    toast.error(data.error ?? fallback);
+  }
+  return data;
+}
+
+function useCountdown(until: number | undefined): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (until === undefined) {
+      return undefined;
+    }
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [until]);
+  return until === undefined ? 0 : Math.max(0, Math.ceil((until - now) / 1000));
+}
+
+// ---------- 本机 ----------
+
+function ThisDevicePanel(): ReactElement {
+  const { t } = useTranslation();
+  const projects = useProjects();
+  const [view, setView] = useState<RemoteHostView | undefined>();
+  const [loadError, setLoadError] = useState<string | undefined>();
+  const [name, setName] = useState("");
+  const [port, setPort] = useState("");
+  const [addProject, setAddProject] = useState("");
+  const [pairPick, setPairPick] = useState<readonly string[]>([]);
+  const [removePeer, setRemovePeer] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [enabledShown, setEnabledShown] = useState<boolean | undefined>();
+
+  const load = useCallback(async (): Promise<void> => {
+    const settled = await invokeQuery("remote:host-view");
+    if (settled.status === "error") {
+      setLoadError(settled.error.message);
+      return;
+    }
+    setLoadError(undefined);
+    setView(settled.data);
+  }, []);
+
+  useEffect(() => {
+    void load();
+    // 在线状态、配对是否成功会变，开着这页时隔几秒看一次。
+    const timer = setInterval(() => void load(), 3000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  // 只在第一次拿到时填表，之后由用户改
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 刻意只按设备 ID 触发
+  useEffect(() => {
+    if (view !== undefined) {
+      setName(view.name);
+      setPort(String(view.port));
+    }
+  }, [view?.deviceId]);
+
+  const apply = async (run: () => ReturnType<typeof invokeQuery>): Promise<void> => {
+    setBusy(true);
+    const result = await act<RemoteHostResult>(run, t("remote.saveFailed"));
+    setBusy(false);
+    if (result !== undefined) {
+      setView(result.host);
+    }
+  };
+
+  const countdown = useCountdown(view?.pairing?.expiresAt);
+
+  if (loadError !== undefined) {
+    return (
+      <p className="text-xs text-danger-text" data-testid="remote-host-error">
+        {loadError}
+      </p>
+    );
+  }
+  if (view === undefined) {
+    return <InlineLoading />;
+  }
+  const sharedIds = new Set(view.shares.map((s) => s.projectId));
+  const unshared = projects.filter((p) => !sharedIds.has(String(p.id)));
+
+  return (
+    <div
+      className="flex flex-col gap-3 rounded-md border border-border bg-surface p-3"
+      data-testid="remote-host"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-fg">{t("remote.host.title")}</span>
+        <span className="text-xs text-fg-muted" data-testid="remote-host-fingerprint">
+          {t("remote.host.fingerprint", { fp: shortFp(view.fingerprint) })}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="text-xs text-fg-muted" htmlFor="remote-host-name">
+          {t("remote.host.name")}
+        </label>
+        <Input
+          id="remote-host-name"
+          className="w-56"
+          value={name}
+          data-testid="remote-host-name"
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => {
+            if (name.trim() !== view.name) {
+              void apply(() => invokeQuery("remote:set-name", { name }));
+            }
+          }}
+        />
+      </div>
+
+      <label className="flex items-center gap-2 text-sm text-fg">
+        <input
+          type="checkbox"
+          checked={enabledShown ?? view.enabled}
+          data-testid="remote-host-enabled"
+          onChange={(e) => {
+            const enabled = e.target.checked;
+            // 先按用户点的显示，结果回来再以结果为准。
+            setEnabledShown(enabled);
+            void apply(() => invokeQuery("remote:set-enabled", { enabled })).then(() =>
+              setEnabledShown(undefined),
+            );
+          }}
+        />
+        {t("remote.host.enabled")}
+      </label>
+      <p className="text-2xs text-fg-subtle">{t("remote.host.enabledHint")}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="text-xs text-fg-muted" htmlFor="remote-host-port">
+          {t("remote.host.port")}
+        </label>
+        <Input
+          id="remote-host-port"
+          className="w-24"
+          value={port}
+          data-testid="remote-host-port"
+          onChange={(e) => setPort(e.target.value)}
+          onBlur={() => {
+            if (port !== String(view.port)) {
+              void apply(() => invokeQuery("remote:set-port", { port: Number(port) }));
+            }
+          }}
+        />
+        {view.enabled ? (
+          view.listening ? (
+            <Badge tone="success" data-testid="remote-host-listening">
+              {t("remote.host.listening", { port: view.listeningPort ?? view.port })}
+            </Badge>
+          ) : (
+            <Badge tone="danger" data-testid="remote-host-not-listening">
+              {view.error ?? t("remote.host.notListening")}
+            </Badge>
+          )
+        ) : null}
+      </div>
+      {view.enabled ? (
+        <p className="text-2xs text-warning-text">{t("remote.host.firewall")}</p>
+      ) : null}
+
+      <div className="flex flex-col gap-2">
+        <span className="text-xs font-medium text-fg">{t("remote.shares.title")}</span>
+        <p className="text-2xs text-fg-subtle">{t("remote.shares.hint")}</p>
+        {view.shares.length === 0 ? (
+          <p className="text-xs text-fg-muted">{t("remote.shares.empty")}</p>
+        ) : null}
+        {view.shares.map((share) => (
+          <div
+            key={share.projectId}
+            className="flex flex-wrap items-center gap-2"
+            data-testid={`remote-share-${share.projectId}`}
+          >
+            <span className="min-w-32 text-sm text-fg">
+              {share.projectName}
+              {share.missing ? ` ${t("remote.shares.missing")}` : ""}
+            </span>
+            <select
+              className={selectClass}
+              value={share.maxPermission}
+              aria-label={t("remote.shares.maxPermission")}
+              data-testid={`remote-share-${share.projectId}-permission`}
+              onChange={(e) => {
+                const maxPermission = e.target.value as WorkbenchPermissionLevel;
+                void apply(() =>
+                  invokeQuery("remote:share-set", {
+                    projectId: share.projectId,
+                    maxPermission,
+                    shell: share.shell,
+                  }),
+                );
+              }}
+            >
+              {WORKBENCH_PERMISSION_LEVELS.map((level) => (
+                <option key={level} value={level}>
+                  {t("remote.shares.upTo", { level: t(`workbench.permission.level.${level}`) })}
+                </option>
+              ))}
+            </select>
+            <select
+              className={cn(inputVariants({}), "w-32 cursor-pointer")}
+              value={share.shell}
+              aria-label={t("remote.shares.shell")}
+              data-testid={`remote-share-${share.projectId}-shell`}
+              onChange={(e) => {
+                const shell = e.target.value as RemoteShellKind;
+                void apply(() =>
+                  invokeQuery("remote:share-set", {
+                    projectId: share.projectId,
+                    maxPermission: share.maxPermission,
+                    shell,
+                  }),
+                );
+              }}
+            >
+              {SHELLS.map((shell) => (
+                <option key={shell} value={shell}>
+                  {t(`remote.shell.${shell}`)}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid={`remote-share-${share.projectId}-remove`}
+              onClick={() =>
+                void apply(() => invokeQuery("remote:share-remove", { projectId: share.projectId }))
+              }
+            >
+              {t("remote.shares.remove")}
+            </Button>
+          </div>
+        ))}
+        {unshared.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              className={cn(inputVariants({}), "w-56 cursor-pointer")}
+              value={addProject}
+              aria-label={t("remote.shares.pick")}
+              data-testid="remote-share-pick"
+              onChange={(e) => setAddProject(e.target.value)}
+            >
+              <option value="">{t("remote.shares.pick")}</option>
+              {unshared.map((p) => (
+                <option key={String(p.id)} value={String(p.id)}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={addProject === "" || busy}
+              data-testid="remote-share-add"
+              onClick={() => {
+                const projectId = addProject;
+                setAddProject("");
+                void apply(() =>
+                  invokeQuery("remote:share-set", {
+                    projectId,
+                    maxPermission: "edit-exec",
+                    shell: "powershell",
+                  }),
+                );
+              }}
+            >
+              {t("remote.shares.add")}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
+      {view.enabled && view.shares.length > 0 ? (
+        <div className="flex flex-col gap-2" data-testid="remote-pairing">
+          <span className="text-xs font-medium text-fg">{t("remote.pairing.title")}</span>
+          {view.pairing !== undefined ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <span
+                className="font-mono text-2xl tracking-widest text-fg"
+                data-testid="remote-pairing-code"
+              >
+                {view.pairing.code}
+              </span>
+              <span className="text-xs text-fg-muted">
+                {t("remote.pairing.status", {
+                  seconds: countdown,
+                  tries: view.pairing.triesLeft,
+                  fp: shortFp(view.fingerprint),
+                })}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="remote-pairing-cancel"
+                onClick={() => void apply(() => invokeQuery("remote:pairing-cancel"))}
+              >
+                {t("remote.pairing.cancel")}
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              {view.shares.map((share) => (
+                <label key={share.projectId} className="flex items-center gap-1 text-xs text-fg">
+                  <input
+                    type="checkbox"
+                    data-testid={`remote-pairing-pick-${share.projectId}`}
+                    checked={pairPick.includes(share.projectId)}
+                    onChange={(e) =>
+                      setPairPick((prev) =>
+                        e.target.checked
+                          ? [...prev, share.projectId]
+                          : prev.filter((id) => id !== share.projectId),
+                      )
+                    }
+                  />
+                  {share.projectName}
+                </label>
+              ))}
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={pairPick.length === 0 || busy}
+                data-testid="remote-pairing-create"
+                onClick={() =>
+                  void apply(() => invokeQuery("remote:pairing-create", { projectIds: pairPick }))
+                }
+              >
+                {t("remote.pairing.create")}
+              </Button>
+            </div>
+          )}
+          <p className="text-2xs text-fg-subtle">{t("remote.pairing.hint")}</p>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col gap-2">
+        <span className="text-xs font-medium text-fg">{t("remote.peers.title")}</span>
+        {view.peers.length === 0 ? (
+          <p className="text-xs text-fg-muted">{t("remote.peers.empty")}</p>
+        ) : null}
+        {view.peers.map((peer) => (
+          <div
+            key={peer.deviceId}
+            className="flex flex-col gap-1 rounded-sm border border-border p-2"
+            data-testid={`remote-peer-${peer.deviceId}`}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-fg">{peer.name}</span>
+              <span className="text-2xs text-fg-subtle">
+                {t("remote.host.fingerprint", { fp: shortFp(peer.fingerprint) })}
+              </span>
+              <Badge tone={peer.online ? "success" : "neutral"}>
+                {peer.online ? t("remote.state.online") : t("remote.state.offline")}
+              </Badge>
+              {peer.paused ? <Badge tone="warning">{t("remote.peers.paused")}</Badge> : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid={`remote-peer-${peer.deviceId}-pause`}
+                onClick={() =>
+                  void apply(() =>
+                    invokeQuery("remote:peer-pause", {
+                      deviceId: peer.deviceId,
+                      paused: !peer.paused,
+                    }),
+                  )
+                }
+              >
+                {peer.paused ? t("remote.peers.resume") : t("remote.peers.pause")}
+              </Button>
+              {peer.online ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid={`remote-peer-${peer.deviceId}-disconnect`}
+                  onClick={() =>
+                    void apply(() =>
+                      invokeQuery("remote:peer-disconnect", { deviceId: peer.deviceId }),
+                    )
+                  }
+                >
+                  {t("remote.peers.disconnect")}
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid={`remote-peer-${peer.deviceId}-remove`}
+                onClick={() => setRemovePeer(peer.deviceId)}
+              >
+                {t("remote.peers.remove")}
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-2xs text-fg-subtle">{t("remote.peers.projects")}</span>
+              {view.shares.map((share) => (
+                <label key={share.projectId} className="flex items-center gap-1 text-xs text-fg">
+                  <input
+                    type="checkbox"
+                    checked={peer.projectIds.includes(share.projectId)}
+                    onChange={(e) => {
+                      const projectIds = e.target.checked
+                        ? [...peer.projectIds, share.projectId]
+                        : peer.projectIds.filter((id) => id !== share.projectId);
+                      void apply(() =>
+                        invokeQuery("remote:peer-set-projects", {
+                          deviceId: peer.deviceId,
+                          projectIds,
+                        }),
+                      );
+                    }}
+                  />
+                  {share.projectName}
+                </label>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <ConfirmDialog
+        open={removePeer !== undefined}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRemovePeer(undefined);
+          }
+        }}
+        title={t("remote.peers.removeTitle")}
+        description={t("remote.peers.removeBody")}
+        tone="primary"
+        confirmLabel={t("remote.peers.remove")}
+        onConfirm={() => {
+          const deviceId = removePeer;
+          setRemovePeer(undefined);
+          if (deviceId !== undefined) {
+            void apply(() => invokeQuery("remote:peer-remove", { deviceId }));
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+// ---------- 我连的设备 ----------
+
+function stateTone(state: RemoteDeviceView["state"]): "success" | "warning" | "danger" | "neutral" {
+  switch (state) {
+    case "online":
+      return "success";
+    case "connecting":
+      return "warning";
+    case "key-mismatch":
+    case "denied":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
+
+function AddDeviceForm({
+  onPaired,
+}: {
+  readonly onPaired: (view: RemoteClientView) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const [found, setFound] = useState<readonly RemoteFoundView[] | undefined>();
+  const [searching, setSearching] = useState(false);
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState("47210");
+  const [probe, setProbe] = useState<{ hostKey: string; fingerprint: string } | undefined>();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const search = async (): Promise<void> => {
+    setSearching(true);
+    const settled = await invokeQuery("remote:discover");
+    setSearching(false);
+    if (settled.status === "error") {
+      toast.error(settled.error.message);
+      return;
+    }
+    setFound(settled.data.found);
+  };
+
+  const check = async (address: string, portText: string): Promise<void> => {
+    setProbe(undefined);
+    setBusy(true);
+    const settled = await invokeQuery("remote:probe", {
+      host: address.trim(),
+      port: Number(portText),
+    });
+    setBusy(false);
+    if (settled.status === "error") {
+      toast.error(settled.error.message);
+      return;
+    }
+    if (
+      !settled.data.ok ||
+      settled.data.hostKey === undefined ||
+      settled.data.fingerprint === undefined
+    ) {
+      toast.error(settled.data.error ?? t("remote.add.probeFailed"));
+      return;
+    }
+    setProbe({ hostKey: settled.data.hostKey, fingerprint: settled.data.fingerprint });
+  };
+
+  const pair = async (): Promise<void> => {
+    if (probe === undefined) {
+      return;
+    }
+    setBusy(true);
+    const result = await act<RemoteClientResult>(
+      () =>
+        invokeQuery("remote:pair", {
+          host: host.trim(),
+          port: Number(port),
+          code: code.trim(),
+          hostKey: probe.hostKey,
+        }),
+      t("remote.add.pairFailed"),
+    );
+    setBusy(false);
+    if (result?.ok === true) {
+      toast.success(t("remote.add.paired"));
+      setProbe(undefined);
+      setCode("");
+      onPaired(result.client);
+    }
+  };
+
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-sm border border-border p-2"
+      data-testid="remote-add"
+    >
+      <span className="text-xs font-medium text-fg">{t("remote.add.title")}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={searching}
+          data-testid="remote-discover"
+          onClick={() => void search()}
+        >
+          <Search aria-hidden size={14} />
+          {t("remote.add.discover")}
+        </Button>
+        {found !== undefined && found.length === 0 ? (
+          <span className="text-xs text-fg-muted">{t("remote.add.noneFound")}</span>
+        ) : null}
+      </div>
+      {found?.map((item) => (
+        <div
+          key={item.deviceId}
+          className="flex flex-wrap items-center gap-2"
+          data-testid="remote-found"
+        >
+          <span className="text-sm text-fg">{item.name}</span>
+          <span className="text-2xs text-fg-subtle">
+            {item.host}:{item.port} ·{" "}
+            {t("remote.host.fingerprint", { fp: shortFp(item.fingerprint) })}
+          </span>
+          {item.known ? <Badge tone="neutral">{t("remote.add.known")}</Badge> : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setHost(item.host);
+              setPort(String(item.port));
+              void check(item.host, String(item.port));
+            }}
+          >
+            {t("remote.add.use")}
+          </Button>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          className="w-48"
+          placeholder={t("remote.add.host")}
+          value={host}
+          data-testid="remote-add-host"
+          onChange={(e) => {
+            setHost(e.target.value);
+            setProbe(undefined);
+          }}
+        />
+        <Input
+          className="w-24"
+          value={port}
+          aria-label={t("remote.host.port")}
+          data-testid="remote-add-port"
+          onChange={(e) => {
+            setPort(e.target.value);
+            setProbe(undefined);
+          }}
+        />
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={host.trim() === "" || busy}
+          loading={busy && probe === undefined}
+          data-testid="remote-add-check"
+          onClick={() => void check(host, port)}
+        >
+          {t("remote.add.check")}
+        </Button>
+      </div>
+      {probe !== undefined ? (
+        <div className="flex flex-col gap-2" data-testid="remote-add-confirm">
+          <p className="text-xs text-fg">
+            {t("remote.add.confirmFingerprint", { fp: shortFp(probe.fingerprint) })}
+          </p>
+          <p className="break-all text-2xs text-fg-subtle" data-testid="remote-add-fingerprint">
+            {probe.fingerprint}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              className="w-32 font-mono"
+              placeholder={t("remote.add.code")}
+              value={code}
+              maxLength={6}
+              data-testid="remote-add-code"
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+            />
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={code.length !== 6 || busy}
+              loading={busy}
+              data-testid="remote-add-pair"
+              onClick={() => void pair()}
+            >
+              {t("remote.add.pair")}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ShareMount({
+  device,
+  share,
+  projects,
+  onDone,
+}: {
+  readonly device: RemoteDeviceView;
+  readonly share: RemotePeerShareView;
+  readonly projects: readonly ProjectRegistryEntry[];
+  readonly onDone: (view: RemoteClientView) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const [projectId, setProjectId] = useState("");
+  const [label, setLabel] = useState(`${device.name}-${share.name}`.slice(0, 24));
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 pl-3"
+      data-testid={`remote-device-share-${share.projectId}`}
+    >
+      <span className="min-w-24 text-xs text-fg">{share.name}</span>
+      <span className="text-2xs text-fg-subtle">
+        {t("remote.shares.upTo", { level: t(`workbench.permission.level.${share.maxPermission}`) })}
+        {" · "}
+        {t(`remote.shell.${share.shell}`)}
+      </span>
+      <select
+        className={cn(inputVariants({}), "w-44 cursor-pointer")}
+        value={projectId}
+        aria-label={t("remote.workspaces.pickProject")}
+        data-testid={`remote-mount-project-${share.projectId}`}
+        onChange={(e) => setProjectId(e.target.value)}
+      >
+        <option value="">{t("remote.workspaces.pickProject")}</option>
+        {projects.map((p) => (
+          <option key={String(p.id)} value={String(p.id)}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <Input
+        className="w-40"
+        value={label}
+        aria-label={t("remote.workspaces.label")}
+        data-testid={`remote-mount-label-${share.projectId}`}
+        onChange={(e) => setLabel(e.target.value)}
+      />
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={projectId === "" || label.trim() === ""}
+        data-testid={`remote-mount-add-${share.projectId}`}
+        onClick={() =>
+          void act<RemoteClientResult>(
+            () =>
+              invokeQuery("remote:workspace-add", {
+                projectId,
+                deviceId: device.deviceId,
+                remoteProjectId: share.projectId,
+                label,
+              }),
+            t("remote.saveFailed"),
+          ).then((result) => {
+            if (result?.ok === true) {
+              setProjectId("");
+              onDone(result.client);
+            }
+          })
+        }
+      >
+        {t("remote.workspaces.mount")}
+      </Button>
+    </div>
+  );
+}
+
+function MyDevicesPanel(): ReactElement {
+  const { t } = useTranslation();
+  const projects = useProjects();
+  const [view, setView] = useState<RemoteClientView | undefined>();
+  const [refreshing, setRefreshing] = useState(false);
+  const [removeDevice, setRemoveDevice] = useState<string | undefined>();
+
+  const refresh = useCallback(async (): Promise<void> => {
+    setRefreshing(true);
+    const settled = await invokeQuery("remote:refresh");
+    setRefreshing(false);
+    if (settled.status === "success") {
+      setView(settled.data);
+    } else {
+      toast.error(settled.error.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    const load = (): void => {
+      void invokeQuery("remote:client-view").then((settled) => {
+        if (settled.status === "success") {
+          setView(settled.data);
+        }
+      });
+    };
+    load();
+    void refresh();
+    // 在线状态会变（对方关了、断网了），开着这页时隔几秒看一次本机记的状态（不连网）。
+    const timer = setInterval(load, 3000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+
+  if (view === undefined) {
+    return <InlineLoading />;
+  }
+  return (
+    <div
+      className="flex flex-col gap-3 rounded-md border border-border bg-surface p-3"
+      data-testid="remote-devices"
+    >
+      <div className="flex items-center gap-2">
+        <span className="text-sm font-medium text-fg">{t("remote.devices.title")}</span>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          loading={refreshing}
+          aria-label={t("remote.devices.refresh")}
+          data-testid="remote-devices-refresh"
+          onClick={() => void refresh()}
+        >
+          <RefreshCw aria-hidden size={14} />
+        </Button>
+      </div>
+      <p className="text-2xs text-fg-subtle">{t("remote.devices.hint")}</p>
+      {view.devices.map((device) => (
+        <div
+          key={device.deviceId}
+          className="flex flex-col gap-1 rounded-sm border border-border p-2"
+          data-testid={`remote-device-${device.deviceId}`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-fg">{device.name}</span>
+            <span className="text-2xs text-fg-subtle">
+              {device.host}:{device.port} ·{" "}
+              {t("remote.host.fingerprint", { fp: shortFp(device.fingerprint) })}
+            </span>
+            <Badge
+              tone={stateTone(device.state)}
+              data-testid={`remote-device-${device.deviceId}-state`}
+            >
+              {t(`remote.state.${device.state}`)}
+            </Badge>
+            {device.paused === true ? (
+              <Badge tone="warning">{t("remote.devices.paused")}</Badge>
+            ) : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid={`remote-device-${device.deviceId}-remove`}
+              onClick={() => setRemoveDevice(device.deviceId)}
+            >
+              {t("remote.devices.remove")}
+            </Button>
+          </div>
+          {device.error !== undefined && device.state !== "online" ? (
+            <p className="text-2xs text-danger-text">{device.error}</p>
+          ) : null}
+          {device.shares?.map((share) => (
+            <ShareMount
+              key={share.projectId}
+              device={device}
+              share={share}
+              projects={projects}
+              onDone={setView}
+            />
+          ))}
+          {device.shares !== undefined && device.shares.length === 0 ? (
+            <p className="pl-3 text-2xs text-fg-muted">{t("remote.devices.noShares")}</p>
+          ) : null}
+        </div>
+      ))}
+      <AddDeviceForm onPaired={setView} />
+      <div className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-fg">{t("remote.workspaces.title")}</span>
+        <p className="text-2xs text-fg-subtle">{t("remote.workspaces.hint")}</p>
+        {view.workspaces.length === 0 ? (
+          <p className="text-xs text-fg-muted">{t("remote.workspaces.empty")}</p>
+        ) : null}
+        {view.workspaces.map((w) => (
+          <div
+            key={w.id}
+            className="flex flex-wrap items-center gap-2"
+            data-testid={`remote-workspace-${w.label}`}
+          >
+            <Badge tone="primary">{w.label}</Badge>
+            <span className="text-xs text-fg">
+              {t("remote.workspaces.line", {
+                project: w.projectName,
+                device: w.deviceName,
+                remote: w.remoteProjectName ?? w.remoteProjectId,
+              })}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                void act<RemoteClientResult>(
+                  () => invokeQuery("remote:workspace-remove", { id: w.id }),
+                  t("remote.saveFailed"),
+                ).then((result) => {
+                  if (result !== undefined) {
+                    setView(result.client);
+                  }
+                })
+              }
+            >
+              {t("remote.workspaces.remove")}
+            </Button>
+          </div>
+        ))}
+      </div>
+      <ConfirmDialog
+        open={removeDevice !== undefined}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRemoveDevice(undefined);
+          }
+        }}
+        title={t("remote.devices.removeTitle")}
+        description={t("remote.devices.removeBody")}
+        tone="primary"
+        confirmLabel={t("remote.devices.remove")}
+        onConfirm={() => {
+          const deviceId = removeDevice;
+          setRemoveDevice(undefined);
+          if (deviceId !== undefined) {
+            void act<RemoteClientResult>(
+              () => invokeQuery("remote:device-remove", { deviceId }),
+              t("remote.saveFailed"),
+            ).then((result) => {
+              if (result !== undefined) {
+                setView(result.client);
+              }
+            });
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+// ---------- 审计日志 ----------
+
+function AuditPanel(): ReactElement {
+  const { t } = useTranslation();
+  const [entries, setEntries] = useState<readonly RemoteAuditEntryView[] | undefined>();
+  const load = useCallback(async (): Promise<void> => {
+    const settled = await invokeQuery("remote:audit-list");
+    if (settled.status === "success") {
+      setEntries(settled.data.entries);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3"
+      data-testid="remote-audit"
+    >
+      <div className="flex items-center gap-2">
+        <span className="text-sm font-medium text-fg">{t("remote.audit.title")}</span>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          aria-label={t("remote.devices.refresh")}
+          onClick={() => void load()}
+        >
+          <RefreshCw aria-hidden size={14} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid="remote-audit-clear"
+          onClick={() =>
+            void invokeQuery("remote:audit-clear").then(() => {
+              void load();
+            })
+          }
+        >
+          {t("remote.audit.clear")}
+        </Button>
+      </div>
+      <p className="text-2xs text-fg-subtle">{t("remote.audit.hint")}</p>
+      {entries === undefined ? (
+        <InlineLoading />
+      ) : entries.length === 0 ? (
+        <p className="text-xs text-fg-muted">{t("remote.audit.empty")}</p>
+      ) : (
+        <div
+          className="max-h-64 overflow-auto font-mono text-2xs text-fg-muted"
+          data-testid="remote-audit-list"
+        >
+          {entries.map((e, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: 日志只读、不重排，同一毫秒可能有多条
+            <div key={`${e.at}-${i}`} className={e.ok ? "" : "text-danger-text"}>
+              {new Date(e.at).toLocaleString()} · {t(`remote.audit.side.${e.side}`)} ·{" "}
+              {e.deviceName ?? e.deviceId ?? ""} ·{" "}
+              {e.by === "owner" ? t("remote.audit.owner") : (e.windowTitle ?? "")} · {e.op}
+              {e.command !== undefined ? ` · ${e.command}` : ""}
+              {e.path !== undefined ? ` · ${e.path}` : ""}
+              {e.exitCode !== undefined ? ` · exit ${e.exitCode}` : ""}
+              {e.error !== undefined ? ` · ${e.error}` : ""}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function RemoteSection(): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <section className="flex flex-col gap-3" data-testid="settings-remote">
+      <h2 className="text-sm font-medium text-fg">{t("remote.title")}</h2>
+      <p className="text-xs text-fg-muted">{t("remote.intro")}</p>
+      <ThisDevicePanel />
+      <MyDevicesPanel />
+      <AuditPanel />
+    </section>
+  );
+}

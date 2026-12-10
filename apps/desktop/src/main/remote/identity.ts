@@ -11,7 +11,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { writeTextAtomic } from "@ff-pane/storage";
-import { utils } from "ssh2";
+import { generateEd25519KeyPair, utils } from "./ssh2-lib";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: 有意剔除控制字符
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
@@ -140,13 +140,13 @@ export async function loadOrCreateIdentity(options: {
       // 私钥取不回来（换了 Windows 账户、加密存储坏了）：只能新建
     }
   }
-  const pair = utils.generateKeyPairSync("ed25519");
-  const publicKey = pair.public.trim();
+  const pair = generateEd25519KeyPair();
+  const publicKey = pair.publicKey;
   const fingerprint = fingerprintOf(publicKey);
   if (fingerprint === undefined) {
     throw new Error("生成的设备钥匙认不出来");
   }
-  const keyRef = await options.vault.storeSecret(pair.private);
+  const keyRef = await options.vault.storeSecret(pair.privateKey);
   const data: IdentityFileV1 = {
     v: 1,
     deviceId: randomUUID(),
@@ -161,7 +161,7 @@ export async function loadOrCreateIdentity(options: {
     name: data.name,
     publicKey,
     fingerprint,
-    privateKey: pair.private,
+    privateKey: pair.privateKey,
   };
 }
 

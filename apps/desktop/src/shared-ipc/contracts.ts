@@ -634,6 +634,135 @@ export interface ExternalLinksActionResult {
   readonly links: readonly ExternalLinkView[];
 }
 
+// ---------- 远程主机（docs/远程主机开发计划.md） ----------
+
+export type RemoteShellKind = "powershell" | "cmd";
+
+/** B 端：一个开放项目。 */
+export interface RemoteShareView {
+  readonly projectId: string;
+  readonly projectName: string;
+  /** 项目已经从列表里删了。 */
+  readonly missing: boolean;
+  readonly maxPermission: WorkbenchPermissionLevel;
+  readonly shell: RemoteShellKind;
+}
+
+/** B 端：一台已配对的电脑。 */
+export interface RemotePeerView {
+  readonly deviceId: string;
+  readonly name: string;
+  readonly fingerprint: string;
+  readonly pairedAt: number;
+  readonly projectIds: readonly string[];
+  readonly online: boolean;
+  readonly paused: boolean;
+}
+
+export interface RemotePairingView {
+  readonly code: string;
+  readonly expiresAt: number;
+  readonly projectIds: readonly string[];
+  readonly triesLeft: number;
+}
+
+/** B 端（本机）：设置里「本机」一栏。 */
+export interface RemoteHostView {
+  readonly deviceId: string;
+  readonly name: string;
+  readonly fingerprint: string;
+  readonly enabled: boolean;
+  readonly port: number;
+  readonly listening: boolean;
+  readonly listeningPort?: number;
+  readonly error?: string;
+  readonly shares: readonly RemoteShareView[];
+  readonly peers: readonly RemotePeerView[];
+  readonly pairing?: RemotePairingView;
+}
+
+/** A 端：对方开放给我的一个项目。 */
+export interface RemotePeerShareView {
+  readonly projectId: string;
+  readonly name: string;
+  readonly maxPermission: WorkbenchPermissionLevel;
+  readonly shell: RemoteShellKind;
+}
+
+export type RemoteDeviceState = "online" | "offline" | "connecting" | "key-mismatch" | "denied";
+
+/** A 端：我连的一台设备。 */
+export interface RemoteDeviceView {
+  readonly deviceId: string;
+  readonly name: string;
+  readonly fingerprint: string;
+  readonly host: string;
+  readonly port: number;
+  readonly state: RemoteDeviceState;
+  readonly error?: string;
+  /** 最近一次打招呼时对方开放给我的项目（还没连上过就没有）。 */
+  readonly shares?: readonly RemotePeerShareView[];
+  readonly paused?: boolean;
+}
+
+/** A 端：一个远程工作区（本机项目挂上对方的开放项目）。 */
+export interface RemoteWorkspaceView {
+  readonly id: string;
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly deviceId: string;
+  readonly deviceName: string;
+  readonly remoteProjectId: string;
+  readonly remoteProjectName?: string;
+  readonly label: string;
+}
+
+export interface RemoteClientView {
+  readonly devices: readonly RemoteDeviceView[];
+  readonly workspaces: readonly RemoteWorkspaceView[];
+}
+
+/** 局域网里找到的设备。 */
+export interface RemoteFoundView {
+  readonly deviceId: string;
+  readonly name: string;
+  readonly host: string;
+  readonly port: number;
+  readonly fingerprint: string;
+  readonly known: boolean;
+}
+
+export interface RemoteHostResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly host: RemoteHostView;
+}
+
+export interface RemoteClientResult {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly client: RemoteClientView;
+}
+
+/** 审计日志一条（两端共用）。 */
+export interface RemoteAuditEntryView {
+  readonly at: number;
+  readonly side: "host" | "client";
+  readonly deviceId?: string;
+  readonly deviceName?: string;
+  readonly windowId?: string;
+  readonly windowTitle?: string;
+  readonly by?: "remote" | "owner";
+  readonly projectId?: string;
+  readonly op: string;
+  readonly command?: string;
+  readonly path?: string;
+  readonly bytes?: number;
+  readonly exitCode?: number;
+  readonly ok: boolean;
+  readonly error?: string;
+}
+
 /** 设置里「Claude 沙盒」一栏看的状态（T11.20）。 */
 export interface ClaudeSandboxStatusView {
   /** 只有 Windows 要装（其他平台 Claude 自带的沙盒不用装）。 */
@@ -2120,6 +2249,77 @@ export interface IpcInvokeContracts {
   "external-links:plugin-install": { request: undefined; response: AgyPluginActionResult };
   /** 用户点「卸载」。 */
   "external-links:plugin-uninstall": { request: undefined; response: AgyPluginActionResult };
+  /** 远程主机：本机（B 端）。 */
+  "remote:host-view": { request: undefined; response: RemoteHostView };
+  "remote:set-name": { request: { readonly name: string }; response: RemoteHostResult };
+  "remote:set-enabled": { request: { readonly enabled: boolean }; response: RemoteHostResult };
+  "remote:set-port": { request: { readonly port: number }; response: RemoteHostResult };
+  "remote:share-set": {
+    request: {
+      readonly projectId: string;
+      readonly maxPermission: WorkbenchPermissionLevel;
+      readonly shell: RemoteShellKind;
+    };
+    response: RemoteHostResult;
+  };
+  "remote:share-remove": { request: { readonly projectId: string }; response: RemoteHostResult };
+  "remote:pairing-create": {
+    request: { readonly projectIds: readonly string[] };
+    response: RemoteHostResult;
+  };
+  "remote:pairing-cancel": { request: undefined; response: RemoteHostResult };
+  "remote:peer-remove": { request: { readonly deviceId: string }; response: RemoteHostResult };
+  "remote:peer-set-projects": {
+    request: { readonly deviceId: string; readonly projectIds: readonly string[] };
+    response: RemoteHostResult;
+  };
+  "remote:peer-pause": {
+    request: { readonly deviceId: string; readonly paused: boolean };
+    response: RemoteHostResult;
+  };
+  "remote:peer-disconnect": { request: { readonly deviceId: string }; response: RemoteHostResult };
+  /** 远程主机：我连的设备（A 端）。 */
+  "remote:client-view": { request: undefined; response: RemoteClientView };
+  "remote:refresh": { request: undefined; response: RemoteClientView };
+  "remote:discover": {
+    request: undefined;
+    response: { readonly found: readonly RemoteFoundView[] };
+  };
+  "remote:probe": {
+    request: { readonly host: string; readonly port: number };
+    response: {
+      readonly ok: boolean;
+      readonly error?: string;
+      readonly hostKey?: string;
+      readonly fingerprint?: string;
+    };
+  };
+  "remote:pair": {
+    request: {
+      readonly host: string;
+      readonly port: number;
+      readonly code: string;
+      readonly hostKey: string;
+    };
+    response: RemoteClientResult;
+  };
+  "remote:device-remove": { request: { readonly deviceId: string }; response: RemoteClientResult };
+  "remote:workspace-add": {
+    request: {
+      readonly projectId: string;
+      readonly deviceId: string;
+      readonly remoteProjectId: string;
+      readonly label: string;
+    };
+    response: RemoteClientResult;
+  };
+  "remote:workspace-remove": { request: { readonly id: string }; response: RemoteClientResult };
+  /** 远程主机：审计日志（两端）。 */
+  "remote:audit-list": {
+    request: undefined;
+    response: { readonly entries: readonly RemoteAuditEntryView[] };
+  };
+  "remote:audit-clear": { request: undefined; response: { readonly ok: boolean } };
   /** T11.20：Claude 版本够不够、Windows 沙盒装没装。 */
   "claude-sandbox:status": { request: undefined; response: ClaudeSandboxStatusView };
   /** T11.20：`claude sandbox install`（界面先确认；会弹一次 UAC）。 */
@@ -2407,6 +2607,28 @@ export const INVOKE_CHANNELS = [
   "external-links:plugin-status",
   "external-links:plugin-install",
   "external-links:plugin-uninstall",
+  "remote:host-view",
+  "remote:set-name",
+  "remote:set-enabled",
+  "remote:set-port",
+  "remote:share-set",
+  "remote:share-remove",
+  "remote:pairing-create",
+  "remote:pairing-cancel",
+  "remote:peer-remove",
+  "remote:peer-set-projects",
+  "remote:peer-pause",
+  "remote:peer-disconnect",
+  "remote:client-view",
+  "remote:refresh",
+  "remote:discover",
+  "remote:probe",
+  "remote:pair",
+  "remote:device-remove",
+  "remote:workspace-add",
+  "remote:workspace-remove",
+  "remote:audit-list",
+  "remote:audit-clear",
   "runtimes:reasoning-effort-levels",
   "secrets:masked-tail",
   "config:get",

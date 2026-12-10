@@ -7,7 +7,6 @@
  */
 
 import type { Duplex } from "node:stream";
-import { Client, type ClientChannel } from "ssh2";
 import type { KnownDevice } from "./client-config";
 import { fingerprintOfBlob } from "./identity";
 import {
@@ -18,6 +17,7 @@ import {
   type RemoteResponse,
   remoteError,
 } from "./protocol";
+import { Client, type ClientChannel } from "./ssh2-lib";
 
 export const CONNECT_TIMEOUT_MS = 8000;
 export const REQUEST_TIMEOUT_MS = 30_000;

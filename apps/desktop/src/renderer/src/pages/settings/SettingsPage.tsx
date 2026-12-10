@@ -19,6 +19,7 @@ import { ExternalLinksSection } from "./ExternalLinksSection";
 import { KnowledgeToolSection } from "./KnowledgeToolSection";
 import { LanguageSection } from "./LanguageSection";
 import { ProvidersSection } from "./providers/ProvidersSection";
+import { RemoteSection } from "./RemoteSection";
 import { SkillsSection } from "./skills/SkillsSection";
 import { WorkbenchDefaultPermissionSection } from "./WorkbenchDefaultPermissionSection";
 import { WorkbenchLimitSection } from "./WorkbenchLimitSection";
@@ -40,6 +41,7 @@ const GROUP_SECTIONS: Record<SettingsGroup, readonly (() => ReactNode)[]> = {
     () => <ConfigToolSection />,
     () => <ExternalLinksSection />,
   ],
+  remote: [() => <RemoteSection />],
 };
 
 /**

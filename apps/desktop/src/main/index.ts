@@ -22,15 +22,17 @@ import {
   startMainWatchdog,
   watchWindowResponsiveness,
 } from "./diagnostics";
-import { LINKS_PLUGIN_DEF } from "./external-links/links-plugin";
-import { LINKS_ENDPOINT_FILE_NAME } from "./external-links/links-protocol";
 import {
   createExternalLinksHandlers,
   startExternalLinksChannel,
 } from "./external-links/links-main";
+import { LINKS_PLUGIN_DEF } from "./external-links/links-plugin";
+import { LINKS_ENDPOINT_FILE_NAME } from "./external-links/links-protocol";
 import { createGeminiAccountHandlers } from "./gemini-account";
 import { createKnowledgeHandlers } from "./knowledge";
 import type { MemoryIndexService } from "./memory-index";
+import { createRemoteHandlers, startRemoteService } from "./remote/remote-main";
+import type { RemoteService } from "./remote/remote-service";
 import { createQuitCoordinator, type QuitCoordinatorDeps } from "./session/quit";
 import { startSmokeMode } from "./smoke";
 import { runSqliteCheck } from "./sqlite-check";
@@ -44,8 +46,8 @@ import {
 import {
   type AgyPluginMainOptions,
   createAgyPluginHandlers,
-  createLinksPluginHandlers,
   createAgyPluginStatusReader,
+  createLinksPluginHandlers,
   runAgyPluginAutoUpdate,
   shouldAutoUpdateAgyPlugin,
 } from "./user-mods/agy-plugin-main";
@@ -77,6 +79,8 @@ let mainWindow: BrowserWindow | null = null;
 let terminalLayer: TerminalLayer | null = null;
 /** 工作台 CLI 启动层（T10.4）；退出时清临时 MCP。 */
 let workbenchCliLayer: WorkbenchCliLayer | null = null;
+/** 远程主机服务（第三期起工作台的远程工具也用它）。 */
+let remoteService: RemoteService | undefined;
 /** 主线程看门狗（T11.12）；冒烟模式不开。 */
 let mainWatchdog: MainWatchdog | null = null;
 
@@ -347,10 +351,7 @@ async function bootstrap(): Promise<void> {
     console.log("[user-mods] 开发构建或自动化测试：不自动更新用户的 agy 插件");
   }
   // 外链（计划 外链总设计与Antigravity接入计划.md 第一期）：认出外部软件装在哪、记用户配的路径。只读，不连接。
-  registerInvokeHandlers(
-    ipcMain,
-    createExternalLinksHandlers({ globalRoot: resolveGlobalRoot() }),
-  );
+  registerInvokeHandlers(ipcMain, createExternalLinksHandlers({ globalRoot: resolveGlobalRoot() }));
   // 外链插件（ffpane-links）：同样由用户在设置里添加，启动时只更新已装的。
   const linksPluginOptions: AgyPluginMainOptions = {
     ...agyPluginOptions,
@@ -375,6 +376,15 @@ async function bootstrap(): Promise<void> {
       });
     }
   });
+  // 远程主机（docs/远程主机开发计划.md）：本机身份、允许别的电脑连接、我连的设备。没起来只让远程功能不可用。
+  remoteService = await startRemoteService({ globalRoot: resolveGlobalRoot() });
+  if (remoteService !== undefined) {
+    const service = remoteService;
+    registerInvokeHandlers(ipcMain, createRemoteHandlers(service));
+    app.once("will-quit", () => {
+      void service.close();
+    });
+  }
   // Claude 沙盒（T11.20）：设置里看状态、装、卸，走用户自己那份 Claude 的 claude sandbox 命令。
   registerInvokeHandlers(ipcMain, createClaudeSandboxHandlers());
 
