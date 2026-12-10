@@ -28,6 +28,9 @@ allowBuilds:
   # 以预编译二进制分发（@koromix/koffi-<platform>-<arch>），install 脚本只做平台包就位，
   # 不放行则 install 直接报错。
   koffi: true
+  # ssh2（远程主机，docs/远程主机开发计划.md R0.1）：install 脚本只是试编一个可选的加速扩展，
+  # 编不出来就用纯 JS（Electron 44 实测纯 JS 握手、加解密都正常），所以不放行，免得要 C++ 工具链。
+  ssh2: false
 
 # 跳过的可选依赖（T6.1）：
 #   @napi-rs/canvas —— pdfjs-dist 的可选原生依赖，只服务于「把 PDF 渲染成位图」。
@@ -35,3 +38,5 @@ allowBuilds:
 #                      永不渲染，故该原生包纯属净负担（十余 MB + 平台二进制 + 打包体积）。
 ignoredOptionalDependencies:
   - "@napi-rs/canvas"
+  # ssh2 的可选原生依赖（读 CPU 特性挑加密算法顺序），纯 JS 下用不到。
+  - "cpu-features"

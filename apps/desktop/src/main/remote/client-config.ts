@@ -1,0 +1,247 @@
+/**
+ * 远程主机：A 端配置（R1.5、R1.6），存 `remote/devices.json`。
+ *
+ * - 我连的设备：B 的设备 ID、名字、主机钥匙和指纹、地址；
+ * - 远程工作区：A 的某个项目挂上「某台设备的某个开放项目」，带一个短名字给 AI 和人叫。
+ */
+
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { writeTextAtomic } from "@ff-pane/storage";
+import { isDeviceId, isValidPort } from "./host-config";
+import { cleanDeviceName, fingerprintOf, remoteDir } from "./identity";
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: 有意剔除控制字符
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
+
+export const WORKSPACE_LABEL_MAX = 24;
+
+export interface KnownDevice {
+  readonly deviceId: string;
+  readonly name: string;
+  /** B 的主机钥匙（OpenSSH 一行格式）。以后连接时必须是这把，不然拒绝。 */
+  readonly hostKey: string;
+  readonly fingerprint: string;
+  readonly host: string;
+  readonly port: number;
+  readonly addedAt: number;
+}
+
+export interface RemoteWorkspace {
+  readonly id: string;
+  /** A 这边的项目。 */
+  readonly projectId: string;
+  readonly deviceId: string;
+  /** B 那边开放的项目 ID。 */
+  readonly remoteProjectId: string;
+  readonly label: string;
+}
+
+export interface ClientConfig {
+  readonly v: 1;
+  readonly devices: readonly KnownDevice[];
+  readonly workspaces: readonly RemoteWorkspace[];
+}
+
+export const EMPTY_CLIENT_CONFIG: ClientConfig = { v: 1, devices: [], workspaces: [] };
+
+export function clientConfigFile(globalRoot: string): string {
+  return join(remoteDir(globalRoot), "devices.json");
+}
+
+/** 地址：主机名或 IP，不带空白和奇怪字符。 */
+export function isValidHost(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 253 &&
+    /^[A-Za-z0-9.\-:%[\]]+$/.test(value)
+  );
+}
+
+/** 工作区短名字：去控制字符、限长；不能空。 */
+export function cleanWorkspaceLabel(label: string): string {
+  return label.replace(CONTROL_CHARS, "").trim().slice(0, WORKSPACE_LABEL_MAX);
+}
+
+function parseDevice(raw: unknown): KnownDevice | undefined {
+  if (typeof raw !== "object" || raw === null) {
+    return undefined;
+  }
+  const r = raw as Record<string, unknown>;
+  const hostKey = typeof r["hostKey"] === "string" ? r["hostKey"] : "";
+  const fingerprint = fingerprintOf(hostKey);
+  if (
+    !isDeviceId(r["deviceId"]) ||
+    fingerprint === undefined ||
+    !isValidHost(r["host"]) ||
+    !isValidPort(r["port"])
+  ) {
+    return undefined;
+  }
+  return {
+    deviceId: r["deviceId"],
+    name: cleanDeviceName(typeof r["name"] === "string" ? r["name"] : "", "?"),
+    hostKey,
+    fingerprint,
+    host: r["host"],
+    port: r["port"],
+    addedAt: typeof r["addedAt"] === "number" ? r["addedAt"] : 0,
+  };
+}
+
+function parseWorkspace(raw: unknown): RemoteWorkspace | undefined {
+  if (typeof raw !== "object" || raw === null) {
+    return undefined;
+  }
+  const r = raw as Record<string, unknown>;
+  const label = typeof r["label"] === "string" ? cleanWorkspaceLabel(r["label"]) : "";
+  if (
+    typeof r["id"] !== "string" ||
+    typeof r["projectId"] !== "string" ||
+    !isDeviceId(r["deviceId"]) ||
+    typeof r["remoteProjectId"] !== "string" ||
+    label === ""
+  ) {
+    return undefined;
+  }
+  return {
+    id: r["id"],
+    projectId: r["projectId"],
+    deviceId: r["deviceId"],
+    remoteProjectId: r["remoteProjectId"],
+    label,
+  };
+}
+
+export function parseClientConfig(text: string | undefined): ClientConfig {
+  if (text === undefined) {
+    return EMPTY_CLIENT_CONFIG;
+  }
+  try {
+    const raw = JSON.parse(text) as Record<string, unknown>;
+    const devices = Array.isArray(raw["devices"])
+      ? raw["devices"].map(parseDevice).filter((d): d is KnownDevice => d !== undefined)
+      : [];
+    const deviceIds = new Set(devices.map((d) => d.deviceId));
+    const workspaces = Array.isArray(raw["workspaces"])
+      ? raw["workspaces"]
+          .map(parseWorkspace)
+          .filter((w): w is RemoteWorkspace => w !== undefined && deviceIds.has(w.deviceId))
+      : [];
+    return { v: 1, devices, workspaces };
+  } catch {
+    return EMPTY_CLIENT_CONFIG;
+  }
+}
+
+/** 登记（或更新）一台设备。同一台换了地址就更新地址；钥匙变了由调用方先确认过。 */
+export function withDevice(config: ClientConfig, device: KnownDevice): ClientConfig {
+  return {
+    ...config,
+    devices: [...config.devices.filter((d) => d.deviceId !== device.deviceId), device],
+  };
+}
+
+export function withDeviceAddress(
+  config: ClientConfig,
+  deviceId: string,
+  host: string,
+  port: number,
+): ClientConfig {
+  return {
+    ...config,
+    devices: config.devices.map((d) => (d.deviceId === deviceId ? { ...d, host, port } : d)),
+  };
+}
+
+export function withDeviceName(config: ClientConfig, deviceId: string, name: string): ClientConfig {
+  return {
+    ...config,
+    devices: config.devices.map((d) =>
+      d.deviceId === deviceId ? { ...d, name: cleanDeviceName(name, d.name) } : d,
+    ),
+  };
+}
+
+/** 移除设备，连同挂在它上面的工作区。 */
+export function withoutDevice(config: ClientConfig, deviceId: string): ClientConfig {
+  return {
+    ...config,
+    devices: config.devices.filter((d) => d.deviceId !== deviceId),
+    workspaces: config.workspaces.filter((w) => w.deviceId !== deviceId),
+  };
+}
+
+export type AddWorkspaceResult =
+  | { readonly ok: true; readonly config: ClientConfig; readonly workspace: RemoteWorkspace }
+  | { readonly ok: false; readonly error: string };
+
+/** 挂一个远程工作区。同一个项目里短名字不能重；同一个开放项目不重复挂。 */
+export function addWorkspace(
+  config: ClientConfig,
+  input: {
+    readonly projectId: string;
+    readonly deviceId: string;
+    readonly remoteProjectId: string;
+    readonly label: string;
+  },
+  makeId: () => string = randomUUID,
+): AddWorkspaceResult {
+  const label = cleanWorkspaceLabel(input.label);
+  if (label === "") {
+    return { ok: false, error: "工作区要有个名字" };
+  }
+  if (!config.devices.some((d) => d.deviceId === input.deviceId)) {
+    return { ok: false, error: "没有这台设备" };
+  }
+  const sameProject = config.workspaces.filter((w) => w.projectId === input.projectId);
+  if (sameProject.some((w) => w.label.toLowerCase() === label.toLowerCase())) {
+    return { ok: false, error: `这个项目里已经有叫「${label}」的工作区` };
+  }
+  if (
+    sameProject.some(
+      (w) => w.deviceId === input.deviceId && w.remoteProjectId === input.remoteProjectId,
+    )
+  ) {
+    return { ok: false, error: "这个远程项目已经挂在这个项目上了" };
+  }
+  const workspace: RemoteWorkspace = {
+    id: makeId(),
+    projectId: input.projectId,
+    deviceId: input.deviceId,
+    remoteProjectId: input.remoteProjectId,
+    label,
+  };
+  return {
+    ok: true,
+    config: { ...config, workspaces: [...config.workspaces, workspace] },
+    workspace,
+  };
+}
+
+export function withoutWorkspace(config: ClientConfig, id: string): ClientConfig {
+  return { ...config, workspaces: config.workspaces.filter((w) => w.id !== id) };
+}
+
+/** 一个项目的远程工作区。 */
+export function projectWorkspaces(
+  config: ClientConfig,
+  projectId: string,
+): readonly RemoteWorkspace[] {
+  return config.workspaces.filter((w) => w.projectId === projectId);
+}
+
+export async function readClientConfig(file: string): Promise<ClientConfig> {
+  try {
+    return parseClientConfig(await readFile(file, "utf8"));
+  } catch {
+    return EMPTY_CLIENT_CONFIG;
+  }
+}
+
+export async function writeClientConfig(file: string, config: ClientConfig): Promise<void> {
+  await mkdir(dirname(file), { recursive: true });
+  await writeTextAtomic(file, `${JSON.stringify(config, null, 2)}\n`);
+}

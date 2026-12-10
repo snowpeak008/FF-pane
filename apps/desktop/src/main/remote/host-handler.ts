@@ -1,0 +1,135 @@
+/**
+ * 远程主机：B 端处理 A 发来的请求。每次现读配置：电脑被移除、项目被收回、改了上限都立即生效。
+ * 第一期只有 hello；会话和文件操作（第二期）由注入的执行器处理。
+ */
+
+import { minPermissionLevel, type WorkbenchPermissionLevel } from "@ff-pane/shared";
+import type { AuditLogger } from "./audit";
+import type { HostConfig, PairedPeer, RemoteShare } from "./host-config";
+import { peerShares } from "./host-config";
+import type { ConnectionOrigin } from "./host-server";
+import { type RemoteRequest, type RemoteResponse, remoteError } from "./protocol";
+
+export interface SharedProject {
+  readonly id: string;
+  readonly name: string;
+  readonly rootPath: string;
+}
+
+/** 一个已核准的操作：哪台电脑、哪个项目、有效档。 */
+export interface ApprovedRequest {
+  readonly peer: PairedPeer;
+  readonly share: RemoteShare;
+  readonly project: SharedProject;
+  /** min（A 报的档，B 的上限）。 */
+  readonly permission: WorkbenchPermissionLevel;
+  readonly origin: ConnectionOrigin;
+}
+
+/** 第二期接上：命令会话和文件操作。没接时这些操作回「还没开放」。 */
+export type HostExecutor = (
+  approved: ApprovedRequest,
+  request: Exclude<RemoteRequest, { op: "hello" }>,
+) => Promise<RemoteResponse>;
+
+export interface HostHandlerDeps {
+  readonly readConfig: () => Promise<HostConfig>;
+  readonly updatePeerName: (deviceId: string, name: string) => Promise<void>;
+  readonly listProjects: () => Promise<readonly SharedProject[]>;
+  readonly self: () => { readonly deviceId: string; readonly name: string };
+  /** B 的主人点了暂停（对这台电脑）。 */
+  readonly isPaused: (deviceId: string) => boolean;
+  /** 给这台电脑攒着的提示（比如 B 的主人手动执行过的命令），取一次清一次。 */
+  readonly takeNotes?: (deviceId: string) => readonly string[];
+  readonly execute?: HostExecutor;
+  readonly audit?: AuditLogger;
+  readonly now: () => number;
+}
+
+function withNotes(response: RemoteResponse, notes: readonly string[]): RemoteResponse {
+  if (notes.length === 0) {
+    return response;
+  }
+  return { ...response, notes: [...(response.notes ?? []), ...notes] } as RemoteResponse;
+}
+
+export function createHostHandler(deps: HostHandlerDeps) {
+  return async (
+    peerAtLogin: PairedPeer,
+    request: RemoteRequest,
+    origin: ConnectionOrigin,
+  ): Promise<RemoteResponse> => {
+    const config = await deps.readConfig();
+    const peer = config.peers.find((p) => p.deviceId === peerAtLogin.deviceId);
+    if (peer === undefined || peer.publicKey !== peerAtLogin.publicKey) {
+      return remoteError("denied", "这台电脑已经被对方移除");
+    }
+    if (request.op === "hello") {
+      if (request.name.trim() !== "" && request.name !== peer.name) {
+        await deps.updatePeerName(peer.deviceId, request.name);
+      }
+      const projects = await deps.listProjects();
+      const names = new Map(projects.map((p) => [p.id, p.name]));
+      const self = deps.self();
+      return {
+        ok: true,
+        deviceId: self.deviceId,
+        name: self.name,
+        paused: deps.isPaused(peer.deviceId),
+        shares: peerShares(config, peer)
+          .filter((s) => names.has(s.projectId))
+          .map((s) => ({
+            projectId: s.projectId,
+            name: names.get(s.projectId),
+            maxPermission: s.maxPermission,
+            shell: s.shell,
+          })),
+      };
+    }
+    const audit = (ok: boolean, error?: string): void => {
+      void deps.audit?.({
+        at: deps.now(),
+        side: "host",
+        deviceId: peer.deviceId,
+        deviceName: peer.name,
+        ...(request.caller.windowId !== undefined ? { windowId: request.caller.windowId } : {}),
+        ...(request.caller.windowTitle !== undefined
+          ? { windowTitle: request.caller.windowTitle }
+          : {}),
+        by: "remote",
+        projectId: request.projectId,
+        op: request.op,
+        ...(request.op === "shell.exec" ? { command: request.command } : {}),
+        ...("path" in request ? { path: request.path } : {}),
+        ok,
+        ...(error !== undefined ? { error } : {}),
+      });
+    };
+    const share = peerShares(config, peer).find((s) => s.projectId === request.projectId);
+    const project = (await deps.listProjects()).find((p) => p.id === request.projectId);
+    if (share === undefined || project === undefined) {
+      audit(false, "没开放这个项目");
+      return remoteError("no-project", "对方没给这台电脑开放这个项目（或者已经收回）");
+    }
+    if (deps.isPaused(peer.deviceId)) {
+      audit(false, "暂停中");
+      return withNotes(
+        remoteError("paused", "对方（B 的主人）暂停了远程操作，等对方恢复后再试"),
+        deps.takeNotes?.(peer.deviceId) ?? [],
+      );
+    }
+    if (deps.execute === undefined) {
+      audit(false, "还没开放");
+      return remoteError("failed", "对方的 FF-pane 还不支持这个操作");
+    }
+    const approved: ApprovedRequest = {
+      peer,
+      share,
+      project,
+      permission: minPermissionLevel(request.caller.permission, share.maxPermission),
+      origin,
+    };
+    const response = await deps.execute(approved, request);
+    return withNotes(response, deps.takeNotes?.(peer.deviceId) ?? []);
+  };
+}

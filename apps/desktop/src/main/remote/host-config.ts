@@ -1,0 +1,237 @@
+/**
+ * 远程主机：B 端配置（R1.2），存 `remote/host.json`。
+ *
+ * - 允许连接开关、端口；
+ * - 开放项目：B 的主人允许别的电脑连的本机项目，每个带最高权限档和命令行；
+ * - 已配对的电脑：配对成功的 A，带公钥和能用哪些开放项目。
+ *
+ * 这里只有纯函数和读写；监听、鉴权在 host-server.ts。
+ */
+
+import { mkdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { isWorkbenchPermissionLevel, type WorkbenchPermissionLevel } from "@ff-pane/shared";
+import { writeTextAtomic } from "@ff-pane/storage";
+import { cleanDeviceName, fingerprintOf, remoteDir } from "./identity";
+
+export const DEFAULT_REMOTE_PORT = 47210;
+export const REMOTE_SHELLS = ["powershell", "cmd"] as const;
+export type RemoteShell = (typeof REMOTE_SHELLS)[number];
+
+export interface RemoteShare {
+  readonly projectId: string;
+  readonly maxPermission: WorkbenchPermissionLevel;
+  readonly shell: RemoteShell;
+}
+
+export interface PairedPeer {
+  readonly deviceId: string;
+  readonly name: string;
+  readonly publicKey: string;
+  readonly fingerprint: string;
+  readonly pairedAt: number;
+  /** 这台电脑能用的开放项目。 */
+  readonly projectIds: readonly string[];
+}
+
+export interface HostConfig {
+  readonly v: 1;
+  readonly enabled: boolean;
+  readonly port: number;
+  readonly shares: readonly RemoteShare[];
+  readonly peers: readonly PairedPeer[];
+}
+
+export const EMPTY_HOST_CONFIG: HostConfig = {
+  v: 1,
+  enabled: false,
+  port: DEFAULT_REMOTE_PORT,
+  shares: [],
+  peers: [],
+};
+
+export function hostConfigFile(globalRoot: string): string {
+  return join(remoteDir(globalRoot), "host.json");
+}
+
+export function isRemoteShell(value: unknown): value is RemoteShell {
+  return typeof value === "string" && (REMOTE_SHELLS as readonly string[]).includes(value);
+}
+
+export function isValidPort(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1024 && value <= 65535;
+}
+
+/** 设备 ID 的样子（FF-pane 自己生成的 UUID；别的拒绝，免得拿怪字符串当用户名）。 */
+export function isDeviceId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f-]{8,64}$/i.test(value);
+}
+
+function parseShare(raw: unknown): RemoteShare | undefined {
+  if (typeof raw !== "object" || raw === null) {
+    return undefined;
+  }
+  const r = raw as Record<string, unknown>;
+  if (typeof r["projectId"] !== "string" || r["projectId"] === "") {
+    return undefined;
+  }
+  return {
+    projectId: r["projectId"],
+    maxPermission: isWorkbenchPermissionLevel(r["maxPermission"])
+      ? r["maxPermission"]
+      : "read-only",
+    shell: isRemoteShell(r["shell"]) ? r["shell"] : "powershell",
+  };
+}
+
+function parsePeer(raw: unknown): PairedPeer | undefined {
+  if (typeof raw !== "object" || raw === null) {
+    return undefined;
+  }
+  const r = raw as Record<string, unknown>;
+  const publicKey = typeof r["publicKey"] === "string" ? r["publicKey"] : "";
+  const fingerprint = fingerprintOf(publicKey);
+  if (!isDeviceId(r["deviceId"]) || fingerprint === undefined) {
+    return undefined;
+  }
+  return {
+    deviceId: r["deviceId"],
+    name: cleanDeviceName(typeof r["name"] === "string" ? r["name"] : "", "?"),
+    publicKey,
+    fingerprint,
+    pairedAt: typeof r["pairedAt"] === "number" ? r["pairedAt"] : 0,
+    projectIds: Array.isArray(r["projectIds"])
+      ? r["projectIds"].filter((id): id is string => typeof id === "string")
+      : [],
+  };
+}
+
+export function parseHostConfig(text: string | undefined): HostConfig {
+  if (text === undefined) {
+    return EMPTY_HOST_CONFIG;
+  }
+  try {
+    const raw = JSON.parse(text) as Record<string, unknown>;
+    const shares = Array.isArray(raw["shares"])
+      ? raw["shares"].map(parseShare).filter((s): s is RemoteShare => s !== undefined)
+      : [];
+    const peers = Array.isArray(raw["peers"])
+      ? raw["peers"].map(parsePeer).filter((p): p is PairedPeer => p !== undefined)
+      : [];
+    return {
+      v: 1,
+      enabled: raw["enabled"] === true,
+      port: isValidPort(raw["port"]) ? raw["port"] : DEFAULT_REMOTE_PORT,
+      shares: dedupeBy(shares, (s) => s.projectId),
+      peers: dedupeBy(peers, (p) => p.deviceId),
+    };
+  } catch {
+    return EMPTY_HOST_CONFIG;
+  }
+}
+
+function dedupeBy<T>(items: readonly T[], key: (item: T) => string): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of items) {
+    const k = key(item);
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+export function withEnabled(config: HostConfig, enabled: boolean): HostConfig {
+  return { ...config, enabled };
+}
+
+export function withPort(config: HostConfig, port: number): HostConfig {
+  if (!isValidPort(port)) {
+    throw new Error(`端口要在 1024 到 65535 之间：${String(port)}`);
+  }
+  return { ...config, port };
+}
+
+/** 新增或改一个开放项目。 */
+export function withShare(config: HostConfig, share: RemoteShare): HostConfig {
+  const others = config.shares.filter((s) => s.projectId !== share.projectId);
+  const index = config.shares.findIndex((s) => s.projectId === share.projectId);
+  const shares = [...others];
+  shares.splice(index < 0 ? shares.length : index, 0, share);
+  return { ...config, shares };
+}
+
+/** 收回一个开放项目：所有已配对电脑都不能再用它。 */
+export function withoutShare(config: HostConfig, projectId: string): HostConfig {
+  return {
+    ...config,
+    shares: config.shares.filter((s) => s.projectId !== projectId),
+    peers: config.peers.map((p) => ({
+      ...p,
+      projectIds: p.projectIds.filter((id) => id !== projectId),
+    })),
+  };
+}
+
+/** 配对成功：登记（同一台重新配对就替换钥匙、合并项目）。 */
+export function withPeer(config: HostConfig, peer: PairedPeer): HostConfig {
+  const shared = new Set(config.shares.map((s) => s.projectId));
+  const previous = config.peers.find((p) => p.deviceId === peer.deviceId);
+  const projectIds = [...new Set([...(previous?.projectIds ?? []), ...peer.projectIds])].filter(
+    (id) => shared.has(id),
+  );
+  return {
+    ...config,
+    peers: [...config.peers.filter((p) => p.deviceId !== peer.deviceId), { ...peer, projectIds }],
+  };
+}
+
+export function withoutPeer(config: HostConfig, deviceId: string): HostConfig {
+  return { ...config, peers: config.peers.filter((p) => p.deviceId !== deviceId) };
+}
+
+export function withPeerProjects(
+  config: HostConfig,
+  deviceId: string,
+  projectIds: readonly string[],
+): HostConfig {
+  const shared = new Set(config.shares.map((s) => s.projectId));
+  return {
+    ...config,
+    peers: config.peers.map((p) =>
+      p.deviceId === deviceId
+        ? { ...p, projectIds: [...new Set(projectIds)].filter((id) => shared.has(id)) }
+        : p,
+    ),
+  };
+}
+
+export function withPeerName(config: HostConfig, deviceId: string, name: string): HostConfig {
+  return {
+    ...config,
+    peers: config.peers.map((p) =>
+      p.deviceId === deviceId ? { ...p, name: cleanDeviceName(name, p.name) } : p,
+    ),
+  };
+}
+
+/** 这台电脑能用的开放项目（开放项目被收回的不算）。 */
+export function peerShares(config: HostConfig, peer: PairedPeer): readonly RemoteShare[] {
+  const allowed = new Set(peer.projectIds);
+  return config.shares.filter((s) => allowed.has(s.projectId));
+}
+
+export async function readHostConfig(file: string): Promise<HostConfig> {
+  try {
+    return parseHostConfig(await readFile(file, "utf8"));
+  } catch {
+    return EMPTY_HOST_CONFIG;
+  }
+}
+
+export async function writeHostConfig(file: string, config: HostConfig): Promise<void> {
+  await mkdir(dirname(file), { recursive: true });
+  await writeTextAtomic(file, `${JSON.stringify(config, null, 2)}\n`);
+}
