@@ -279,8 +279,6 @@
       "restartFresh": "重新开始",
       "platformRestarting": "平台正在重启这个窗口，稍等片刻会自动接上。",
       "convertToShell": "转为 PowerShell",
-      "copy": "复制",
-      "paste": "粘贴",
       "promptTooLong": "初始指令过长（上限 {{max}} 字符）。更长内容请后续用工作台 briefs。"
     },
     "newWindow": {

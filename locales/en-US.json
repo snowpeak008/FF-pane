@@ -279,8 +279,6 @@
       "restartFresh": "Start fresh",
       "platformRestarting": "The platform is restarting this window. It reconnects automatically.",
       "convertToShell": "Convert to PowerShell",
-      "copy": "Copy",
-      "paste": "Paste",
       "promptTooLong": "Initial prompt is too long (max {{max}} characters). Longer text will use workbench briefs later."
     },
     "newWindow": {

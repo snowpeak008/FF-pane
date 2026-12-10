@@ -17,6 +17,7 @@ import { cn } from "../../lib/cn";
 import { useTheme } from "../../theme";
 import { forgetLiveTerminal, peekLiveTerminal, rememberLiveTerminal } from "./live-terminals";
 import { createRelaunchGuard } from "./relaunch-guard";
+import { CTRL_V, terminalKeyAction, terminalRightClickAction } from "./terminal-clipboard";
 import { ackTerminalOutput } from "./terminal-output-ack";
 import { terminalWebgl } from "./terminal-webgl";
 import "@xterm/xterm/css/xterm.css";
@@ -131,7 +132,6 @@ export function TerminalView({
   const [info, setInfo] = useState<TerminalInfo | null>(null);
   const [exitCode, setExitCode] = useState<number | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
-  const [menu, setMenu] = useState<{ readonly x: number; readonly y: number } | null>(null);
   const [stopped, setStopped] = useState(
     () => cliLaunch !== undefined && cliLaunch.autoStart === false,
   );
@@ -495,27 +495,41 @@ export function TerminalView({
       writeToPty(data);
     });
 
-    term.attachCustomKeyEventHandler((event) => {
-      if (event.type !== "keydown") {
-        return true;
+    // 复制粘贴规则见 terminal-clipboard.ts：所有 CLI 一样。
+    const copySelection = (): void => {
+      const selection = term.getSelection();
+      if (selection.length > 0) {
+        void navigator.clipboard.writeText(selection);
       }
-      const ctrlShift = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
-      if (ctrlShift && (event.key === "C" || event.key === "c")) {
-        const selection = term.getSelection();
-        if (selection.length > 0) {
-          void navigator.clipboard.writeText(selection);
-        }
-        return false;
-      }
-      if (ctrlShift && (event.key === "V" || event.key === "v")) {
-        void navigator.clipboard.readText().then((text) => {
+      term.clearSelection();
+    };
+    const pasteClipboard = (fallbackCtrlV: boolean): void => {
+      void navigator.clipboard
+        .readText()
+        .catch(() => "")
+        .then((text) => {
           if (text.length > 0) {
-            writeToPty(text);
+            // term.paste 会按 CLI 是否开了括号粘贴来包，多行不会被拆成一行行提交。
+            term.paste(text);
+          } else if (fallbackCtrlV) {
+            // 剪贴板里没有文字（多半是图片）：交给 CLI，它自己的贴图功能照常用。
+            writeToPty(CTRL_V);
           }
         });
-        return false;
+    };
+    term.attachCustomKeyEventHandler((event) => {
+      const action = terminalKeyAction(event, term.hasSelection());
+      if (action === "pass") {
+        return true;
       }
-      return true;
+      // 自己处理，不让浏览器再触发一次原生粘贴。
+      event.preventDefault();
+      if (action === "copy") {
+        copySelection();
+      } else if (action === "paste") {
+        pasteClipboard(!event.shiftKey);
+      }
+      return false;
     });
 
     // 容器每动一下都会回调；行列没变不发，免得伪终端整屏重画。
@@ -549,11 +563,27 @@ export function TerminalView({
     });
     observer.observe(host);
 
+    // 右键：有选中就复制，没选中就粘贴。在捕获阶段先拦下，不让终端把右键当鼠标事件转给 CLI，
+    // 否则开了鼠标模式的 CLI 会各自处理右键，表现不统一。
+    const onRightButton = (event: MouseEvent): void => {
+      if (event.button === 2) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
     const onContextMenu = (event: MouseEvent): void => {
       event.preventDefault();
-      setMenu({ x: event.clientX, y: event.clientY });
+      event.stopPropagation();
+      if (terminalRightClickAction(term.hasSelection()) === "copy") {
+        copySelection();
+      } else {
+        pasteClipboard(false);
+      }
+      term.focus();
     };
-    host.addEventListener("contextmenu", onContextMenu);
+    host.addEventListener("mousedown", onRightButton, true);
+    host.addEventListener("mouseup", onRightButton, true);
+    host.addEventListener("contextmenu", onContextMenu, true);
 
     // 输入法选词时终端收不到字，主进程以为没人在打字；告诉它，选词期间不投递。
     const reportComposing = (composing: boolean) => (): void => {
@@ -576,7 +606,9 @@ export function TerminalView({
     }
 
     return () => {
-      host.removeEventListener("contextmenu", onContextMenu);
+      host.removeEventListener("mousedown", onRightButton, true);
+      host.removeEventListener("mouseup", onRightButton, true);
+      host.removeEventListener("contextmenu", onContextMenu, true);
       host.removeEventListener("compositionstart", onCompositionStart);
       host.removeEventListener("compositionend", onCompositionEnd);
       observer.disconnect();
@@ -604,19 +636,6 @@ export function TerminalView({
       selectionBackground: colors.selectionBackground,
     };
   }, [resolvedTheme]);
-
-  useEffect(() => {
-    if (menu === null) {
-      return;
-    }
-    const dismiss = (): void => {
-      setMenu(null);
-    };
-    document.addEventListener("mousedown", dismiss);
-    return () => {
-      document.removeEventListener("mousedown", dismiss);
-    };
-  }, [menu]);
 
   useSubscription("terminal:output", (payload) => {
     const current = infoRef.current;
@@ -696,23 +715,6 @@ export function TerminalView({
     fit.fit();
     void attachExisting(payload.terminalId, Math.max(term.cols, 2), Math.max(term.rows, 2));
   });
-
-  const copySelection = (): void => {
-    const selection = termRef.current?.getSelection() ?? "";
-    if (selection.length > 0) {
-      void navigator.clipboard.writeText(selection);
-    }
-    setMenu(null);
-  };
-
-  const pasteClipboard = (): void => {
-    void navigator.clipboard.readText().then((text) => {
-      if (text.length > 0) {
-        writeToPty(text);
-      }
-    });
-    setMenu(null);
-  };
 
   const showCliActions =
     cliLaunch !== undefined && !platformRestarting && (stopped || exitCode !== undefined);
@@ -840,33 +842,6 @@ export function TerminalView({
           <Button size="sm" variant="secondary" onClick={() => void restart()}>
             {t("workbench.terminal.restart")}
           </Button>
-        </div>
-      ) : null}
-      {menu !== null ? (
-        <div
-          className="fixed z-50 min-w-28 rounded-md border border-border bg-surface-raised py-1 shadow-overlay"
-          style={{ left: menu.x, top: menu.y }}
-          role="menu"
-          onMouseDown={(event) => {
-            event.stopPropagation();
-          }}
-        >
-          <button
-            type="button"
-            className="block w-full px-3 py-1.5 text-left text-xs text-fg hover:bg-surface-hover"
-            role="menuitem"
-            onClick={copySelection}
-          >
-            {t("workbench.terminal.copy")}
-          </button>
-          <button
-            type="button"
-            className="block w-full px-3 py-1.5 text-left text-xs text-fg hover:bg-surface-hover"
-            role="menuitem"
-            onClick={pasteClipboard}
-          >
-            {t("workbench.terminal.paste")}
-          </button>
         </div>
       ) : null}
       {info !== null ? (
