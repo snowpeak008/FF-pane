@@ -54,6 +54,7 @@ import { publishEvent } from "../../shared-ipc/server";
 import { resolveGlobalRoot } from "../data-root";
 import { readLinkTasksAllowed } from "../external-links/links-main";
 import { createMemoryIndexService, type MemoryIndexService } from "../memory-index";
+import { type RemoteToolDeps, remoteRoleNote } from "../remote/remote-tool";
 import { createSafeStorageBackend, createSecretStore, resolveSecretsFile } from "../secrets";
 import { type ConfigDraftHub, createConfigDraftHub } from "../session/config-draft-hub";
 import {
@@ -295,6 +296,8 @@ export interface WorkbenchCliLayerOptions {
    * 但已打开的另一份连接不会立刻看到新条目。
    */
   readonly memoryIndex?: MemoryIndexService;
+  /** 远程主机（第三期）：远程工作区的工具和角色说明。没有就不提供。 */
+  readonly remote?: RemoteToolDeps;
 }
 
 function mainModuleDir(): string {
@@ -1830,10 +1833,12 @@ export async function createWorkbenchCliLayer(
     authRegistry,
     loadRoleInjection: async ({
       windowId,
+      projectId,
       role,
       runtime,
     }: {
       readonly windowId: string;
+      readonly projectId?: string;
       readonly role: import("@ff-pane/shared").WorkbenchRole;
       readonly runtime: "claude-code" | "codex" | "grok" | "cursor" | "agy";
     }) => {
@@ -1850,11 +1855,26 @@ export async function createWorkbenchCliLayer(
       } catch {
         habits = [];
       }
-      const text = composeLaunchRolePrompt({
+      const baseText = composeLaunchRolePrompt({
         rolePrompt: roleText,
         ...(outputLanguage !== undefined ? { outputLanguage } : {}),
         habits,
       });
+      // 远程主机第三期：项目挂了远程工作区时，告诉它怎么在对方电脑上干活。
+      let remoteNote: string | undefined;
+      if (projectId !== undefined && options.remote !== undefined) {
+        try {
+          remoteNote = remoteRoleNote(await options.remote.workspaces(projectId));
+        } catch {
+          remoteNote = undefined;
+        }
+      }
+      const text =
+        remoteNote === undefined
+          ? baseText
+          : `${baseText.trimEnd()}
+
+${remoteNote}`;
       if (runtime === "claude-code") {
         const filePath = writeClaudeRolePromptFile(windowId, text);
         rolePromptTemps.track(windowId, filePath);
@@ -3283,6 +3303,7 @@ export async function createWorkbenchCliLayer(
     isManagerGranted: (windowId) => authRegistry.isManagerGranted(windowId),
     // 外链第三期：管理者派给外链时，提醒它用户有没有打开「允许领任务」。
     linkTasksAllowed: (linkId) => readLinkTasksAllowed(resolveGlobalRoot(), linkId),
+    ...(options.remote !== undefined ? { remote: options.remote } : {}),
     describe: async (windowId) => {
       const layoutsAll = await layouts.readAll();
       let found: import("@ff-pane/shared").WorkbenchWindow | undefined;

@@ -40,6 +40,8 @@ export const WORKBENCH_MCP_TOOL_NAMES = [
   "ffpane_tasks",
   "ffpane_submit_review",
   "ffpane_resolve_review",
+  "ffpane_remote_view",
+  "ffpane_remote",
 ] as const;
 
 export type WorkbenchMcpToolName = (typeof WORKBENCH_MCP_TOOL_NAMES)[number];
@@ -71,6 +73,8 @@ export const WORKBENCH_READ_ONLY_TOOL_NAMES: readonly WorkbenchMcpToolName[] = [
   // 监管者是只读档，也要能开调研小窗（T11.1）；谁能开、开什么由平台代码判断。
   "ffpane_open_window",
   "ffpane_memory_search",
+  // 远程工作区：只看文件、列目录、看会话记录，不改对方的东西。
+  "ffpane_remote_view",
   "ffpane_lock",
   "ffpane_nudge",
   "ffpane_wait_events",
@@ -729,6 +733,41 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: "string",
           description: "锁名，1 到 64 个字母、数字、点、下划线或减号。list 时不填。",
         },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ffpane_remote_view",
+    description:
+      "看本项目挂在别的电脑上的远程工作区（对方也装了 FF-pane、对方主人同意过）。只读：action=workspaces 列出远程工作区；read 读对方项目里的一个文件（path 相对对方项目根）；list 列目录；log 看对方会话的记录（after 只看这之后的）。项目只有一个工作区时 workspace 可不填。你自带的读文件工具读不到对方电脑。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["workspaces", "read", "list", "log"] },
+        workspace: { type: "string", description: "远程工作区的名字（workspaces 列出的）。" },
+        path: { type: "string", description: "相对对方项目根目录的路径。" },
+        after: { type: "number", description: "log：只看这条之后的记录。" },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ffpane_remote",
+    description:
+      "在本项目挂在别的电脑上的远程工作区里干活（命令经 FF-pane 的 SSH 发过去，输出原文传回来）。action=shell 在对方的常驻 PowerShell（或 cmd）会话里执行 command，当前目录和变量会保留，最多等 waitSec 秒（默认 30，最多 120），没跑完返回「还在跑」；poll 取还在跑的命令后来的输出；interrupt 停掉（会话重启、回到原目录）；write 写对方项目里的文件（path、content，二进制传 base64: true）。能做什么取你窗口的档和对方上限里低的那个。你自带的执行命令、改文件工具只作用于本机。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["shell", "poll", "interrupt", "write"] },
+        workspace: { type: "string", description: "远程工作区的名字。项目只有一个时可不填。" },
+        command: { type: "string", description: "shell：要执行的命令。" },
+        waitSec: { type: "number", description: "shell / poll：最多等几秒（0 到 120）。" },
+        path: { type: "string", description: "write：相对对方项目根目录的路径。" },
+        content: { type: "string", description: "write：文件内容。" },
+        base64: { type: "boolean", description: "write：content 是 base64。" },
       },
       required: ["action"],
       additionalProperties: false,

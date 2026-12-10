@@ -298,6 +298,8 @@ export interface LaunchCliWindowDeps {
    */
   readonly loadRoleInjection?: (input: {
     readonly windowId: string;
+    /** 窗口所在项目（远程工作区说明要用）。 */
+    readonly projectId?: string;
     readonly role: WorkbenchRole;
     readonly runtime: "claude-code" | "codex" | "grok" | "cursor" | "agy";
   }) => Promise<{
@@ -639,7 +641,12 @@ async function launchCliWindowBody(
   }
   const roleInjection =
     deps.loadRoleInjection !== undefined
-      ? await deps.loadRoleInjection({ windowId: input.windowId, role, runtime })
+      ? await deps.loadRoleInjection({
+          windowId: input.windowId,
+          projectId: String(input.projectId),
+          role,
+          runtime,
+        })
       : {};
   // T11.9：项目启用的技能。Claude 走插件目录；Codex / Grok 把技能清单接在角色说明后面。
   const skillMount =

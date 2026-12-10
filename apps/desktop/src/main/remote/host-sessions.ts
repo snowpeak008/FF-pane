@@ -10,6 +10,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { WORKBENCH_PERMISSION_RANK, type WorkbenchPermissionLevel } from "@ff-pane/shared";
 import type { AuditLogger } from "./audit";
@@ -26,7 +27,13 @@ import { type RemoteRequest, type RemoteResponse, remoteError } from "./protocol
 import { type ExecResult, RemoteSession, type SessionEvent } from "./session";
 
 const IDLE_CLOSE_MS = 30 * 60 * 1000;
-const POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+const WINDOWS_POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+const POWERSHELL_7 = "C:\\Program Files\\PowerShell\\7\\pwsh.exe";
+
+/** 装了 PowerShell 7 就用它（默认 UTF-8、更新），没装用系统自带的 Windows PowerShell。 */
+export function resolvePowerShell(exists: (path: string) => boolean = existsSync): string {
+  return exists(POWERSHELL_7) ? POWERSHELL_7 : WINDOWS_POWERSHELL;
+}
 
 export type SessionMode = "sandbox" | "full";
 
@@ -118,7 +125,7 @@ export class HostSessions {
       }
       if (mode === "full") {
         return spawn(
-          POWERSHELL,
+          resolvePowerShell(),
           [
             "-NoLogo",
             "-NoProfile",
@@ -157,7 +164,7 @@ export class HostSessions {
       launch = ({ inbox: box, startDir }) => {
         const spec = {
           srtWin: this.deps.srtWinPath(),
-          powershell: POWERSHELL,
+          powershell: resolvePowerShell(),
           hostScript: this.deps.hostScript,
           inbox: box,
           projectRoot,

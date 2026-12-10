@@ -1,0 +1,384 @@
+/**
+ * 远程主机第三期（R3.1–R3.4）：A 的 AI 窗口经工作台工具在 B 上干活。
+ *
+ * - `ffpane_remote_view`（只读）：workspaces（列远程工作区）、read（读文件）、list（列目录）、log（看会话记录）；
+ * - `ffpane_remote`：shell（在 B 的常驻会话里执行命令）、poll（取还在跑的命令的输出）、interrupt（停止）、write（写文件）。
+ * A 先按调用窗口的档拦一道，再交给 B；B 再按它给这个项目的上限拦一道（有效档取低的）。
+ * 所有命令都经 FF-pane 的 SSH 发到 B，输出原文传回来。
+ */
+
+import { WORKBENCH_PERMISSION_RANK, type WorkbenchPermissionLevel } from "@ff-pane/shared";
+import type { AuditLogger } from "./audit";
+import {
+  REMOTE_FILE_MAX_BYTES,
+  type RemoteRequest,
+  type RemoteResponse,
+  SHELL_WAIT_DEFAULT_SEC,
+  SHELL_WAIT_MAX_SEC,
+} from "./protocol";
+
+export const REMOTE_TOOL_NAME = "ffpane_remote";
+export const REMOTE_VIEW_TOOL_NAME = "ffpane_remote_view";
+/** 读文件给 AI 时最多给多少字。 */
+const READ_TEXT_MAX = 60_000;
+
+export interface RemoteToolCaller {
+  readonly id: string;
+  readonly title: string;
+  readonly projectId: string;
+  readonly permission: WorkbenchPermissionLevel;
+}
+
+export interface RemoteWorkspaceInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly deviceId: string;
+  readonly deviceName: string;
+  readonly remoteProjectId: string;
+  readonly remoteProjectName?: string;
+  readonly maxPermission?: WorkbenchPermissionLevel;
+  readonly shell?: "powershell" | "cmd";
+  readonly state?: string;
+}
+
+export interface RemoteToolDeps {
+  readonly workspaces: (projectId: string) => Promise<readonly RemoteWorkspaceInfo[]>;
+  readonly request: (
+    deviceId: string,
+    request: RemoteRequest,
+    timeoutMs: number,
+  ) => Promise<RemoteResponse>;
+  readonly audit?: AuditLogger;
+  readonly now: () => number;
+}
+
+export interface RemoteToolResult {
+  readonly text: string;
+  readonly isError?: boolean;
+}
+
+const fail = (text: string): RemoteToolResult => ({ text, isError: true });
+
+function str(args: Record<string, unknown>, key: string): string | undefined {
+  const value = args[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+function waitSec(args: Record<string, unknown>): number {
+  const value = args["waitSec"];
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return SHELL_WAIT_DEFAULT_SEC;
+  }
+  return Math.min(SHELL_WAIT_MAX_SEC, Math.max(0, Math.floor(value)));
+}
+
+const LEVEL_NAME: Readonly<Record<WorkbenchPermissionLevel, string>> = {
+  "read-only": "只读",
+  edit: "可改文件",
+  "edit-exec": "可改+跑命令",
+  yolo: "全放开",
+};
+
+function pickWorkspace(
+  list: readonly RemoteWorkspaceInfo[],
+  wanted: string | undefined,
+): RemoteWorkspaceInfo | string {
+  if (list.length === 0) {
+    return "这个项目没有挂远程工作区。请用户在 FF-pane 的设置 → 远程里把对方开放的项目挂到本项目上。";
+  }
+  if (wanted === undefined || wanted.trim() === "") {
+    if (list.length === 1 && list[0] !== undefined) {
+      return list[0];
+    }
+    return `这个项目挂了 ${list.length} 个远程工作区，要用 workspace 指明是哪个：${list.map((w) => w.label).join("、")}`;
+  }
+  const key = wanted.trim().toLowerCase();
+  const found = list.find((w) => w.label.toLowerCase() === key || w.id === wanted);
+  return found ?? `没有叫「${wanted}」的远程工作区。有：${list.map((w) => w.label).join("、")}`;
+}
+
+function notesText(response: RemoteResponse): string {
+  const notes = response.notes ?? [];
+  return notes.length === 0 ? "" : `\n\n【对方的提示】\n${notes.map((n) => `- ${n}`).join("\n")}`;
+}
+
+function errorText(
+  response: Extract<RemoteResponse, { ok: false }>,
+  workspace: RemoteWorkspaceInfo,
+): string {
+  const hint: Partial<Record<typeof response.code, string>> = {
+    paused: "等对方恢复后再试；可以先做别的。",
+    denied: "这是权限问题，不要换着法子绕过；需要的话告诉管理者或用户。",
+    busy: "上一条命令还在跑，用 action=poll 取输出，或者 action=interrupt 停掉。",
+    "sandbox-unavailable": "对方没装沙盒，告诉用户请对方在设置 → 远程里安装沙盒。",
+  };
+  return `在「${workspace.label}」（${workspace.deviceName}）上没做成：${response.error}${
+    hint[response.code] !== undefined ? `\n${hint[response.code]}` : ""
+  }${notesText(response)}`;
+}
+
+function shellText(response: Record<string, unknown>, workspace: RemoteWorkspaceInfo): string {
+  const status = response["status"] === "running" ? "还在跑" : "结束";
+  const code = typeof response["exitCode"] === "number" ? `，退出码 ${response["exitCode"]}` : "";
+  const cwd = typeof response["cwd"] === "string" ? `，当前目录 ${response["cwd"]}` : "";
+  const mode =
+    response["mode"] === "sandbox" ? "沙盒里" : response["mode"] === "full" ? "全放开" : "";
+  const head = `[${workspace.label}｜${mode}｜${status}${code}${cwd}]`;
+  const output = typeof response["output"] === "string" ? response["output"] : "";
+  const tail =
+    response["status"] === "running"
+      ? "\n（命令还在跑。过一会儿用 action=poll 取后面的输出；要停就用 action=interrupt。）"
+      : "";
+  const clipped = response["truncated"] === true ? "\n（输出太长，中间省略了一段。）" : "";
+  return `${head}\n${output === "" ? "（没有输出）" : output}${clipped}${tail}`;
+}
+
+/** 执行 ffpane_remote / ffpane_remote_view。 */
+export async function executeRemoteTool(
+  name: string,
+  caller: RemoteToolCaller,
+  args: Record<string, unknown>,
+  deps: RemoteToolDeps,
+): Promise<RemoteToolResult> {
+  const action = str(args, "action") ?? "";
+  const viewActions = ["workspaces", "read", "list", "log"];
+  const doActions = ["shell", "poll", "interrupt", "write"];
+  if (
+    name === REMOTE_VIEW_TOOL_NAME ? !viewActions.includes(action) : !doActions.includes(action)
+  ) {
+    return fail(
+      name === REMOTE_VIEW_TOOL_NAME
+        ? `action 要是 ${viewActions.join("、")} 之一`
+        : `action 要是 ${doActions.join("、")} 之一（看文件、列目录、看记录用 ${REMOTE_VIEW_TOOL_NAME}）`,
+    );
+  }
+  const list = await deps.workspaces(caller.projectId);
+  if (action === "workspaces") {
+    if (list.length === 0) {
+      return { text: pickWorkspace(list, undefined) as string };
+    }
+    return {
+      text: [
+        `本项目的远程工作区（你的窗口是「${LEVEL_NAME[caller.permission]}」档，在对方那里取你的档和对方上限里低的那个）：`,
+        ...list.map(
+          (w) =>
+            `- ${w.label}：${w.deviceName} 上的「${w.remoteProjectName ?? w.remoteProjectId}」${
+              w.maxPermission !== undefined ? `，对方上限「${LEVEL_NAME[w.maxPermission]}」` : ""
+            }${w.shell !== undefined ? `，命令行 ${w.shell === "cmd" ? "cmd" : "PowerShell"}` : ""}${
+              w.state !== undefined ? `，${w.state === "online" ? "在线" : "现在连不上"}` : ""
+            }`,
+        ),
+      ].join("\n"),
+    };
+  }
+  const picked = pickWorkspace(list, str(args, "workspace"));
+  if (typeof picked === "string") {
+    return fail(picked);
+  }
+  const workspace = picked;
+  const rank = WORKBENCH_PERMISSION_RANK[caller.permission];
+  const remoteCaller = {
+    windowId: caller.id,
+    windowTitle: caller.title,
+    permission: caller.permission,
+  };
+  const send = async (request: RemoteRequest, timeoutMs: number): Promise<RemoteResponse> => {
+    const response = await deps.request(workspace.deviceId, request, timeoutMs);
+    void deps.audit?.({
+      at: deps.now(),
+      side: "client",
+      deviceId: workspace.deviceId,
+      deviceName: workspace.deviceName,
+      windowId: caller.id,
+      windowTitle: caller.title,
+      projectId: workspace.remoteProjectId,
+      op: request.op,
+      ...(request.op === "shell.exec" ? { command: request.command } : {}),
+      ...("path" in request ? { path: request.path } : {}),
+      ...(response.ok && typeof response["exitCode"] === "number"
+        ? { exitCode: response["exitCode"] as number }
+        : {}),
+      ok: response.ok,
+      ...(response.ok ? {} : { error: response.error }),
+    });
+    return response;
+  };
+  const projectId = workspace.remoteProjectId;
+
+  switch (action) {
+    case "read":
+    case "list": {
+      const path = str(args, "path") ?? (action === "list" ? "." : undefined);
+      if (path === undefined || path.trim() === "") {
+        return fail("要给 path（相对对方项目根目录）");
+      }
+      const response = await send(
+        action === "read"
+          ? { op: "fs.read", projectId, path, caller: remoteCaller }
+          : { op: "fs.list", projectId, path, caller: remoteCaller },
+        30_000,
+      );
+      if (!response.ok) {
+        return fail(errorText(response, workspace));
+      }
+      if (action === "list") {
+        const entries = Array.isArray(response["entries"])
+          ? (response["entries"] as { name: string; type: string; size?: number }[])
+          : [];
+        const lines = entries.map((e) =>
+          e.type === "dir"
+            ? `${e.name}/`
+            : e.size !== undefined
+              ? `${e.name}  (${e.size} 字节)`
+              : e.name,
+        );
+        return {
+          text: `[${workspace.label}] ${String(response["path"] ?? path)}\n${lines.join("\n") || "（空）"}${
+            response["truncated"] === true ? "\n（太多了，只列了前 500 个）" : ""
+          }${notesText(response)}`,
+        };
+      }
+      if (response["encoding"] === "base64") {
+        return {
+          text: `[${workspace.label}] ${path}：二进制文件，${String(response["size"])} 字节，不显示内容。${notesText(response)}`,
+        };
+      }
+      const content = typeof response["content"] === "string" ? response["content"] : "";
+      const clipped =
+        content.length > READ_TEXT_MAX
+          ? `${content.slice(0, READ_TEXT_MAX)}\n…（文件太长，只给了前 ${READ_TEXT_MAX} 字）`
+          : content;
+      return { text: `[${workspace.label}] ${path}\n${clipped}${notesText(response)}` };
+    }
+    case "log": {
+      const after = typeof args["after"] === "number" ? args["after"] : 0;
+      const response = await send(
+        { op: "session.read", projectId, after, caller: remoteCaller },
+        30_000,
+      );
+      if (!response.ok) {
+        return fail(errorText(response, workspace));
+      }
+      const events = Array.isArray(response["events"])
+        ? (response["events"] as {
+            seq: number;
+            kind: string;
+            text: string;
+            by?: string;
+            who?: string;
+          }[])
+        : [];
+      const lines = events
+        .slice(-200)
+        .map((e) =>
+          e.kind === "cmd"
+            ? `> ${e.by === "owner" ? "（对方主人）" : `（${e.who ?? "远程"}）`}${e.text}`
+            : e.kind === "done"
+              ? `（结束，退出码 ${e.text}）`
+              : e.text,
+        );
+      const last = events.at(-1)?.seq;
+      return {
+        text: `[${workspace.label}] 会话记录${last !== undefined ? `（到第 ${last} 条，下次用 after=${last} 只看新的）` : ""}\n${
+          lines.join("\n") || "（还没有记录）"
+        }${notesText(response)}`,
+      };
+    }
+    case "write": {
+      if (rank < WORKBENCH_PERMISSION_RANK.edit) {
+        return fail("你的窗口是只读档，不能写对方的文件。");
+      }
+      const path = str(args, "path");
+      const content = str(args, "content");
+      if (path === undefined || path.trim() === "" || content === undefined) {
+        return fail("要给 path 和 content");
+      }
+      const data =
+        args["base64"] === true ? Buffer.from(content, "base64") : Buffer.from(content, "utf8");
+      if (data.length > REMOTE_FILE_MAX_BYTES) {
+        return fail(`文件太大，最多 ${REMOTE_FILE_MAX_BYTES / 1024 / 1024} MB`);
+      }
+      const response = await send(
+        {
+          op: "fs.write",
+          projectId,
+          path,
+          contentBase64: data.toString("base64"),
+          caller: remoteCaller,
+        },
+        60_000,
+      );
+      if (!response.ok) {
+        return fail(errorText(response, workspace));
+      }
+      return {
+        text: `[${workspace.label}] 已写 ${path}（${data.length} 字节）${notesText(response)}`,
+      };
+    }
+    case "shell":
+    case "poll":
+    case "interrupt": {
+      if (rank < WORKBENCH_PERMISSION_RANK["edit-exec"]) {
+        return fail(
+          `你的窗口是「${LEVEL_NAME[caller.permission]}」档，不能在对方那里跑命令（要「可改+跑命令」或以上）。`,
+        );
+      }
+      if (action === "shell") {
+        const command = str(args, "command");
+        if (command === undefined || command.trim() === "") {
+          return fail("要给 command");
+        }
+        const wait = waitSec(args);
+        const response = await send(
+          { op: "shell.exec", projectId, command, waitSec: wait, caller: remoteCaller },
+          (wait + 20) * 1000,
+        );
+        return response.ok
+          ? { text: shellText(response, workspace) + notesText(response) }
+          : fail(errorText(response, workspace));
+      }
+      if (action === "poll") {
+        const wait = waitSec(args);
+        const response = await send(
+          { op: "shell.poll", projectId, waitSec: wait, caller: remoteCaller },
+          (wait + 20) * 1000,
+        );
+        return response.ok
+          ? { text: shellText(response, workspace) + notesText(response) }
+          : fail(errorText(response, workspace));
+      }
+      const response = await send(
+        { op: "shell.interrupt", projectId, caller: remoteCaller },
+        90_000,
+      );
+      return response.ok
+        ? {
+            text: `[${workspace.label}] ${String(response["note"] ?? "已停止")}${notesText(response)}`,
+          }
+        : fail(errorText(response, workspace));
+    }
+    default:
+      return fail("不认识的 action");
+  }
+}
+
+/** 窗口的项目挂了远程工作区时，接在角色说明后面的一段（R3.2、R3.3）。 */
+export function remoteRoleNote(list: readonly RemoteWorkspaceInfo[]): string | undefined {
+  if (list.length === 0) {
+    return undefined;
+  }
+  return [
+    "## 远程工作区",
+    "",
+    "这个项目有一部分在别的电脑上（对方也装了 FF-pane，对方的主人同意过）。工作区：",
+    ...list.map(
+      (w) => `- ${w.label}：${w.deviceName} 上的「${w.remoteProjectName ?? w.remoteProjectId}」`,
+    ),
+    "",
+    `- 你自带的执行命令、改文件工具只作用于本机。要动对方电脑上的东西，一律用工作台工具：看文件、列目录、看会话记录用 ${REMOTE_VIEW_TOOL_NAME}；跑命令、写文件用 ${REMOTE_TOOL_NAME}。不要在本机建同名文件冒充。`,
+    "- 命令在对方的一个常驻 PowerShell（或 cmd）会话里跑，当前目录和变量会保留；长命令先返回「还在跑」，用 poll 取后面的输出。",
+    "- 在对方那里能做什么，取你窗口的档和对方给这个项目的上限里低的那个。被拒、对方暂停了，照结果里说的办，不要换着法子绕过。",
+    "- 对方的主人可能手动操作过（结果里的【对方的提示】会写），动手前先看一眼现状。",
+    "- 管理者派活时在任务里写明在哪个工作区做；汇报时写明在哪个工作区改了什么。",
+  ].join("\n");
+}

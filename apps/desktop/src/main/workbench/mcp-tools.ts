@@ -23,6 +23,12 @@ import {
   type WorkbenchPermissionLevel,
   type WorkbenchRole,
 } from "@ff-pane/shared";
+import {
+  executeRemoteTool,
+  REMOTE_TOOL_NAME,
+  REMOTE_VIEW_TOOL_NAME,
+  type RemoteToolDeps,
+} from "../remote/remote-tool";
 import { isBriefWriteMode, resolveBriefPath, writeBriefFile, writeStatusFile } from "./brief-files";
 import type { CanvasRevisionForTool } from "./canvas-files";
 import { type CloseDescendantDeps, closeDescendantWindow } from "./close-descendant";
@@ -236,6 +242,8 @@ export interface WorkbenchToolDeps {
   readonly describe: (windowId: string) => Promise<ToolWindowView | undefined>;
   /** 外链有没有被允许领任务（ffpane_tasks 派给外链时用来提醒）。 */
   readonly linkTasksAllowed?: (linkId: string) => Promise<boolean>;
+  /** 远程工作区（ffpane_remote / ffpane_remote_view）。没有时这两个工具回「远程没起来」。 */
+  readonly remote?: RemoteToolDeps;
   readonly setRole: (
     callerId: string,
     targetId: string,
@@ -558,6 +566,22 @@ export async function executeWorkbenchTool(
       return submitReview(caller, args);
     case "ffpane_resolve_review":
       return resolveReview(caller, args);
+    case REMOTE_TOOL_NAME:
+    case REMOTE_VIEW_TOOL_NAME:
+      if (deps.remote === undefined) {
+        return fail("这个 FF-pane 的远程功能没起来，用不了远程工作区。");
+      }
+      return executeRemoteTool(
+        name,
+        {
+          id: caller.id,
+          title: caller.title,
+          projectId: caller.projectId,
+          permission: caller.permission,
+        },
+        args,
+        deps.remote,
+      );
     default:
       return fail(`未知工具：${name}`);
   }

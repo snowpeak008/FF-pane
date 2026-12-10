@@ -62,6 +62,7 @@ import {
 } from "./identity";
 import { PairingCodes } from "./pairing";
 import type { RemoteRequest, RemoteResponse } from "./protocol";
+import type { RemoteToolDeps, RemoteWorkspaceInfo } from "./remote-tool";
 
 export interface RemoteServiceOptions {
   readonly globalRoot: string;
@@ -605,6 +606,49 @@ export class RemoteService {
       return { ok: false, code: "failed", error: "没有登记这台设备" };
     }
     return this.pool.request(device, request, timeoutMs);
+  }
+
+  /** 第三期：某个本机项目的远程工作区（给 AI 工具和角色说明）。没打过招呼的设备先打一次。 */
+  async workspaceInfos(projectId: string): Promise<readonly RemoteWorkspaceInfo[]> {
+    const config = await readClientConfig(this.clientFile);
+    const mine = config.workspaces.filter((w) => w.projectId === projectId);
+    const devices = new Map(config.devices.map((d) => [d.deviceId, d]));
+    for (const deviceId of new Set(mine.map((w) => w.deviceId))) {
+      const device = devices.get(deviceId);
+      if (device !== undefined && !this.hellos.has(deviceId)) {
+        await this.hello(device).catch(() => undefined);
+      }
+    }
+    return mine.map((w) => {
+      const share = this.hellos
+        .get(w.deviceId)
+        ?.shares.find((s) => s.projectId === w.remoteProjectId);
+      return {
+        id: w.id,
+        label: w.label,
+        deviceId: w.deviceId,
+        deviceName: devices.get(w.deviceId)?.name ?? w.deviceId,
+        remoteProjectId: w.remoteProjectId,
+        ...(share !== undefined
+          ? {
+              remoteProjectName: share.name,
+              maxPermission: share.maxPermission,
+              shell: share.shell,
+            }
+          : {}),
+        state: this.pool.status(w.deviceId).state,
+      };
+    });
+  }
+
+  /** 第三期：给工作台工具用的依赖。 */
+  toolDeps(): RemoteToolDeps {
+    return {
+      workspaces: (projectId) => this.workspaceInfos(projectId),
+      request: (deviceId, request, timeoutMs) => this.request(deviceId, request, timeoutMs),
+      audit: this.audit,
+      now: this.now,
+    };
   }
 
   /** A 端：找远程工作区对应的设备和对方项目。 */

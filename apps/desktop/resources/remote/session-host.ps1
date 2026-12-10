@@ -31,6 +31,13 @@ function FFEmit([string]$kind, [string]$text) {
   [Console]::Out.Flush()
 }
 
+# Windows PowerShell 5.1 默认按系统编码（中文系统是 GBK）读文件，项目文件多是 UTF-8：读的时候默认按 UTF-8。
+if ($PSVersionTable.PSVersion.Major -lt 6) {
+  $global:PSDefaultParameterValues['Get-Content:Encoding'] = 'UTF8'
+  $global:PSDefaultParameterValues['Select-String:Encoding'] = 'UTF8'
+  $global:PSDefaultParameterValues['Import-Csv:Encoding'] = 'UTF8'
+}
+
 if ($StartDir -ne '' -and (Test-Path -LiteralPath $StartDir)) {
   Set-Location -LiteralPath $StartDir
 }

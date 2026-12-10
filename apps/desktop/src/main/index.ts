@@ -462,6 +462,7 @@ async function bootstrap(): Promise<void> {
     registerInvokeHandlers(ipcMain, terminalLayer.handlers);
 
     workbenchCliLayer = await createWorkbenchCliLayer({
+      ...(remoteService !== undefined ? { remote: remoteService.toolDeps() } : {}),
       manager: terminalLayer.manager,
       getWindow: () => mainWindow,
       getMaxWorkbenchWindows: async () => (await configStore.readConfig()).maxWorkbenchWindows,

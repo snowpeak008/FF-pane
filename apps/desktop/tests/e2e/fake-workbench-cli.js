@@ -226,6 +226,40 @@ async function main() {
     return;
   }
   const me = JSON.parse(who.text);
+  if (script === "remote") {
+    // 远程主机第三期：列远程工作区、在对方的会话里跑命令、写文件、读回来。
+    const listed = await tool("ffpane_remote_view", { action: "workspaces" });
+    process.stdout.write(`FFPANE_REMOTE_WS=${listed.isError ? "error" : "ok"}\n`);
+    const ran = await tool("ffpane_remote", {
+      action: "shell",
+      command: 'Write-Output ("AI_" + 6*7)',
+      waitSec: 60,
+    });
+    process.stdout.write(
+      `FFPANE_REMOTE_SHELL=${ran.text.includes("AI_42") ? "ok" : `bad:${ran.text.slice(0, 200)}`}\n`,
+    );
+    const wrote = await tool("ffpane_remote", {
+      action: "write",
+      path: "from-a/hello.txt",
+      content: "AI wrote this",
+    });
+    process.stdout.write(
+      `FFPANE_REMOTE_WRITE=${wrote.isError ? `bad:${wrote.text.slice(0, 200)}` : "ok"}\n`,
+    );
+    const read = await tool("ffpane_remote_view", { action: "read", path: "from-a/hello.txt" });
+    process.stdout.write(
+      `FFPANE_REMOTE_READ=${read.text.includes("AI wrote this") ? "ok" : "bad"}\n`,
+    );
+    const escaped = await tool("ffpane_remote", {
+      action: "write",
+      path: "../evil.txt",
+      content: "x",
+    });
+    process.stdout.write(`FFPANE_REMOTE_ESCAPE=${escaped.isError ? "denied" : "allowed"}\n`);
+    process.stdout.write("FFPANE_REMOTE_DONE=1\n");
+    keepAlive();
+    return;
+  }
   if (script === "online") {
     // 在线监管：先请用户拍板，再循环 ffpane_wait_events；拍板结果和下线都从等待调用里拿。
     const plan = await tool("ffpane_write_brief", { name: "online-plan.md", content: "# 计划" });
