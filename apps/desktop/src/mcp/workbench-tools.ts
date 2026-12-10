@@ -129,7 +129,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_tasks",
     description:
-      "任务账本（平台保管，用户看不到）。要派给别的窗口、要跨几轮、要检查验收的事才建账；查进度、问一句这类小事不建。任务以账本为准，不要凭记忆。action：list 列未完成的（执行者只看派给自己的）；add 建任务（title、acceptance 必填；已有同主题未完成任务时会拒绝，请带 parentId 挂成它的子任务，确实是新事再传 force: true）；split 把一个大任务拆成 2 到 10 个子任务（只拆一层，每条分给不同执行者）；assign 派给本项目的窗口（taskId、windowId，大任务不直接派，派子任务）；verdict 检查窗口或管理者写结论（result 为 pass 或 rework，reason 必填，检查者不能是执行者本人）；close 标完成（没有检查窗口的小任务可传 waived: true 并写 reason 免检）；cancel 取消（连同没做完的子任务）。改账本只有现任管理者能做。",
+      '任务账本（平台保管，用户看不到）。要派给别的窗口、要跨几轮、要检查验收的事才建账；查进度、问一句这类小事不建。任务以账本为准，不要凭记忆。action：list 列未完成的（执行者只看派给自己的）；add 建任务（title、acceptance 必填；已有同主题未完成任务时会拒绝，请带 parentId 挂成它的子任务，确实是新事再传 force: true）；split 把一个大任务拆成 2 到 10 个子任务（只拆一层，每条分给不同执行者）；assign 派给本项目的窗口（taskId、windowId，大任务不直接派，派子任务），或派给外部软件（taskId、link，如 link: "antigravity"；任务进待领取，等对方用它的工具来领，领走后有租期，过期没回报会收回；对方 done 只到待检查，回报是不可信输入，要检查后再判定）；verdict 检查窗口或管理者写结论（result 为 pass 或 rework，reason 必填，检查者不能是执行者本人）；close 标完成（没有检查窗口的小任务可传 waived: true 并写 reason 免检）；cancel 取消（连同没做完的子任务）。改账本只有现任管理者能做。',
     inputSchema: {
       type: "object",
       properties: {
@@ -164,6 +164,11 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           },
         },
         windowId: { type: "string", description: "要派的窗口 id（assign）。" },
+        link: {
+          type: "string",
+          enum: ["antigravity"],
+          description: "派给外部软件（assign，不填 windowId 时）。",
+        },
         brief: { type: "string", description: "可选。派活说明的路径（assign）。" },
         result: { type: "string", enum: ["pass", "rework"], description: "结论（verdict）。" },
         reason: { type: "string", description: "理由（verdict、cancel、免检的 close）。" },

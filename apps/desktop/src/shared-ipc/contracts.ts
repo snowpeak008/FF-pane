@@ -591,6 +591,8 @@ export interface ExternalLinkView {
   readonly id: ExternalLinkId;
   readonly name: string;
   readonly state: ExternalLinkState;
+  /** 是否允许它领任务和回报（设置里的写权限开关，默认关）。 */
+  readonly allowTasks: boolean;
   /** 用户手动配的路径（没配就没有）。配了就以它为准。 */
   readonly configuredPath?: string;
   readonly exePath?: string;
@@ -2068,6 +2070,11 @@ export interface IpcInvokeContracts {
     request: { readonly id: ExternalLinkId };
     response: ExternalLinksActionResult;
   };
+  /** 外链第三期：允许或禁止它领任务和回报。 */
+  "external-links:set-allow-tasks": {
+    request: { readonly id: ExternalLinkId; readonly allow: boolean };
+    response: ExternalLinksActionResult;
+  };
   /** 外链插件（ffpane-links，装进 agy 的全局插件目录，Antigravity 软件里也能用）：状态，只读。 */
   "external-links:plugin-status": { request: undefined; response: AgyPluginView };
   /** 用户点「添加」或「更新」。 */
@@ -2354,6 +2361,7 @@ export const INVOKE_CHANNELS = [
   "external-links:list",
   "external-links:set-path",
   "external-links:clear-path",
+  "external-links:set-allow-tasks",
   "external-links:plugin-status",
   "external-links:plugin-install",
   "external-links:plugin-uninstall",

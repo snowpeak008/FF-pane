@@ -124,7 +124,12 @@ export function renderLedgerView(tasks: readonly LedgerTask[]): string {
     return lines.join("\n");
   }
   for (const task of sortForManager(tasks)) {
-    const who = task.assignee !== undefined ? `，负责：${task.assignee.title}` : "";
+    const who =
+      task.assignee === undefined
+        ? ""
+        : task.assignee.role === "link"
+          ? `，负责：外链 ${task.assignee.title}${task.status === "todo" || task.status === "rework" ? "（等它来领）" : ""}`
+          : `，负责：${task.assignee.title}`;
     const sub = task.parentId !== undefined ? `（子任务，属于 ${task.parentId}）` : "";
     lines.push(`- [${task.status}] ${task.title}${sub}（${task.id}）${who}`);
     if (task.progress !== undefined && task.progress !== "") {
@@ -136,6 +141,17 @@ export function renderLedgerView(tasks: readonly LedgerTask[]): string {
 }
 
 const queues = new Map<string, Promise<unknown>>();
+
+type LedgerWriteListener = (projectRoot: string) => void;
+const writeListeners = new Set<LedgerWriteListener>();
+
+/** 账本每写一次就通知一下（外链的 task_wait 靠它及时醒来）。返回取消订阅。 */
+export function onLedgerWrite(listener: LedgerWriteListener): () => void {
+  writeListeners.add(listener);
+  return () => {
+    writeListeners.delete(listener);
+  };
+}
 
 function runSerial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const previous = queues.get(key) ?? Promise.resolve();
@@ -203,6 +219,13 @@ export function updateLedger(
       `${JSON.stringify({ tasks: open }, null, 2)}\n`,
     );
     await writeTextAtomic(ledgerViewPath(projectRoot), renderLedgerView(open));
+    for (const listener of writeListeners) {
+      try {
+        listener(resolve(projectRoot));
+      } catch {
+        // 通知失败不影响记账
+      }
+    }
     return { open, archived: closed, recovered: current.recovered };
   });
 }

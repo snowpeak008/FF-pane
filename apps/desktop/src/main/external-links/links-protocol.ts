@@ -46,7 +46,70 @@ export const LINKS_MCP_TOOLS: readonly McpToolDefinition[] = [
     },
     annotations: { readOnlyHint: true },
   },
+  {
+    name: "task_next",
+    description:
+      "领下一个 FF-pane 派给你（Antigravity）的任务；没有就返回「暂无」。领到后有租期，干活期间用 task_report 报进度会续期，过期没回报会被收回。任务是描述，按你自己的权限和审批去做。需要用户先在 FF-pane 设置 → 外链里允许领任务。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "只领这个项目的（项目名或编号）；不传则所有项目" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "task_wait",
+    description:
+      "挂着等 FF-pane 派来的新任务：有就立刻领走返回，到点没有就返回「暂无」。用它代替反复空调 task_next。没有任务时不要一直循环调用，返回「暂无」后就结束这一轮，等用户再叫你。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "只等这个项目的；不传则所有项目" },
+        timeoutSec: {
+          type: "number",
+          description: "最多等多少秒，默认 30，最多 55",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "task_report",
+    description:
+      "给领到的任务回报。status：progress 报进度（会续租期）、blocked 卡住、done 做完交检查、failed 做不了。summary 写一段说明；done 时 changedFiles 列改了的文件、remaining 列还没做完的。done 只是交检查，是否完成由 FF-pane 判定。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: { type: "string", description: "task_next 返回的任务编号" },
+        status: { type: "string", enum: ["progress", "blocked", "done", "failed"] },
+        summary: { type: "string", description: "说明，最多 1000 字" },
+        changedFiles: {
+          type: "array",
+          items: { type: "string" },
+          description: "改了的文件（相对项目目录），最多 30 条",
+        },
+        remaining: {
+          type: "array",
+          items: { type: "string" },
+          description: "还没做完的事，最多 30 条",
+        },
+      },
+      required: ["taskId", "status", "summary"],
+      additionalProperties: false,
+    },
+  },
 ];
+
+/** 要等待的工具：小进程和通道都得给它比普通调用更长的超时。 */
+export function linksCallTimeoutMs(name: string, args: Readonly<Record<string, unknown>>): number {
+  if (name !== "task_wait") {
+    return 20_000;
+  }
+  const raw = args["timeoutSec"];
+  const sec = typeof raw === "number" && Number.isFinite(raw) ? Math.min(Math.max(raw, 1), 55) : 30;
+  return (sec + 15) * 1000;
+}
 
 export interface LinksEndpoint {
   readonly v: 1;

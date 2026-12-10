@@ -13,14 +13,17 @@ import { dirname, join } from "node:path";
 import { createProjectRegistry, writeTextAtomic } from "@ff-pane/storage";
 import type { ExternalLinksActionResult } from "../../shared-ipc/contracts";
 import type { InvokeHandlers } from "../../shared-ipc/server";
+import { recycleExpiredLinkTasks } from "./link-tasks";
 import {
   buildLinkViews,
   findLinkDef,
   LINKS_CONFIG_FILE_NAME,
   type LinkDetectDeps,
   type LinksConfig,
+  linkAllowsTasks,
   parseLinksConfig,
   resolveExePath,
+  withAllowTasks,
   withInstallPath,
 } from "./links";
 import {
@@ -154,10 +157,20 @@ async function readConfig(file: string): Promise<LinksConfig> {
   }
 }
 
+/** 外链有没有被允许领任务（每次现读登记表，设置里一改就生效）。 */
+export async function readLinkTasksAllowed(globalRoot: string, id: string): Promise<boolean> {
+  const def = findLinkDef(id);
+  return (
+    def !== undefined &&
+    linkAllowsTasks(await readConfig(join(globalRoot, LINKS_CONFIG_FILE_NAME)), def.id)
+  );
+}
+
 type ExternalLinksChannel =
   | "external-links:list"
   | "external-links:set-path"
-  | "external-links:clear-path";
+  | "external-links:clear-path"
+  | "external-links:set-allow-tasks";
 
 export function createExternalLinksHandlers(
   options: ExternalLinksMainOptions,
@@ -197,11 +210,23 @@ export function createExternalLinksHandlers(
       await writeTextAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
       return await result(next);
     },
+    "external-links:set-allow-tasks": async ({ id, allow }) => {
+      const config = await readConfig(file);
+      if (findLinkDef(id) === undefined) {
+        return await result(config, `不认识的外链：${String(id)}`);
+      }
+      const next = withAllowTasks(config, id, allow === true);
+      await writeTextAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+      return await result(next);
+    },
   };
 }
 
+/** 每隔多久查一次有没有租期过了的外链任务。 */
+const RECYCLE_INTERVAL_MS = 2 * 60 * 1000;
+
 /**
- * 启动外链通道（Antigravity 里的外链插件经它读计划和外链状态，只读）。
+ * 启动外链通道（Antigravity 里的外链插件经它读计划和外链状态；用户允许后还能领任务、回报）。
  * 失败只记日志、不影响 FF-pane 启动；返回的句柄在退出时关。
  */
 export async function startExternalLinksChannel(options: {
@@ -213,22 +238,60 @@ export async function startExternalLinksChannel(options: {
     const detectDeps = options.deps ?? createLinkDetectDeps(options.env);
     const configFile = join(options.globalRoot, LINKS_CONFIG_FILE_NAME);
     const registry = createProjectRegistry(join(options.globalRoot, "projects.json"));
+    const listProjects = async (): Promise<
+      readonly { id: string; name: string; rootPath: string }[]
+    > =>
+      (await registry.listProjects()).map((p) => ({
+        id: String(p.id),
+        name: p.name,
+        rootPath: p.rootPath,
+      }));
+    // 外链插件只装给 Antigravity（App 和 agy 命令行共用这套插件目录，分不出是哪个在调）。
+    const antigravity = findLinkDef("antigravity");
     const execute = createLinksToolExecutor({
       listLinks: async () => buildLinkViews(await readConfig(configFile), detectDeps),
-      listProjects: async () =>
-        (await registry.listProjects()).map((p) => ({
-          id: String(p.id),
-          name: p.name,
-          rootPath: p.rootPath,
-        })),
+      listProjects,
       logEgress: createEgressLogger(join(options.globalRoot, LINKS_EGRESS_LOG_FILE_NAME)),
       now: () => Date.now(),
+      ...(antigravity !== undefined
+        ? {
+            link: { id: antigravity.id, name: antigravity.name },
+            tasksAllowed: async () => linkAllowsTasks(await readConfig(configFile), antigravity.id),
+          }
+        : {}),
     });
-    return await startLinksChannel({
+    const handle = await startLinksChannel({
       globalRoot: options.globalRoot,
       execute,
       log: (message) => console.log(`[external-links] ${message}`),
     });
+    // 租期到了没回报的外链任务收回待领取。没有过期的就不写盘。
+    const timer = setInterval(() => {
+      void (async () => recycleExpiredLinkTasks(await listProjectsSafe(), () => Date.now()))().then(
+        (count) => {
+          if (count > 0) {
+            console.log(`[external-links] 收回 ${count} 条超过租期的外链任务`);
+          }
+        },
+      );
+    }, RECYCLE_INTERVAL_MS);
+    timer.unref();
+    async function listProjectsSafe(): Promise<
+      readonly { id: string; name: string; rootPath: string }[]
+    > {
+      try {
+        return await listProjects();
+      } catch {
+        return [];
+      }
+    }
+    return {
+      ...handle,
+      close: async () => {
+        clearInterval(timer);
+        await handle.close();
+      },
+    };
   } catch (error) {
     console.error(
       `[external-links] 通道没启动：${error instanceof Error ? error.message : String(error)}`,

@@ -12,8 +12,10 @@ import {
   detectLink,
   findLinkDef,
   type LinkDetectDeps,
+  linkAllowsTasks,
   parseLinksConfig,
   resolveExePath,
+  withAllowTasks,
   withInstallPath,
 } from "../src/main/external-links/links";
 import {
@@ -137,8 +139,26 @@ describe("登记表", () => {
       id: "antigravity",
       name: "Antigravity",
       state: "path-invalid",
+      allowTasks: false,
       configuredPath: "E:\\gone",
     });
+  });
+
+  it("允许领任务的开关：默认关，和路径互不影响，关掉且没路径时整条去掉", () => {
+    const empty = parseLinksConfig(undefined);
+    expect(linkAllowsTasks(empty, "antigravity")).toBe(false);
+    const allowed = withAllowTasks(empty, "antigravity", true);
+    expect(linkAllowsTasks(allowed, "antigravity")).toBe(true);
+    const withPath = withInstallPath(allowed, "antigravity", "F:\\a");
+    expect(withPath.links.antigravity).toEqual({ installPath: "F:\\a", allowTasks: true });
+    const reparsed = parseLinksConfig(JSON.stringify(withPath));
+    expect(reparsed.links.antigravity).toEqual({ installPath: "F:\\a", allowTasks: true });
+    const pathless = withInstallPath(reparsed, "antigravity", undefined);
+    expect(pathless.links.antigravity).toEqual({ allowTasks: true });
+    expect(withAllowTasks(pathless, "antigravity", false).links).toEqual({});
+    // 手改成不是 true 的值都当关
+    const odd = parseLinksConfig('{"links":{"antigravity":{"allowTasks":"yes"}}}');
+    expect(linkAllowsTasks(odd, "antigravity")).toBe(false);
   });
 });
 
@@ -209,5 +229,23 @@ describe("IPC 处理", () => {
     expect(result.error).toContain("Antigravity.exe");
     const listed = await handlers["external-links:list"](undefined);
     expect(listed[0]?.configuredPath).toBeUndefined();
+  });
+
+  it("允许领任务：打开、关掉都落盘，不认识的外链拒绝", async () => {
+    const { handlers } = setup([EXE]);
+    const on = await handlers["external-links:set-allow-tasks"]({ id: "antigravity", allow: true });
+    expect(on.ok).toBe(true);
+    expect(on.links[0]?.allowTasks).toBe(true);
+    expect((await handlers["external-links:list"](undefined))[0]?.allowTasks).toBe(true);
+    const off = await handlers["external-links:set-allow-tasks"]({
+      id: "antigravity",
+      allow: false,
+    });
+    expect(off.links[0]?.allowTasks).toBe(false);
+    const bad = await handlers["external-links:set-allow-tasks"]({
+      id: "nope" as "antigravity",
+      allow: true,
+    });
+    expect(bad.ok).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 /**
  * 外链 MCP sidecar（`links-mcp.js`）：由 Antigravity（或 agy）通过外链插件拉起，stdio JSON-RPC。
- * 计划 docs/外链总设计与Antigravity接入计划.md §3.1，第二期只读。
+ * 计划 docs/外链总设计与Antigravity接入计划.md §3.1：第二期只读工具，第三期加领任务和回报。
  *
  * 这个小进程不做任何授权判断，也不读项目文件：每次工具调用都现读口令文件
  * （参数 1 是口令文件路径），再经本机管道转给 FF-pane 主进程，范围和日志都在主进程那边。
@@ -13,6 +13,7 @@ import {
   LINKS_MCP_SERVER_NAME,
   LINKS_MCP_SERVER_VERSION,
   LINKS_MCP_TOOLS,
+  linksCallTimeoutMs,
   readLinksEndpoint,
 } from "../main/external-links/links-protocol";
 import { handleMcpLine, type McpServerOptions, type McpToolResult } from "./protocol";
@@ -98,7 +99,7 @@ export function createLinksMcpOptions(
       if (endpoint === undefined) {
         return { text: NOT_RUNNING_TEXT, isError: true };
       }
-      return await call(endpoint.pipe, endpoint.token, name, args);
+      return await call(endpoint.pipe, endpoint.token, name, args, linksCallTimeoutMs(name, args));
     },
   };
 }

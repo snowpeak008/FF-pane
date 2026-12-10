@@ -7,7 +7,7 @@
  * - 工作台插件的令牌和管道名靠「FF-pane 开的 agy 窗口」把环境变量传给它；Antigravity 软件是用户自己开的，
  *   没有这些环境变量，所以外链插件改成启动时读一个接入口令文件（FF-pane 每次启动重写，退出时删）。
  * - 插件文件里只有口令文件的路径，没有令牌；FF-pane 没在运行时，工具返回「FF-pane 没有在运行」。
- * - 只读：计划文档、外链状态。派任务和收回报是第三期。
+ * - 只读工具：计划文档、外链状态。第三期加领任务和回报，要用户在设置里另开「允许领任务」才能用。
  */
 
 import { join } from "node:path";
@@ -32,7 +32,7 @@ export function buildLinksPluginFiles(spec: AgyPluginSpec): AgyPluginFiles {
     name: AGY_LINKS_PLUGIN_NAME,
     version: String(AGY_PLUGIN_SCHEMA),
     description:
-      "FF-pane 外链工具（读开发计划、看外链状态）。由 FF-pane 设置 → 外链里添加，可在那里卸载。",
+      "FF-pane 外链工具（读开发计划、看外链状态；用户允许后可领 FF-pane 派的任务并回报）。由 FF-pane 设置 → 外链里添加，可在那里卸载。",
   };
   const mcp = {
     mcpServers: {

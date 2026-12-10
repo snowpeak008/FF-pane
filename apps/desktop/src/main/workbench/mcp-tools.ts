@@ -234,6 +234,8 @@ export interface WorkbenchToolDeps {
   readonly snapshot: () => Readonly<Record<string, WorkbenchAuthNode>>;
   readonly isManagerGranted: (windowId: string) => boolean;
   readonly describe: (windowId: string) => Promise<ToolWindowView | undefined>;
+  /** 外链有没有被允许领任务（ffpane_tasks 派给外链时用来提醒）。 */
+  readonly linkTasksAllowed?: (linkId: string) => Promise<boolean>;
   readonly setRole: (
     callerId: string,
     targetId: string,

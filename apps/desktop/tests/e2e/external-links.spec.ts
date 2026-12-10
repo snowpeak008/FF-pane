@@ -1,11 +1,11 @@
 /**
- * 外链第一期（计划 docs/外链总设计与Antigravity接入计划.md §3.3）：设置 → 工具 → 外链。
+ * 外链第一期、第三期（计划 docs/外链总设计与Antigravity接入计划.md §3.3）：设置 → 工具 → 外链。
  * 认出软件装在哪、手动配路径、路径不对时拒绝。
  * 用临时目录里放一个假的 Antigravity.exe（空文件），不碰真实的 Antigravity，也不启动任何东西。
  * 登记表写在 e2e 自己的临时数据根里，不会动用户真实的数据。
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -111,4 +111,35 @@ test("外链工具插件面板：显示状态；点添加只弹确认，取消�
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(panel).toHaveAttribute("data-state", "not-installed");
   }
+});
+
+test("允许领任务的开关：默认关，打开后落盘、重进还在，关掉也落盘", async () => {
+  const { page, dataRoot } = launched;
+  const configFile = join(dataRoot, "external-links.json");
+  const readAllow = (): unknown => {
+    try {
+      const raw = JSON.parse(readFileSync(configFile, "utf8")) as {
+        links?: { antigravity?: { allowTasks?: unknown } };
+      };
+      return raw.links?.antigravity?.allowTasks;
+    } catch {
+      return undefined;
+    }
+  };
+  await gotoRoute(page, "/settings?group=tools");
+  const toggle = page.getByTestId("external-link-antigravity-allow-tasks");
+  await expect(toggle).toBeVisible();
+  await expect(toggle).not.toBeChecked();
+
+  await toggle.check();
+  await expect(toggle).toBeChecked();
+  await expect.poll(readAllow).toBe(true);
+
+  await gotoRoute(page, "/projects");
+  await gotoRoute(page, "/settings?group=tools");
+  await expect(page.getByTestId("external-link-antigravity-allow-tasks")).toBeChecked();
+
+  await page.getByTestId("external-link-antigravity-allow-tasks").uncheck();
+  await expect(page.getByTestId("external-link-antigravity-allow-tasks")).not.toBeChecked();
+  await expect.poll(readAllow).toBeUndefined();
 });

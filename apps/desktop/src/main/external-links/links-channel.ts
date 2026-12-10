@@ -7,7 +7,9 @@
  * - 接入口令文件（`external-links-endpoint.json`）每次 FF-pane 启动重写：管道名加一个随机令牌；退出时删。
  *   令牌不写进 Antigravity 的任何配置，小进程每次调用时现读文件。FF-pane 没在运行就没有文件，
  *   工具返回「FF-pane 没有在运行」。口令文件只放在 FF-pane 自己的数据目录，同一个系统用户才读得到。
- * - 只给两类东西：外链状态、项目 `docs/` 下的 `.md` 计划文档。授权、范围都在这里判断，小进程只转发。
+ * - 只读的给两类东西：外链状态、项目 `docs/` 下的 `.md` 计划文档。授权、范围都在这里判断，小进程只转发。
+ * - 第三期加领任务和回报（task_next、task_wait、task_report），要用户在设置里打开这个外链的
+ *   「允许领任务」开关才能用；逻辑在 link-tasks.ts，回报一律当不可信输入。
  * - 每次工具调用记一行出口日志（时间、工具、项目、路径、字节数、是否出错），不记文档内容。
  *   用户在设置里能看到发出过什么（第四期做界面，日志文件第二期就有）。
  */
@@ -21,6 +23,18 @@ import { dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { writeTextAtomic } from "@ff-pane/storage";
 import type { McpToolResult } from "../../mcp/protocol";
 import type { ExternalLinkView } from "../../shared-ipc/contracts";
+import {
+  claimNextLinkTask,
+  describeClaimedTask,
+  isLinkReportStatus,
+  type LinkIdentity,
+  normalizeLinkReport,
+  readBrief,
+  reportLinkTask,
+  TASK_WAIT_DEFAULT_SEC,
+  TASK_WAIT_MAX_SEC,
+  waitAndClaimLinkTask,
+} from "./link-tasks";
 import { LINKS_ENDPOINT_FILE_NAME, LINKS_MCP_TOOLS, type LinksEndpoint } from "./links-protocol";
 
 export { LINKS_ENDPOINT_FILE_NAME };
@@ -48,6 +62,7 @@ export interface EgressRecord {
   readonly tool: string;
   readonly project?: string;
   readonly path?: string;
+  readonly taskId?: string;
   readonly bytes: number;
   readonly error?: string;
 }
@@ -57,6 +72,12 @@ export interface LinksToolDeps {
   readonly listProjects: () => Promise<readonly LinksProjectRef[]>;
   readonly logEgress: (record: EgressRecord) => Promise<void> | void;
   readonly now: () => number;
+  /** 调用这几个工具的是哪个外链（外链插件只装给 Antigravity，所以固定是它）。 */
+  readonly link?: LinkIdentity;
+  /** 用户有没有允许这个外链领任务和回报。没给就当不允许。 */
+  readonly tasksAllowed?: () => Promise<boolean>;
+  /** 测试注入：task_wait 两次查之间怎么等。 */
+  readonly waitSleep?: (ms: number) => Promise<void>;
 }
 
 function str(value: unknown): string | undefined {
@@ -160,7 +181,8 @@ function describeLink(link: ExternalLinkView): string {
       : link.state === "path-invalid"
         ? `配置的路径无效：${link.configuredPath ?? ""}`
         : "当前设备未安装";
-  return `- ${link.name}（${link.id}）：${state}`;
+  const tasks = link.allowTasks ? "允许领任务" : "未允许领任务";
+  return `- ${link.name}（${link.id}）：${state}；${tasks}`;
 }
 
 /** 工具执行器。所有授权和范围判断都在这里。 */
@@ -170,7 +192,7 @@ export function createLinksToolExecutor(
   const finish = async (
     tool: string,
     result: McpToolResult,
-    extra: { readonly project?: string; readonly path?: string } = {},
+    extra: { readonly project?: string; readonly path?: string; readonly taskId?: string } = {},
   ): Promise<McpToolResult> => {
     try {
       await deps.logEgress({
@@ -178,6 +200,7 @@ export function createLinksToolExecutor(
         tool,
         ...(extra.project !== undefined ? { project: extra.project } : {}),
         ...(extra.path !== undefined ? { path: extra.path } : {}),
+        ...(extra.taskId !== undefined ? { taskId: extra.taskId } : {}),
         bytes: Buffer.byteLength(result.text, "utf8"),
         ...(result.isError === true ? { error: result.text.slice(0, 120) } : {}),
       });
@@ -254,10 +277,92 @@ export function createLinksToolExecutor(
           { project: found.project.name, path: requested },
         );
       }
+      case "task_next":
+      case "task_wait":
+      case "task_report":
+        return await taskTool(name, args);
       default:
         return { text: `不认识的工具：${name}`, isError: true };
     }
   };
+
+  async function taskTool(
+    name: "task_next" | "task_wait" | "task_report",
+    args: Readonly<Record<string, unknown>>,
+  ): Promise<McpToolResult> {
+    const link = deps.link;
+    if (link === undefined || deps.tasksAllowed === undefined || !(await deps.tasksAllowed())) {
+      return await finish(name, {
+        text: `用户还没在 FF-pane 设置 → 外链里允许 ${link?.name ?? "这个外链"} 领任务和回报。请用户打开开关后再试。`,
+        isError: true,
+      });
+    }
+    const projects = await deps.listProjects();
+    const wanted = str(args["project"]);
+    let scope: readonly LinksProjectRef[] = projects;
+    if (wanted !== undefined) {
+      const found = findProject(projects, wanted);
+      if ("error" in found) {
+        return await finish(name, { text: found.error, isError: true });
+      }
+      scope = [found.project];
+    }
+    if (name === "task_report") {
+      const taskId = str(args["taskId"]);
+      const status = args["status"];
+      if (taskId === undefined || !isLinkReportStatus(status)) {
+        return await finish(name, {
+          text: "要写 taskId，status 只能是 progress、blocked、done、failed。",
+          isError: true,
+        });
+      }
+      const report = normalizeLinkReport(status, args, deps.now());
+      if (report.summary === "") {
+        return await finish(name, { text: "summary 不能为空。", isError: true }, { taskId });
+      }
+      const outcome = await reportLinkTask(scope, link, taskId, report);
+      if ("error" in outcome) {
+        return await finish(name, { text: outcome.error, isError: true }, { taskId });
+      }
+      const after =
+        status === "done"
+          ? "已交检查，等 FF-pane 判定。可以用 task_next 领下一个。"
+          : status === "progress"
+            ? "已记下进度，租期已续。"
+            : "已记下，FF-pane 的管理者会处理。可以用 task_next 领下一个。";
+      return await finish(
+        name,
+        { text: `任务 ${taskId}：${after}` },
+        { project: outcome.project.name, taskId },
+      );
+    }
+    const claimed =
+      name === "task_next"
+        ? await claimNextLinkTask(scope, link, deps.now)
+        : await waitAndClaimLinkTask(
+            async () => (wanted === undefined ? await deps.listProjects() : scope),
+            link,
+            waitSeconds(args["timeoutSec"]) * 1000,
+            deps.now,
+            deps.waitSleep,
+          );
+    if (claimed === undefined) {
+      return await finish(name, { text: "暂无派给你的任务。" });
+    }
+    const brief = await readBrief(claimed.project.rootPath, claimed.task.brief);
+    return await finish(
+      name,
+      { text: describeClaimedTask(claimed, brief) },
+      { project: claimed.project.name, taskId: claimed.task.id },
+    );
+  }
+}
+
+function waitSeconds(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return TASK_WAIT_DEFAULT_SEC;
+  }
+  return Math.min(Math.max(Math.round(raw), 1), TASK_WAIT_MAX_SEC);
 }
 
 /** 出口日志：一行一条 JSON，超过大小换新文件。 */
@@ -317,7 +422,8 @@ export async function startLinksChannel(options: {
       done = true;
       socket.end(`${JSON.stringify({ v: 1, ...body })}\n`);
     };
-    socket.setTimeout(30_000, () => socket.destroy());
+    // task_wait 最多挂 55 秒，留足余量。
+    socket.setTimeout(75_000, () => socket.destroy());
     socket.on("error", () => socket.destroy());
     socket.on("data", (chunk) => {
       buffer += chunk.toString("utf8");

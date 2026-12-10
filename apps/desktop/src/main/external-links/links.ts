@@ -132,10 +132,16 @@ export async function detectLink(
   return { state: "not-installed" };
 }
 
-/** 登记表文件的内容：每个外链只存用户手动配的路径，检测结果不存（每次现查）。 */
+/** 每个外链存的东西：用户手动配的路径、是否允许它领任务和回报（第三期的写权限开关，默认关）。 */
+export interface LinkConfigEntry {
+  readonly installPath?: string;
+  readonly allowTasks?: boolean;
+}
+
+/** 登记表文件的内容：只存用户手动设的东西，检测结果不存（每次现查）。 */
 export interface LinksConfig {
   readonly version: 1;
-  readonly links: Readonly<Partial<Record<ExternalLinkId, { readonly installPath?: string }>>>;
+  readonly links: Readonly<Partial<Record<ExternalLinkId, LinkConfigEntry>>>;
 }
 
 export const EMPTY_LINKS_CONFIG: LinksConfig = { version: 1, links: {} };
@@ -151,13 +157,18 @@ export function parseLinksConfig(text: string | undefined): LinksConfig {
     if (typeof raw.links !== "object" || raw.links === null) {
       return EMPTY_LINKS_CONFIG;
     }
-    const links: Partial<Record<ExternalLinkId, { installPath?: string }>> = {};
+    const links: Partial<Record<ExternalLinkId, LinkConfigEntry>> = {};
     for (const def of LINK_DEFS) {
       const entry = (raw.links as Record<string, unknown>)[def.id];
       if (typeof entry === "object" && entry !== null) {
         const path = (entry as Record<string, unknown>)["installPath"];
-        if (typeof path === "string" && path.trim() !== "") {
-          links[def.id] = { installPath: path };
+        const allow = (entry as Record<string, unknown>)["allowTasks"] === true;
+        const parsed: LinkConfigEntry = {
+          ...(typeof path === "string" && path.trim() !== "" ? { installPath: path } : {}),
+          ...(allow ? { allowTasks: true } : {}),
+        };
+        if (Object.keys(parsed).length > 0) {
+          links[def.id] = parsed;
         }
       }
     }
@@ -172,11 +183,37 @@ export function withInstallPath(
   id: ExternalLinkId,
   installPath: string | undefined,
 ): LinksConfig {
+  return withEntry(config, id, { installPath });
+}
+
+/** 写权限开关：允许外链领任务和回报。 */
+export function withAllowTasks(
+  config: LinksConfig,
+  id: ExternalLinkId,
+  allow: boolean,
+): LinksConfig {
+  return withEntry(config, id, { allowTasks: allow });
+}
+
+export function linkAllowsTasks(config: LinksConfig, id: ExternalLinkId): boolean {
+  return config.links[id]?.allowTasks === true;
+}
+
+function withEntry(
+  config: LinksConfig,
+  id: ExternalLinkId,
+  patch: { readonly installPath?: string | undefined; readonly allowTasks?: boolean },
+): LinksConfig {
   const links = { ...config.links };
-  if (installPath === undefined) {
+  const merged = { ...links[id], ...patch };
+  const entry: LinkConfigEntry = {
+    ...(merged.installPath !== undefined ? { installPath: merged.installPath } : {}),
+    ...(merged.allowTasks === true ? { allowTasks: true } : {}),
+  };
+  if (Object.keys(entry).length === 0) {
     delete links[id];
   } else {
-    links[id] = { installPath };
+    links[id] = entry;
   }
   return { version: 1, links };
 }
@@ -193,6 +230,7 @@ export async function buildLinkViews(
       id: def.id,
       name: def.name,
       state: detection.state,
+      allowTasks: linkAllowsTasks(config, def.id),
       ...(configuredPath !== undefined ? { configuredPath } : {}),
       ...(detection.state === "found"
         ? {

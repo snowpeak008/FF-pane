@@ -70,7 +70,38 @@ export interface LedgerTask {
   readonly verdict?: TaskVerdict;
   /** 前一条任务的 id，没 done 就不派这一条。 */
   readonly after?: string;
+  /** 外链任务（assignee.role 为 link）被领走后的租期；过期没回报就收回待领取。 */
+  readonly lease?: TaskLease;
+  /** 外链最近一次按固定格式的回报（不可信输入，只供检查和判定参考）。 */
+  readonly linkReport?: LinkReport;
   readonly events: readonly TaskEvent[];
+}
+
+export interface TaskLease {
+  readonly claimedAt: number;
+  readonly expiresAt: number;
+}
+
+export interface LinkReport {
+  readonly at: number;
+  readonly status: "progress" | "blocked" | "done" | "failed";
+  readonly summary: string;
+  readonly changedFiles: readonly string[];
+  readonly remaining: readonly string[];
+}
+
+/** 外链在账本里的负责人身份：windowId 固定为 `link:<外链编号>`，role 为 link。 */
+export const LINK_ROLE = "link";
+
+export function linkWindowId(linkId: string): string {
+  return `link:${linkId}`;
+}
+
+export function isLinkAssignee(task: LedgerTask, linkId?: string): boolean {
+  return (
+    task.assignee?.role === LINK_ROLE &&
+    (linkId === undefined || task.assignee.windowId === linkWindowId(linkId))
+  );
 }
 
 const TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {

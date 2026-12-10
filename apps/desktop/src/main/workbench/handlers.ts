@@ -52,6 +52,7 @@ import { pendingReviewCount } from "../../shared/workbench/canvas-review";
 import type { InvokeHandlers } from "../../shared-ipc/server";
 import { publishEvent } from "../../shared-ipc/server";
 import { resolveGlobalRoot } from "../data-root";
+import { readLinkTasksAllowed } from "../external-links/links-main";
 import { createMemoryIndexService, type MemoryIndexService } from "../memory-index";
 import { createSafeStorageBackend, createSecretStore, resolveSecretsFile } from "../secrets";
 import { type ConfigDraftHub, createConfigDraftHub } from "../session/config-draft-hub";
@@ -3280,6 +3281,8 @@ export async function createWorkbenchCliLayer(
     now: () => Date.now(),
     snapshot: () => authRegistry.snapshot(),
     isManagerGranted: (windowId) => authRegistry.isManagerGranted(windowId),
+    // 外链第三期：管理者派给外链时，提醒它用户有没有打开「允许领任务」。
+    linkTasksAllowed: (linkId) => readLinkTasksAllowed(resolveGlobalRoot(), linkId),
     describe: async (windowId) => {
       const layoutsAll = await layouts.readAll();
       let found: import("@ff-pane/shared").WorkbenchWindow | undefined;

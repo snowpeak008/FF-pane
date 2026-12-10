@@ -1674,9 +1674,13 @@
     "clear": "Clear path",
     "saved": "Install path saved",
     "saveFailed": "Could not save",
+    "allowTasks": {
+      "label": "Allow {{name}} to take tasks and report",
+      "hint": "When on, a conversation in Antigravity can use the link plugin to take tasks the FF-pane manager assigned to it and report progress and results. Reports only go into the task ledger; finished work still has to pass review and the manager's decision. Off by default; turn it off any time."
+    },
     "plugin": {
-      "title": "Link tool plugin (read-only)",
-      "intro": "Once added, Antigravity and the agy CLI get read-only tools to read development plans and see link status. It installs a plugin into agy's global plugin folder (~/.gemini/config/plugins); remove it here any time, and uninstalling FF-pane removes it too. When FF-pane is not running the tools say so. Every read is logged (which file and how big, never the content). Requires the agy CLI.",
+      "title": "Link tool plugin",
+      "intro": "Once added, Antigravity and the agy CLI get read-only tools to read development plans and see link status; with \"Allow to take tasks\" on above, they can also take FF-pane tasks and report back. It installs a plugin into agy's global plugin folder (~/.gemini/config/plugins); remove it here any time, and uninstalling FF-pane removes it too. When FF-pane is not running the tools say so. Every call is logged (which file or task and how big, never the content). Requires the agy CLI.",
       "add": "Add",
       "update": "Update",
       "remove": "Remove",
@@ -1684,7 +1688,7 @@
       "failed": "Failed",
       "lastError": "Last automatic update failed: {{error}}",
       "confirmAddTitle": "Add the link tool plugin?",
-      "confirmAddBody": "Installs a plugin named ffpane-links into ~/.gemini/config/plugins. It is read-only: it can only read .md plans under each project's docs folder and link status, and changes nothing.",
+      "confirmAddBody": "This installs a plugin named ffpane-links into ~/.gemini/config/plugins. Read-only by default: it can only read .md plan documents under each project's docs folder and link status. Taking tasks and reporting need the separate \"Allow to take tasks\" switch; reports only go into the task ledger and cannot change anything else.",
       "confirmRemoveTitle": "Remove the link tool plugin?",
       "confirmRemoveBody": "Deletes ffpane-links from agy's plugin folder. Antigravity will no longer see these tools.",
       "state": {

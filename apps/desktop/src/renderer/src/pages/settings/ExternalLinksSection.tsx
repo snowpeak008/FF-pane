@@ -4,10 +4,11 @@
  * 列出能接的外部软件，显示有没有装、装在哪；没装就明说「当前设备未安装」；
  * 装了也可以手动配安装路径，之后 FF-pane 以这个路径为准。
  * 第一期只认软件在哪，不连接它、不读它的数据、不往里面写东西。
+ * 第三期加「允许领任务和回报」开关（默认关）：开了以后，外链插件的 task_next / task_wait / task_report 才能用。
  */
 
 import { FolderOpen, RefreshCw } from "lucide-react";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type {
@@ -45,6 +46,9 @@ function LinkRow({
   const { t } = useTranslation();
   const [draft, setDraft] = useState(link.configuredPath ?? "");
   const [busy, setBusy] = useState(false);
+  // 开关先按用户点的显示，保存失败再改回去。
+  const [allow, setAllowShown] = useState(link.allowTasks);
+  useEffect(() => setAllowShown(link.allowTasks), [link.allowTasks]);
 
   const save = async (path: string): Promise<void> => {
     setBusy(true);
@@ -73,6 +77,26 @@ function LinkRow({
     }
     setDraft(picked.data.path);
     await save(picked.data.path);
+  };
+
+  const setAllow = async (next: boolean): Promise<void> => {
+    setAllowShown(next);
+    setBusy(true);
+    const settled = await invokeQuery("external-links:set-allow-tasks", {
+      id: link.id,
+      allow: next,
+    });
+    setBusy(false);
+    if (settled.status === "error" || !settled.data.ok) {
+      setAllowShown(link.allowTasks);
+      toast.error(
+        settled.status === "error"
+          ? settled.error.message
+          : (settled.data.error ?? t("externalLinks.saveFailed")),
+      );
+      return;
+    }
+    onChanged();
   };
 
   const clear = async (): Promise<void> => {
@@ -158,6 +182,17 @@ function LinkRow({
           </Button>
         ) : null}
       </div>
+      <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
+        <input
+          type="checkbox"
+          data-testid={`external-link-${link.id}-allow-tasks`}
+          checked={allow}
+          disabled={busy}
+          onChange={(event) => void setAllow(event.target.checked)}
+        />
+        {t("externalLinks.allowTasks.label", { name: link.name })}
+      </label>
+      <p className="text-2xs text-fg-subtle">{t("externalLinks.allowTasks.hint")}</p>
     </div>
   );
 }
