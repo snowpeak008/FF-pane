@@ -744,6 +744,47 @@ export interface RemoteClientResult {
   readonly client: RemoteClientView;
 }
 
+/** 远程会话里的一条记录（敲的命令、输出、结束）。 */
+export interface RemoteSessionEventView {
+  readonly seq: number;
+  readonly at: number;
+  readonly kind: "cmd" | "out" | "err" | "done" | "info";
+  readonly text: string;
+  readonly by?: "remote" | "owner";
+  readonly who?: string;
+  readonly sessionId?: string;
+}
+
+/** B 端：一个正在用的远程会话。 */
+export interface RemoteHostSessionView {
+  readonly id: string;
+  readonly deviceId: string;
+  readonly deviceName: string;
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly mode: "sandbox" | "full";
+  readonly shell: RemoteShellKind;
+  readonly busy: boolean;
+  readonly manual: boolean;
+  readonly cwd: string;
+}
+
+/** A 端：看某个远程工作区的会话。 */
+export interface RemoteClientSessionView {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly events: readonly RemoteSessionEventView[];
+  readonly busy: boolean;
+  readonly manual: boolean;
+  readonly cwd?: string;
+}
+
+/** B 端：远程会话用的沙盒装没装。 */
+export interface RemoteSandboxStatusView {
+  readonly state: "installed" | "not-installed" | "outdated" | "unsupported" | "unknown";
+  readonly detail?: string;
+}
+
 /** 审计日志一条（两端共用）。 */
 export interface RemoteAuditEntryView {
   readonly at: number;
@@ -2320,6 +2361,50 @@ export interface IpcInvokeContracts {
     response: { readonly entries: readonly RemoteAuditEntryView[] };
   };
   "remote:audit-clear": { request: undefined; response: { readonly ok: boolean } };
+  /** 远程会话的沙盒：状态、安装（弹一次 UAC）。 */
+  "remote:sandbox-status": { request: undefined; response: RemoteSandboxStatusView };
+  "remote:sandbox-install": {
+    request: undefined;
+    response: {
+      readonly ok: boolean;
+      readonly cancelled?: boolean;
+      readonly error?: string;
+      readonly status: RemoteSandboxStatusView;
+    };
+  };
+  /** 远程会话（B 端看、接管、停止）。 */
+  "remote:host-sessions": {
+    request: { readonly after: number };
+    response: {
+      readonly sessions: readonly RemoteHostSessionView[];
+      readonly events: readonly RemoteSessionEventView[];
+    };
+  };
+  "remote:host-session-manual": {
+    request: { readonly sessionId: string; readonly manual: boolean };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
+  "remote:host-session-run": {
+    request: { readonly sessionId: string; readonly command: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
+  "remote:host-session-interrupt": {
+    request: { readonly sessionId: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
+  /** 远程会话（A 端看某个远程工作区、自己敲命令、停止）。 */
+  "remote:client-session": {
+    request: { readonly workspaceId: string; readonly after: number };
+    response: RemoteClientSessionView;
+  };
+  "remote:client-session-run": {
+    request: { readonly workspaceId: string; readonly command: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
+  "remote:client-session-interrupt": {
+    request: { readonly workspaceId: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
   /** T11.20：Claude 版本够不够、Windows 沙盒装没装。 */
   "claude-sandbox:status": { request: undefined; response: ClaudeSandboxStatusView };
   /** T11.20：`claude sandbox install`（界面先确认；会弹一次 UAC）。 */
@@ -2629,6 +2714,15 @@ export const INVOKE_CHANNELS = [
   "remote:workspace-remove",
   "remote:audit-list",
   "remote:audit-clear",
+  "remote:sandbox-status",
+  "remote:sandbox-install",
+  "remote:host-sessions",
+  "remote:host-session-manual",
+  "remote:host-session-run",
+  "remote:host-session-interrupt",
+  "remote:client-session",
+  "remote:client-session-run",
+  "remote:client-session-interrupt",
   "runtimes:reasoning-effort-levels",
   "secrets:masked-tail",
   "config:get",

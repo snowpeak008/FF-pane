@@ -27,6 +27,7 @@ import { useInvokeQuery } from "../../ipc/useInvokeQuery";
 import { PageHeader } from "../../layout/PageHeader";
 import { useWorkbenchStore } from "../../stores/workbench";
 import { useWorkbenchCanvasStore } from "../../stores/workbench-canvas";
+import { RemoteSessionsBadge } from "../remote/RemoteSessionsBadge";
 import { GridLayout } from "./GridLayout";
 import { LinkTasksBadge } from "./LinkTasksBadge";
 import { NewWindowDialog, type NewWindowDialogResult } from "./NewWindowDialog";
@@ -326,6 +327,7 @@ export function WorkbenchPage(): ReactElement {
         }
         actions={
           <>
+            <RemoteSessionsBadge />
             <LinkTasksBadge projectId={entry.id} />
             <WorkbenchResourcesIcon />
             <Tooltip

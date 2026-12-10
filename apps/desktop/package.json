@@ -15,6 +15,7 @@
     "package": "electron-vite build && electron-builder --win nsis"
   },
   "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.83",
     "@ff-pane/adapters": "workspace:*",
     "@ff-pane/core": "workspace:*",
     "@ff-pane/rag": "workspace:*",

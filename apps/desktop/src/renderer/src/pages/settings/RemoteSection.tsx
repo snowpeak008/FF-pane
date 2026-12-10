@@ -25,6 +25,7 @@ import type {
   RemoteHostResult,
   RemoteHostView,
   RemotePeerShareView,
+  RemoteSandboxStatusView,
   RemoteShellKind,
 } from "../../../../shared-ipc/contracts";
 import { InlineLoading } from "../../components/states/LoadingState";
@@ -35,6 +36,7 @@ import { Input } from "../../components/ui/Input";
 import { inputVariants } from "../../components/ui/input.variants";
 import { invokeQuery } from "../../ipc/query";
 import { cn } from "../../lib/cn";
+import { RemoteSessionsDialog } from "../remote/RemoteSessionsDialog";
 
 const selectClass = cn(inputVariants({}), "w-40 cursor-pointer");
 const SHELLS: readonly RemoteShellKind[] = ["powershell", "cmd"];
@@ -85,6 +87,77 @@ function useCountdown(until: number | undefined): number {
 }
 
 // ---------- 本机 ----------
+
+/** 远程会话用的沙盒装没装（「可改+跑命令」档的命令在沙盒里跑）。 */
+function SandboxRow(): ReactElement {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<RemoteSandboxStatusView | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  useEffect(() => {
+    void invokeQuery("remote:sandbox-status").then((settled) => {
+      if (settled.status === "success") {
+        setStatus(settled.data);
+      }
+    });
+  }, []);
+  const install = async (): Promise<void> => {
+    setBusy(true);
+    const settled = await invokeQuery("remote:sandbox-install");
+    setBusy(false);
+    if (settled.status === "error") {
+      toast.error(settled.error.message);
+      return;
+    }
+    setStatus(settled.data.status);
+    if (settled.data.ok) {
+      toast.success(t("remote.sandbox.installed"));
+    } else if (settled.data.cancelled !== true) {
+      toast.error(settled.data.error ?? t("remote.saveFailed"));
+    }
+  };
+  if (status === undefined) {
+    return <InlineLoading />;
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid="remote-sandbox">
+      <span className="text-xs text-fg">{t("remote.sandbox.title")}</span>
+      <Badge
+        tone={status.state === "installed" ? "success" : "warning"}
+        data-testid="remote-sandbox-state"
+      >
+        {t(`remote.sandbox.state.${status.state}`)}
+      </Badge>
+      {status.detail !== undefined ? (
+        <span className="text-2xs text-fg-subtle">{status.detail}</span>
+      ) : null}
+      {status.state === "not-installed" || status.state === "outdated" ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={busy}
+          disabled={busy}
+          onClick={() => setConfirm(true)}
+        >
+          {t("remote.sandbox.install")}
+        </Button>
+      ) : null}
+      <p className="w-full text-2xs text-fg-subtle">{t("remote.sandbox.hint")}</p>
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title={t("remote.sandbox.confirmTitle")}
+        description={t("remote.sandbox.confirmBody")}
+        tone="primary"
+        confirmLabel={t("remote.sandbox.install")}
+        onConfirm={() => {
+          setConfirm(false);
+          void install();
+        }}
+      />
+    </div>
+  );
+}
 
 function ThisDevicePanel(): ReactElement {
   const { t } = useTranslation();
@@ -337,6 +410,8 @@ function ThisDevicePanel(): ReactElement {
           </div>
         ) : null}
       </div>
+
+      {view.shares.length > 0 ? <SandboxRow /> : null}
 
       {view.enabled && view.shares.length > 0 ? (
         <div className="flex flex-col gap-2" data-testid="remote-pairing">
@@ -1029,9 +1104,21 @@ function AuditPanel(): ReactElement {
 
 export function RemoteSection(): ReactElement {
   const { t } = useTranslation();
+  const [sessionsOpen, setSessionsOpen] = useState(false);
   return (
     <section className="flex flex-col gap-3" data-testid="settings-remote">
-      <h2 className="text-sm font-medium text-fg">{t("remote.title")}</h2>
+      <div className="flex items-center gap-2">
+        <h2 className="text-sm font-medium text-fg">{t("remote.title")}</h2>
+        <Button
+          size="sm"
+          variant="secondary"
+          data-testid="remote-open-sessions"
+          onClick={() => setSessionsOpen(true)}
+        >
+          {t("remote.session.open")}
+        </Button>
+      </div>
+      <RemoteSessionsDialog open={sessionsOpen} onOpenChange={setSessionsOpen} />
       <p className="text-xs text-fg-muted">{t("remote.intro")}</p>
       <ThisDevicePanel />
       <MyDevicesPanel />

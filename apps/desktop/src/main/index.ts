@@ -377,7 +377,14 @@ async function bootstrap(): Promise<void> {
     }
   });
   // 远程主机（docs/远程主机开发计划.md）：本机身份、允许别的电脑连接、我连的设备。没起来只让远程功能不可用。
-  remoteService = await startRemoteService({ globalRoot: resolveGlobalRoot() });
+  remoteService = await startRemoteService({
+    globalRoot: resolveGlobalRoot(),
+    hostScript: app.isPackaged
+      ? join(process.resourcesPath, "remote", "session-host.ps1")
+      : join(app.getAppPath(), "resources", "remote", "session-host.ps1"),
+    sandboxEntry: join(moduleDir, "remote-sandbox-session.js"),
+    execPath: process.execPath,
+  });
   if (remoteService !== undefined) {
     const service = remoteService;
     registerInvokeHandlers(ipcMain, createRemoteHandlers(service));

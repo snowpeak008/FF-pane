@@ -404,3 +404,13 @@ describe("请求格式", () => {
     expect(identity.deviceId).toMatch(/[0-9a-f-]{36}/);
   });
 });
+
+describe("沙盒状态", () => {
+  it("没账户、版本不对、装好了、读不出", async () => {
+    const { parseUserStatus } = await import("../src/main/remote/sandbox-admin");
+    expect(parseUserStatus(JSON.stringify({ user: { exists: false } })).state).toBe("not-installed");
+    expect(parseUserStatus(JSON.stringify({ setup_version: 2, user: { exists: true } })).state).toBe("outdated");
+    expect(parseUserStatus(JSON.stringify({ setup_version: 3, user: { exists: true } })).state).toBe("installed");
+    expect(parseUserStatus("坏").state).toBe("unknown");
+  });
+});

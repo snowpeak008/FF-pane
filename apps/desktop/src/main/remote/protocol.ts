@@ -55,6 +55,12 @@ export type RemoteRequest =
       readonly caller: RemoteCaller;
     }
   | {
+      readonly op: "session.read";
+      readonly projectId: string;
+      readonly after: number;
+      readonly caller: RemoteCaller;
+    }
+  | {
       readonly op: "fs.list";
       readonly projectId: string;
       readonly path: string;
@@ -163,6 +169,18 @@ export function parseRemoteRequest(text: string): ParseResult {
       return { ok: true, request: { op, projectId, waitSec: waitSec(raw), caller } };
     case "shell.interrupt":
       return { ok: true, request: { op, projectId, caller } };
+    case "session.read": {
+      const after = raw["after"];
+      return {
+        ok: true,
+        request: {
+          op,
+          projectId,
+          after: typeof after === "number" && Number.isFinite(after) ? Math.max(0, after) : 0,
+          caller,
+        },
+      };
+    }
     case "fs.read":
     case "fs.list": {
       const path = str(raw, "path", REMOTE_PATH_MAX_CHARS) ?? (op === "fs.list" ? "." : undefined);

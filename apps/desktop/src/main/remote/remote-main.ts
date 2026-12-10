@@ -3,17 +3,24 @@
  * 规矩在 remote-service.ts 和各个模块里；这里只把界面的请求转过去，出错回人能看懂的话。
  */
 
-import { join } from "node:path";
-import { isWorkbenchPermissionLevel } from "@ff-pane/shared";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { isWorkbenchPermissionLevel, sandboxNetworkDomainsFor } from "@ff-pane/shared";
 import { createProjectRegistry } from "@ff-pane/storage";
-import type { RemoteClientResult, RemoteHostResult } from "../../shared-ipc/contracts";
+import type {
+  RemoteClientResult,
+  RemoteHostResult,
+  RemoteSessionEventView,
+} from "../../shared-ipc/contracts";
 import type { InvokeHandlers } from "../../shared-ipc/server";
 import { createSafeStorageBackend, createSecretStore, resolveSecretsFile } from "../secrets";
 import { clearAuditLog, readAuditEntries } from "./audit";
 import { isValidHost } from "./client-config";
 import { isRemoteShell, isValidPort } from "./host-config";
+import { HostSessions } from "./host-sessions";
 import type { KeyVault } from "./identity";
 import { RemoteService } from "./remote-service";
+import { installSandbox, readSandboxStatus } from "./sandbox-admin";
 
 type RemoteChannel = Extract<keyof InvokeHandlers, `remote:${string}`>;
 
@@ -22,6 +29,23 @@ function message(error: unknown): string {
 }
 
 export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandlers, RemoteChannel> {
+  const simple = async (
+    action: () => Promise<unknown> | unknown,
+  ): Promise<{ readonly ok: boolean; readonly error?: string }> => {
+    try {
+      await action();
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: message(error) };
+    }
+  };
+  const requireSessions = () => {
+    const sessions = service.hostSessions;
+    if (sessions === undefined) {
+      throw new Error("远程会话没准备好");
+    }
+    return sessions;
+  };
   const host = async (action: () => Promise<void> | void): Promise<RemoteHostResult> => {
     try {
       await action();
@@ -116,6 +140,71 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
       await clearAuditLog(service.auditLogFile);
       return { ok: true };
     },
+    "remote:sandbox-status": () => readSandboxStatus(resolveSrtWinPath()),
+    "remote:sandbox-install": async () => {
+      const result = await installSandbox(resolveSrtWinPath());
+      return { ...result, status: await readSandboxStatus(resolveSrtWinPath()) };
+    },
+    "remote:host-sessions": async ({ after }) => {
+      const sessions = service.hostSessions;
+      const from = typeof after === "number" ? after : 0;
+      return {
+        sessions: sessions?.list() ?? [],
+        events: sessions?.eventsAfter(from) ?? [],
+      };
+    },
+    "remote:host-session-manual": ({ sessionId, manual }) =>
+      simple(() => requireSessions().setManual(String(sessionId), manual === true)),
+    "remote:host-session-run": ({ sessionId, command }) =>
+      simple(() => {
+        const text = String(command);
+        if (text.trim() === "") {
+          throw new Error("命令不能空");
+        }
+        return requireSessions().ownerRun(String(sessionId), text);
+      }),
+    "remote:host-session-interrupt": ({ sessionId }) =>
+      simple(() => requireSessions().interruptSession(String(sessionId))),
+    "remote:client-session": async ({ workspaceId, after }) => {
+      try {
+        const response = await service.clientSession(
+          String(workspaceId),
+          typeof after === "number" ? after : 0,
+        );
+        if (!response.ok) {
+          return { ok: false, error: response.error, events: [], busy: false, manual: false };
+        }
+        return {
+          ok: true,
+          events: Array.isArray(response["events"])
+            ? (response["events"] as RemoteSessionEventView[])
+            : [],
+          busy: response["busy"] === true,
+          manual: response["manual"] === true,
+          ...(typeof response["cwd"] === "string" ? { cwd: response["cwd"] } : {}),
+        };
+      } catch (error) {
+        return { ok: false, error: message(error), events: [], busy: false, manual: false };
+      }
+    },
+    "remote:client-session-run": ({ workspaceId, command }) =>
+      simple(async () => {
+        const text = String(command);
+        if (text.trim() === "") {
+          throw new Error("命令不能空");
+        }
+        const response = await service.clientRun(String(workspaceId), text);
+        if (!response.ok) {
+          throw new Error(response.error);
+        }
+      }),
+    "remote:client-session-interrupt": ({ workspaceId }) =>
+      simple(async () => {
+        const response = await service.clientInterrupt(String(workspaceId));
+        if (!response.ok) {
+          throw new Error(response.error);
+        }
+      }),
   };
 }
 
@@ -132,9 +221,25 @@ export function createRemoteKeyVault(globalRoot: string): KeyVault {
 }
 
 /** 建远程主机服务。失败只记日志（远程功能不可用），不影响 FF-pane 启动。 */
+/** srt-win.exe 在哪（安装版里它被解包到 app.asar.unpacked，asar 里的路径执行不了）。 */
+export function resolveSrtWinPath(): string {
+  const entry = createRequire(import.meta.url).resolve("@anthropic-ai/sandbox-runtime");
+  const root = dirname(dirname(entry));
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  return join(root, "vendor", "srt-win", arch, "srt-win.exe").replace(
+    /app\.asar([\\/])/,
+    "app.asar.unpacked$1",
+  );
+}
+
 export async function startRemoteService(options: {
   readonly globalRoot: string;
   readonly onChanged?: () => void;
+  /** session-host.ps1 的完整路径。 */
+  readonly hostScript: string;
+  /** 沙盒小进程脚本（out/main/remote-sandbox-session.js）。 */
+  readonly sandboxEntry: string;
+  readonly execPath: string;
 }): Promise<RemoteService | undefined> {
   try {
     const registry = createProjectRegistry(join(options.globalRoot, "projects.json"));
@@ -150,6 +255,23 @@ export async function startRemoteService(options: {
       ...(options.onChanged !== undefined ? { onChanged: options.onChanged } : {}),
     });
     await service.start();
+    service.attachSessions(
+      new HostSessions({
+        globalRoot: options.globalRoot,
+        hostScript: options.hostScript,
+        sandboxEntry: options.sandboxEntry,
+        execPath: options.execPath,
+        srtWinPath: resolveSrtWinPath,
+        allowedDomains: async (projectId) => {
+          const project = (await registry.listProjects()).find((p) => String(p.id) === projectId);
+          return sandboxNetworkDomainsFor(project?.sandboxNetworkDomains);
+        },
+        audit: service.audit,
+        addNote: (deviceId, note) => service.addNote(deviceId, note),
+        now: () => Date.now(),
+        ...(options.onChanged !== undefined ? { onChanged: options.onChanged } : {}),
+      }),
+    );
     return service;
   } catch (error) {
     console.error(`[remote] 远程主机没启动：${message(error)}`);

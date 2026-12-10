@@ -1828,6 +1828,52 @@
         "host": "In",
         "client": "Out"
       }
+    },
+    "session": {
+      "open": "Remote sessions",
+      "title": "Remote sessions",
+      "intro": "Watch what was typed and printed in remote command sessions, live.",
+      "incoming": "Others working on this computer",
+      "outgoing": "This computer working elsewhere",
+      "empty": "Nothing yet.",
+      "noIncoming": "No other computer is running commands here right now.",
+      "noOutgoing": "No remote workspace yet. Mount a project the other side opened in Settings → Remote.",
+      "incomingTitle": "{{device}} · {{project}}",
+      "byOwner": "Local owner",
+      "byRemote": "Remote",
+      "done": "(finished, exit code {{code}})",
+      "mode": {
+        "sandbox": "Sandboxed",
+        "full": "Unrestricted"
+      },
+      "busy": "Running",
+      "manualOn": "You are typing (the other side is paused)",
+      "ownerTyping": "The other owner is typing; paused here",
+      "interrupt": "Stop current command",
+      "manual": "I want to type",
+      "manualOff": "Hand back",
+      "manualTitle": "Type commands in this session yourself?",
+      "manualBody": "Not recommended: it bypasses the other side's manager and makes development unpredictable. The other side's commands are paused meanwhile; every command you type is logged and reported to them when you hand back.",
+      "inputPlaceholder": "Type a command, Enter to run",
+      "send": "Run",
+      "badge": "Remote",
+      "badgeIncoming": "Remote {{count}}",
+      "badgeHint": "Remote sessions: click to see what is going on"
+    },
+    "sandbox": {
+      "title": "Sandbox",
+      "installed": "Sandbox installed",
+      "state": {
+        "installed": "Installed",
+        "not-installed": "Not installed",
+        "outdated": "Wrong version",
+        "unsupported": "Not needed on this system",
+        "unknown": "Unknown"
+      },
+      "install": "Install sandbox",
+      "hint": "At \"Edit + run commands\", commands from other computers run under a sandbox account and can only write this project. Without the sandbox such commands are refused. It is the same sandbox Claude windows use; install once.",
+      "confirmTitle": "Install the sandbox?",
+      "confirmBody": "Windows asks once for administrator approval. It creates a restricted account named srt-sandbox and lets it read the tools in your user folder (credential stores excluded); the first time can take a few minutes."
     }
   }
 }

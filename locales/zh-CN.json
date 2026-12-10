@@ -1828,6 +1828,52 @@
         "host": "收到",
         "client": "发出"
       }
+    },
+    "session": {
+      "open": "远程会话",
+      "title": "远程会话",
+      "intro": "实时看远程命令会话里敲了什么、输出了什么。",
+      "incoming": "别的电脑在本机做的",
+      "outgoing": "本机在别的电脑上做的",
+      "empty": "还没有记录。",
+      "noIncoming": "现在没有别的电脑在本机执行命令。",
+      "noOutgoing": "本机还没有远程工作区。到设置 → 远程里把对方开放的项目挂到本机项目上。",
+      "incomingTitle": "{{device}} · {{project}}",
+      "byOwner": "本机主人",
+      "byRemote": "远程",
+      "done": "（结束，退出码 {{code}}）",
+      "mode": {
+        "sandbox": "沙盒里",
+        "full": "全放开"
+      },
+      "busy": "正在跑",
+      "manualOn": "你在手动输入（对方已暂停）",
+      "ownerTyping": "对方的主人在手动输入，本机暂停",
+      "interrupt": "停止当前命令",
+      "manual": "我要手动输入",
+      "manualOff": "交还",
+      "manualTitle": "要自己在这个会话里敲命令吗？",
+      "manualBody": "不推荐：这会脱离对方管理者的安排，让开发变得不可控。期间对方的命令自动暂停，你敲的每条命令都记下来，交还后会告诉对方。",
+      "inputPlaceholder": "输入一条命令，回车执行",
+      "send": "执行",
+      "badge": "远程",
+      "badgeIncoming": "远程 {{count}}",
+      "badgeHint": "远程会话：点开看在做什么"
+    },
+    "sandbox": {
+      "title": "沙盒",
+      "installed": "沙盒装好了",
+      "state": {
+        "installed": "已装",
+        "not-installed": "没装",
+        "outdated": "版本不对",
+        "unsupported": "这个系统不用装",
+        "unknown": "看不出来"
+      },
+      "install": "安装沙盒",
+      "hint": "「可改+跑命令」档时，别的电脑发来的命令在沙盒账户里跑，只能写这个项目。没装沙盒时这一档的命令会被拒绝。和 Claude 窗口用的是同一个沙盒，装一次就行。",
+      "confirmTitle": "安装沙盒？",
+      "confirmBody": "会弹一次 Windows 的管理员确认。装好后会建一个叫 srt-sandbox 的受限账户，并让它能读你用户目录里的工具（凭据存放处除外），第一次可能要几分钟。"
     }
   }
 }

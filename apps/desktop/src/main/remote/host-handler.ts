@@ -111,7 +111,10 @@ export function createHostHandler(deps: HostHandlerDeps) {
       audit(false, "没开放这个项目");
       return remoteError("no-project", "对方没给这台电脑开放这个项目（或者已经收回）");
     }
-    if (deps.isPaused(peer.deviceId)) {
+    // 暂停时拦执行和写；看会话记录、读文件、列目录照常。
+    const readOnlyOp =
+      request.op === "session.read" || request.op === "fs.read" || request.op === "fs.list";
+    if (!readOnlyOp && deps.isPaused(peer.deviceId)) {
       audit(false, "暂停中");
       return withNotes(
         remoteError("paused", "对方（B 的主人）暂停了远程操作，等对方恢复后再试"),

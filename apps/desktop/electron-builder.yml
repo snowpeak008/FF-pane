@@ -38,6 +38,8 @@ npmRebuild: false
 files:
   - out/**
   - "!node_modules/koffi/{doc,lib,vendor}/**"
+  # 远程主机的沙盒组件只在 Windows 上用 srt-win；Linux 的 seccomp 二进制和 Java 代理不带。
+  - "!node_modules/@anthropic-ai/sandbox-runtime/vendor/{seccomp,java-proxy-agent}/**"
   - "!node_modules/koffi/cnoke.cjs"
   - "!node_modules/koffi/src/koffi/CMakeLists.txt"
   - "!node_modules/koffi/src/koffi/src/abi/**"
@@ -69,6 +71,8 @@ asarUnpack:
   - node_modules/@lydell/node-pty-*/**
   # T11.12 主线程看门狗脚本：交给 worker_threads 读，不依赖 asar 里的虚拟路径。
   - out/main/watchdog-worker.mjs
+  # 远程主机的沙盒：srt-win.exe 要能直接执行，不能留在 asar 里。
+  - node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/**
 
 # 角色说明书随安装包放在 resources/workbench-roles（不进 asar，开发态走 apps/desktop/resources）。
 extraResources:
@@ -77,6 +81,9 @@ extraResources:
   # T11.6：按需手册，和角色说明书并列放在 resources/ 下。
   - from: resources/workbench-manuals
     to: workbench-manuals
+  # 远程主机的会话脚本（session-host.ps1），沙盒账户要能读到，放在安装目录的 resources 下。
+  - from: resources/remote
+    to: remote
   # 普通 node 可读。Codex notify / Claude exec hook 都直接 spawn 这个文件。
   - from: out/main/workbench-hook.mjs
     to: workbench-hook.mjs

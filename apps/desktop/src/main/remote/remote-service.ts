@@ -51,6 +51,7 @@ import {
 } from "./host-config";
 import { createHostHandler, type HostExecutor, type SharedProject } from "./host-handler";
 import { type HostServerHandle, startHostServer } from "./host-server";
+import type { HostSessions } from "./host-sessions";
 import {
   type DeviceIdentity,
   fingerprintOf,
@@ -171,6 +172,18 @@ export class RemoteService {
   /** 第二期接上命令会话和文件操作。 */
   setExecutor(executor: HostExecutor): void {
     this.executor = executor;
+  }
+
+  /** 第二期：B 端的命令会话（断开、移除时一起关）。 */
+  private sessions: HostSessions | undefined;
+
+  attachSessions(sessions: HostSessions): void {
+    this.sessions = sessions;
+    this.executor = sessions.execute;
+  }
+
+  get hostSessions(): HostSessions | undefined {
+    return this.sessions;
   }
 
   async start(): Promise<void> {
@@ -375,6 +388,7 @@ export class RemoteService {
   }
 
   async removePeer(deviceId: string): Promise<void> {
+    await this.sessions?.closePeer(deviceId);
     await this.updateHost((c) => withoutPeer(c, deviceId));
     this.paused.delete(deviceId);
     this.server?.disconnectPeer(deviceId);
@@ -394,6 +408,7 @@ export class RemoteService {
   }
 
   disconnectPeer(deviceId: string): void {
+    void this.sessions?.closePeer(deviceId);
     this.server?.disconnectPeer(deviceId);
   }
 
@@ -592,7 +607,71 @@ export class RemoteService {
     return this.pool.request(device, request, timeoutMs);
   }
 
+  /** A 端：找远程工作区对应的设备和对方项目。 */
+  private async workspaceTarget(
+    workspaceId: string,
+  ): Promise<{ deviceId: string; remoteProjectId: string; label: string }> {
+    const config = await readClientConfig(this.clientFile);
+    const workspace = config.workspaces.find((w) => w.id === workspaceId);
+    if (workspace === undefined) {
+      throw new Error("没有这个远程工作区");
+    }
+    return {
+      deviceId: workspace.deviceId,
+      remoteProjectId: workspace.remoteProjectId,
+      label: workspace.label,
+    };
+  }
+
+  /** A 端的人在界面上敲命令、看会话时用的身份：档报全放开，由 B 的上限说了算。 */
+  private humanCaller() {
+    return { permission: "yolo" as const, windowTitle: `${this.me().name} 的人（界面）` };
+  }
+
+  async clientSession(workspaceId: string, after: number): Promise<RemoteResponse> {
+    const target = await this.workspaceTarget(workspaceId);
+    return this.request(target.deviceId, {
+      op: "session.read",
+      projectId: target.remoteProjectId,
+      after,
+      caller: this.humanCaller(),
+    });
+  }
+
+  async clientRun(workspaceId: string, command: string): Promise<RemoteResponse> {
+    const target = await this.workspaceTarget(workspaceId);
+    const response = await this.request(target.deviceId, {
+      op: "shell.exec",
+      projectId: target.remoteProjectId,
+      command,
+      waitSec: 0,
+      caller: this.humanCaller(),
+    });
+    void this.audit({
+      at: this.now(),
+      side: "client",
+      deviceId: target.deviceId,
+      windowTitle: "（界面）",
+      projectId: target.remoteProjectId,
+      op: "shell.exec",
+      command,
+      ok: response.ok,
+      ...(response.ok ? {} : { error: response.error }),
+    });
+    return response;
+  }
+
+  async clientInterrupt(workspaceId: string): Promise<RemoteResponse> {
+    const target = await this.workspaceTarget(workspaceId);
+    return this.request(target.deviceId, {
+      op: "shell.interrupt",
+      projectId: target.remoteProjectId,
+      caller: this.humanCaller(),
+    });
+  }
+
   async close(): Promise<void> {
+    await this.sessions?.close();
     this.pool.close();
     await this.stopServer();
   }
