@@ -22,6 +22,7 @@
 ### 2.2 四个问题的答复（2026-12-10）
 
 1. **先只做 Windows。** Tony 目前没有 Mac。Mac 和 Linux 都往后放，Mac 在前、Linux 在后。
+   - 补充：Windows 的真机验收要打安装包给 Tony；Mac 包 Tony 想用 GitHub 上的自动打包来出（见 §6 第五期）。
 2. **用远程工具干活。** A 的 AI 用 FF-pane 的远程工具，在 B 的 PowerShell 或 cmd 里执行开发命令。输出的文本和内容传回 A，A 接着指挥、设计、完成开发。**所有命令都经 FF-pane 的 SSH 发到 B。**
 3. **B 上也要沙盒。**
    - A 在自己的 FF-pane 里建一个「远程项目」；B 那边对应的是握手时 B 开放的项目。
@@ -86,7 +87,7 @@
 A 上的 claude / codex 自带的「执行命令、改文件」工具只作用于 A 本机。所以：
 
 - **工作台新增远程工具**（经现有的工作台 MCP 给 A 的 AI 窗口），每个工具都带「哪台设备、哪个开放项目」，不填就用窗口绑定的那个：
-  - `ffpane_remote_shell`：在 B 上这个项目的**持久命令会话**里执行命令，返回输出文本和退出码。当前目录、环境变量在会话里保留。会话用 PowerShell 还是 cmd，开放项目时选，默认 PowerShell。
+  - `ffpane_remote_shell`：在 B 上这个项目的**持久命令会话**里执行命令，返回输出文本和退出码。当前目录、环境变量在会话里保留。PowerShell 和 cmd 都允许，**PowerShell 优先**：开放项目时默认就是 PowerShell，要用 cmd 得特意改（Tony 2026-12-10 定）。
   - `ffpane_remote_read` / `ffpane_remote_write` / `ffpane_remote_list`：读、写、列 B 上这个项目里的文件。
 - 输出过长时截断，并告诉 AI 去哪看全的（B 上的会话记录）。长时间跑的命令（编译、跑服务）返回「还在跑」和已有输出，AI 之后再取。
 - **所有命令都经 FF-pane 的 SSH 发到 B**，不走别的路。
@@ -136,7 +137,7 @@ A 上的 claude / codex 自带的「执行命令、改文件」工具只作用�
 | 二：沙盒和远程会话窗口 | 先验 sandbox-runtime 能否脱离 Claude 用；B 上每个开放项目一个持久会话（PowerShell / cmd），在沙盒账户里跑；B 的展示窗口（实时输入输出、暂停、断开、手动输入）；A 能开同一个会话的终端；审计日志 | A 敲命令，B 的窗口同时看到；B 点暂停，A 敲不进去；项目内放开时往项目外写被拒；B 手动输入时 A 暂停、交还后 A 收到提示 |
 | 三：A 的 AI 远程干活 | 远程工具（执行、读、写、列）；按权限档和 B 的上限放行；执行窗口绑设备；角色说明；多设备 | 管理者派活，执行者用远程工具在 B 上改完并汇报；权限档不够时工具拒绝；同时挂 B、C 两台各干各的 |
 | 四：互联网 | 跳板机、Tailscale 等组网地址；公网直连的警告和加固 | 不在同一网络的两台机器经 Tailscale 能用上面所有功能 |
-| 五：Mac | Mac 版 FF-pane（打包、终端、沙盒的 Mac 做法），再接上远程 | 要先有一台 Mac |
+| 五：Mac | 代码在这台 Windows 上改，把 Windows 专用的地方（注册表、命名管道、PowerShell、koffi 调的 Windows 接口、NSIS 安装、Windows 沙盒）补上 Mac 的做法；GitHub Actions 加 macOS 机器，跑单测、e2e 并出 dmg 包；Mac 上的沙盒用 sandbox-runtime 原生支持的 macOS 做法 | GitHub 上 Mac 的单测、e2e 全过，能出包；最后还要在一台真 Mac 上装一次、用一次 |
 | 六：Linux | 到时另定 | |
 
 开发和自测：一台电脑上同时开开发版和安装版，一个当 A、一个当 B，走回环地址。真正的两台机器验收要第二台 Windows。
@@ -151,5 +152,5 @@ A 上的 claude / codex 自带的「执行命令、改文件」工具只作用�
 
 ## 8. 还没定的
 
-- 第二台 Windows：真机验收要用到，有没有、什么时候有。
-- 开放项目时会话默认用 PowerShell，要不要每个项目可选 cmd（计划里写了可选）。
+- 第二台 Windows：真机验收要用到，有没有、什么时候有。每期做完打安装包给 Tony 验。
+- Mac 包：没有苹果开发者账号（每年 99 美元）就没有签名，Mac 第一次打开会拦（要右键打开或 `xattr -cr`），自动更新也用不了。仓库如果是私有的，GitHub 上 macOS 机器的用时按倍数扣免费额度。推代码到 GitHub 要 Tony 点头。
