@@ -497,6 +497,16 @@ function ThisDevicePanel(): ReactElement {
                 {peer.online ? t("remote.state.online") : t("remote.state.offline")}
               </Badge>
               {peer.paused ? <Badge tone="warning">{t("remote.peers.paused")}</Badge> : null}
+              {peer.missingRequired !== undefined ? (
+                <p
+                  className="basis-full text-2xs text-danger-text"
+                  data-testid={`remote-peer-${peer.deviceId}-missing`}
+                >
+                  {t("remote.peers.missingRequired", {
+                    features: peer.missingRequired.join(t("remote.featureSep")),
+                  })}
+                </p>
+              ) : null}
               <Button
                 size="sm"
                 variant="ghost"
@@ -984,6 +994,19 @@ function MyDevicesPanel(): ReactElement {
           </div>
           {device.error !== undefined && device.state !== "online" ? (
             <p className="text-2xs text-danger-text">{device.error}</p>
+          ) : null}
+          {device.missingRequired !== undefined ? (
+            <p
+              className="text-2xs text-danger-text"
+              data-testid={`remote-device-${device.deviceId}-missing`}
+            >
+              {t(
+                device.missingRequired.side === "peer"
+                  ? "remote.devices.missingPeer"
+                  : "remote.devices.missingSelf",
+                { features: device.missingRequired.features.join(t("remote.featureSep")) },
+              )}
+            </p>
           ) : null}
           {device.shares?.map((share) => (
             <ShareMount

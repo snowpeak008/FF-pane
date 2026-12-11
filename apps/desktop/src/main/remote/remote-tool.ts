@@ -11,6 +11,7 @@ import { WORKBENCH_PERMISSION_RANK, type WorkbenchPermissionLevel } from "@ff-pa
 import type { AuditLogger } from "./audit";
 import {
   REMOTE_FILE_MAX_BYTES,
+  type RemoteOp,
   type RemoteRequest,
   type RemoteResponse,
   SHELL_WAIT_DEFAULT_SEC,
@@ -39,6 +40,30 @@ export interface RemoteWorkspaceInfo {
   readonly maxPermission?: WorkbenchPermissionLevel;
   readonly shell?: "powershell" | "cmd";
   readonly state?: string;
+  /** 两边都会的操作（设计 §5.10）；还没打过招呼就没有。 */
+  readonly ops?: readonly RemoteOp[];
+  /** 缺必需功能连不上时的说明。 */
+  readonly blocked?: string;
+}
+
+/** 工具的 action 对应哪个操作。 */
+const ACTION_OP: Readonly<Record<string, RemoteOp>> = {
+  shell: "shell.exec",
+  poll: "shell.poll",
+  interrupt: "shell.interrupt",
+  write: "fs.write",
+  read: "fs.read",
+  list: "fs.list",
+  log: "session.read",
+};
+
+/** 这个工作区能用的 action；ops 不知道时当都能用（真发出去时还会再查）。 */
+function workspaceActions(workspace: RemoteWorkspaceInfo): readonly string[] {
+  const ops = workspace.ops;
+  return Object.keys(ACTION_OP).filter((a) => {
+    const op = ACTION_OP[a];
+    return ops === undefined || (op !== undefined && ops.includes(op));
+  });
 }
 
 export interface RemoteToolDeps {
@@ -111,6 +136,8 @@ function errorText(
     denied: "这是权限问题，不要换着法子绕过；需要的话告诉管理者或用户。",
     busy: "上一条命令还在跑，用 action=poll 取输出，或者 action=interrupt 停掉。",
     "sandbox-unavailable": "对方没装沙盒，告诉用户请对方在设置 → 远程里安装沙盒。",
+    unsupported: "换一种做法（比如用别的 action），不要反复重试这一个。",
+    "missing-required": "这台设备现在用不了，告诉用户。",
   };
   return `在「${workspace.label}」（${workspace.deviceName}）上没做成：${response.error}${
     hint[response.code] !== undefined ? `\n${hint[response.code]}` : ""
@@ -166,6 +193,12 @@ export async function executeRemoteTool(
               w.maxPermission !== undefined ? `，对方上限「${LEVEL_NAME[w.maxPermission]}」` : ""
             }${w.shell !== undefined ? `，命令行 ${w.shell === "cmd" ? "cmd" : "PowerShell"}` : ""}${
               w.state !== undefined ? `，${w.state === "online" ? "在线" : "现在连不上"}` : ""
+            }${
+              w.blocked !== undefined
+                ? `，用不了：${w.blocked}`
+                : workspaceActions(w).length < Object.keys(ACTION_OP).length
+                  ? `，能用的 action：${workspaceActions(w).join("、")}`
+                  : ""
             }`,
         ),
       ].join("\n"),
@@ -176,6 +209,16 @@ export async function executeRemoteTool(
     return fail(picked);
   }
   const workspace = picked;
+  if (workspace.blocked !== undefined) {
+    return fail(
+      `「${workspace.label}」（${workspace.deviceName}）现在用不了：${workspace.blocked}`,
+    );
+  }
+  if (!workspaceActions(workspace).includes(action)) {
+    return fail(
+      `「${workspace.label}」没有这项操作（${action}）。能用的 action：${workspaceActions(workspace).join("、")}`,
+    );
+  }
   const rank = WORKBENCH_PERMISSION_RANK[caller.permission];
   const remoteCaller = {
     windowId: caller.id,

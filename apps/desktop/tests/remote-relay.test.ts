@@ -206,7 +206,11 @@ describe("经假服务器中转", () => {
       },
     );
     cleanups.push(() => server.close());
-    const listenPort = 30000 + Math.floor(Math.random() * 20000);
+    // 向系统要空端口；自己随机挑会挑到 Windows 保留的端口段（EACCES）
+    const portProbe = createServer();
+    await new Promise<void>((done) => portProbe.listen(0, "127.0.0.1", () => done()));
+    const listenPort = (portProbe.address() as { port: number }).port;
+    await new Promise<void>((done) => portProbe.close(() => done()));
     const relayConfig = (): RelayConfig & { host: string; hostKey: string } => ({
       v: 1,
       host: "127.0.0.1",

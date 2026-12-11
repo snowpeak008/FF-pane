@@ -289,6 +289,8 @@ function IncomingTab(): ReactElement {
 function OutgoingTab(): ReactElement {
   const { t } = useTranslation();
   const [workspaces, setWorkspaces] = useState<readonly RemoteWorkspaceView[]>([]);
+  /** 每台设备两边都会的功能（设计 §5.10）；不在里面的就不显示。 */
+  const [features, setFeatures] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
   const [selected, setSelected] = useState<string | undefined>();
   const [events, setEvents] = useState<readonly RemoteSessionEventView[]>([]);
   const [state, setState] = useState<{
@@ -307,12 +309,23 @@ function OutgoingTab(): ReactElement {
     void invokeQuery("remote:client-view").then((settled) => {
       if (settled.status === "success") {
         setWorkspaces(settled.data.workspaces);
+        setFeatures(
+          new Map(
+            settled.data.devices.flatMap((d) =>
+              d.features !== undefined ? [[d.deviceId, d.features] as const] : [],
+            ),
+          ),
+        );
       }
     });
   }, []);
 
   const current = workspaces.find((w) => w.id === selected) ?? workspaces[0];
-  const workspaceId = current?.id;
+  // 还没打过招呼（不知道）时先都显示，真发出去时主进程还会再查。
+  const shared = current !== undefined ? features.get(current.deviceId) : undefined;
+  const canShell = shared === undefined || shared.includes("shell");
+  const canLog = shared === undefined || shared.includes("session.read");
+  const workspaceId = canLog ? current?.id : undefined;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: 换工作区时重置
   useEffect(() => {
@@ -368,7 +381,10 @@ function OutgoingTab(): ReactElement {
       return;
     }
     setCommand("");
-    void poll();
+    // 两边都会看会话记录才去取输出。
+    if (canLog) {
+      void poll();
+    }
   };
   return (
     <div className="flex flex-col gap-2" data-testid="remote-outgoing">
@@ -397,45 +413,47 @@ function OutgoingTab(): ReactElement {
         {state.manual ? <Badge tone="warning">{t("remote.session.ownerTyping")}</Badge> : null}
       </div>
       {state.error !== undefined ? <p className="text-xs text-danger-text">{state.error}</p> : null}
-      <Transcript events={events} testId="remote-outgoing-transcript" />
-      <form
-        className="flex items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
-      >
-        <Input
-          className="flex-1 font-mono"
-          value={command}
-          placeholder={t("remote.session.inputPlaceholder")}
-          data-testid="remote-client-input"
-          onChange={(e) => setCommand(e.target.value)}
-        />
-        <Button
-          size="sm"
-          type="submit"
-          disabled={command.trim() === ""}
-          data-testid="remote-client-send"
+      {canLog ? <Transcript events={events} testId="remote-outgoing-transcript" /> : null}
+      {canShell ? (
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
         >
-          {t("remote.session.send")}
-        </Button>
-        {state.busy ? (
+          <Input
+            className="flex-1 font-mono"
+            value={command}
+            placeholder={t("remote.session.inputPlaceholder")}
+            data-testid="remote-client-input"
+            onChange={(e) => setCommand(e.target.value)}
+          />
           <Button
             size="sm"
-            variant="secondary"
-            onClick={() =>
-              void invokeQuery("remote:client-session-interrupt", { workspaceId: current.id }).then(
-                () => {
-                  void poll();
-                },
-              )
-            }
+            type="submit"
+            disabled={command.trim() === ""}
+            data-testid="remote-client-send"
           >
-            {t("remote.session.interrupt")}
+            {t("remote.session.send")}
           </Button>
-        ) : null}
-      </form>
+          {state.busy ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                void invokeQuery("remote:client-session-interrupt", {
+                  workspaceId: current.id,
+                }).then(() => {
+                  void poll();
+                })
+              }
+            >
+              {t("remote.session.interrupt")}
+            </Button>
+          ) : null}
+        </form>
+      ) : null}
     </div>
   );
 }

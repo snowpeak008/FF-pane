@@ -8,7 +8,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
-import { e2eTempDir, gotoRoute, type LaunchedApp, launchApp, removeE2eTempDirs } from "./_launch";
+import {
+  e2eTempDir,
+  freePort,
+  gotoRoute,
+  type LaunchedApp,
+  launchApp,
+  removeE2eTempDirs,
+} from "./_launch";
 
 test.afterEach(removeE2eTempDirs);
 
@@ -79,8 +86,8 @@ async function readReplayForWindow(page: Page, windowId: string): Promise<string
 
 test("A 的 AI 窗口用 ffpane_remote 在 B 上跑命令、写文件、读回来；越出项目被拒", async () => {
   test.setTimeout(180_000);
-  const discoveryPort = String(40000 + Math.floor(Math.random() * 10000));
-  const sshPort = 50000 + Math.floor(Math.random() * 10000);
+  const discoveryPort = String(await freePort("udp"));
+  const sshPort = await freePort();
   const fakeBinDir = e2eTempDir("ffpane-e2e-remote-ai-bin-");
   seedFakeClaude(fakeBinDir);
   const hostApp = await launchApp({ extraEnv: { FF_PANE_REMOTE_DISCOVERY_PORT: discoveryPort } });

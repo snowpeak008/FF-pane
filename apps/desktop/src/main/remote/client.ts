@@ -332,18 +332,27 @@ export class RemoteDevicePool {
   }
 }
 
-/** 配对：连上、核对主机钥匙、交配对码，成功后发一个 hello 报上本机名字。 */
+/** 配对：连上、核对主机钥匙、交配对码，成功后发一个 hello 报上本机名字和会的功能。 */
 export async function pairWithDevice(
   target: ConnectTarget,
   identity: LocalIdentity,
-  options: { readonly expectedHostKey: string; readonly code: string; readonly myName: string },
+  options: {
+    readonly expectedHostKey: string;
+    readonly code: string;
+    readonly myName: string;
+    /** 打招呼时报的功能（设计 §5.10）。 */
+    readonly features?: {
+      readonly features?: readonly string[];
+      readonly required?: readonly string[];
+    };
+  },
 ): Promise<RemoteResponse> {
   const client = await openConnection(target, identity, {
     expectedHostKey: options.expectedHostKey,
     pairingCode: options.code,
   });
   try {
-    return await sendRequest(client, { op: "hello", name: options.myName });
+    return await sendRequest(client, { op: "hello", name: options.myName, ...options.features });
   } finally {
     client.end();
   }

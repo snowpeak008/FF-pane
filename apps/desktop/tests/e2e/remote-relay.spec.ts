@@ -8,7 +8,14 @@
 import { createRequire } from "node:module";
 import { createServer, type Server as NetServer, Socket } from "node:net";
 import { expect, type Page, test } from "@playwright/test";
-import { e2eTempDir, gotoRoute, type LaunchedApp, launchApp, removeE2eTempDirs } from "./_launch";
+import {
+  e2eTempDir,
+  freePort,
+  gotoRoute,
+  type LaunchedApp,
+  launchApp,
+  removeE2eTempDirs,
+} from "./_launch";
 
 test.afterEach(removeE2eTempDirs);
 
@@ -123,7 +130,7 @@ async function setupRelay(
 test("经云服务器中转：B 经服务器接受连接，A 经服务器核对指纹、配对、跑命令；服务器上看不到明文", async () => {
   test.setTimeout(150_000);
   const relay = await startFakeRelay();
-  const discoveryPort = String(40000 + Math.floor(Math.random() * 10000));
+  const discoveryPort = String(await freePort("udp"));
   const hostApp = await launchApp({ extraEnv: { FF_PANE_REMOTE_DISCOVERY_PORT: discoveryPort } });
   const clientApp = await launchApp({ extraEnv: { FF_PANE_REMOTE_DISCOVERY_PORT: discoveryPort } });
   try {
@@ -131,11 +138,11 @@ test("经云服务器中转：B 经服务器接受连接，A 经服务器核对�
     const a = clientApp.page;
     await createProject(hostApp, e2eTempDir("ffpane-e2e-relay-b-"), "B Relay");
     await createProject(clientApp, e2eTempDir("ffpane-e2e-relay-a-"), "A Relay");
-    const listenPort = String(42000 + Math.floor(Math.random() * 5000));
+    const listenPort = String(await freePort());
 
     // ---- B：允许连接、开放项目（全放开上限）、配云服务器并经它接受连接 ----
     await gotoRoute(b, "/settings?group=remote");
-    const sshPort = String(50000 + Math.floor(Math.random() * 10000));
+    const sshPort = String(await freePort());
     await b.getByTestId("remote-host-port").fill(sshPort);
     await b.getByTestId("remote-host-port").blur();
     await expect(b.getByTestId("remote-host-port")).toHaveValue(sshPort);

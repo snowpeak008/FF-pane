@@ -1779,6 +1779,7 @@
       "status": "还剩 {{seconds}} 秒、可试 {{tries}} 次。请对方核对本机指纹开头是 {{fp}}。",
       "hint": "勾上这次要给对方的项目，再生成配对码，告诉对方。配对码 5 分钟有效、最多试 5 次、用一次就作废。"
     },
+    "featureSep": "、",
     "peers": {
       "title": "已配对的电脑",
       "empty": "还没有电脑配对过。",
@@ -1789,7 +1790,8 @@
       "remove": "移除",
       "projects": "能用：",
       "removeTitle": "移除这台电脑？",
-      "removeBody": "移除后它马上断开，以后也连不上，要再用得重新配对。"
+      "removeBody": "移除后它马上断开，以后也连不上，要再用得重新配对。",
+      "missingRequired": "这台电脑的 FF-pane 缺少本机要求的功能（{{features}}），需要在那台电脑上更新。更新前它不能在本机上操作。"
     },
     "devices": {
       "title": "我连的设备",
@@ -1800,6 +1802,8 @@
       "noShares": "对方没给本机开放项目。",
       "removeTitle": "移除这台设备？",
       "removeBody": "挂在它上面的远程工作区也会一起去掉。对方那边的配对记录要对方自己移除。",
+      "missingPeer": "对方的 FF-pane 缺少本机要求的功能（{{features}}），需要在那台电脑上更新。更新前用不了。",
+      "missingSelf": "本机的 FF-pane 缺少对方要求的功能（{{features}}），需要更新本机。更新前用不了。",
       "route": {
         "lan": "局域网",
         "relay": "经云服务器"

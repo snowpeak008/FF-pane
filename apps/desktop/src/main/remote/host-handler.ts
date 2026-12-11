@@ -6,9 +6,19 @@
 import { minPermissionLevel, type WorkbenchPermissionLevel } from "@ff-pane/shared";
 import type { AuditLogger } from "./audit";
 import type { HostConfig, PairedPeer, RemoteShare } from "./host-config";
-import { peerShares } from "./host-config";
+import { peerShares, sameFeatures } from "./host-config";
 import type { ConnectionOrigin } from "./host-server";
-import { type RemoteRequest, type RemoteResponse, remoteError } from "./protocol";
+import {
+  agreeFeatures,
+  DEFAULT_LOCAL_FEATURES,
+  featureFields,
+  type LocalFeatures,
+  missingRequiredMessage,
+  OP_FEATURE,
+  type RemoteRequest,
+  type RemoteResponse,
+  remoteError,
+} from "./protocol";
 
 export interface SharedProject {
   readonly id: string;
@@ -46,6 +56,13 @@ export interface HostHandlerDeps {
   readonly relayPort?: () => number | undefined;
   readonly audit?: AuditLogger;
   readonly now: () => number;
+  /** 本机会的功能（设计 §5.10）；缺省是这个版本的全部功能。 */
+  readonly features?: () => LocalFeatures;
+  /** 记下这台电脑打招呼报的功能（undefined = 没报，当 2.1.x）。 */
+  readonly updatePeerFeatures?: (
+    deviceId: string,
+    features: readonly string[] | undefined,
+  ) => Promise<void>;
 }
 
 function withNotes(response: RemoteResponse, notes: readonly string[]): RemoteResponse {
@@ -66,9 +83,13 @@ export function createHostHandler(deps: HostHandlerDeps) {
     if (peer === undefined || peer.publicKey !== peerAtLogin.publicKey) {
       return remoteError("denied", "这台电脑已经被对方移除");
     }
+    const local = deps.features?.() ?? DEFAULT_LOCAL_FEATURES;
     if (request.op === "hello") {
       if (request.name.trim() !== "" && request.name !== peer.name) {
         await deps.updatePeerName(peer.deviceId, request.name);
+      }
+      if (!sameFeatures(request.features, peer.features)) {
+        await deps.updatePeerFeatures?.(peer.deviceId, request.features);
       }
       const projects = await deps.listProjects();
       const names = new Map(projects.map((p) => [p.id, p.name]));
@@ -78,6 +99,7 @@ export function createHostHandler(deps: HostHandlerDeps) {
         deviceId: self.deviceId,
         name: self.name,
         paused: deps.isPaused(peer.deviceId),
+        ...featureFields(local),
         ...(deps.relayPort?.() !== undefined ? { relayPort: deps.relayPort() } : {}),
         shares: peerShares(config, peer)
           .filter((s) => names.has(s.projectId))
@@ -108,6 +130,22 @@ export function createHostHandler(deps: HostHandlerDeps) {
         ...(error !== undefined ? { error } : {}),
       });
     };
+    // 功能兼容：只做两边都会的（这台电脑上次报的功能，没报过当 2.1.x）；缺必需功能就不做。
+    // 回复是给 A 看的，所以缺的说成「本机（A）缺少对方（B）要求的功能」。
+    const agreement = agreeFeatures(local, peer.features, undefined);
+    const missing = missingRequiredMessage({
+      shared: agreement.shared,
+      peerMissing: [],
+      selfMissing: agreement.peerMissing,
+    });
+    if (missing !== undefined) {
+      audit(false, missing);
+      return remoteError("missing-required", missing);
+    }
+    if (!agreement.shared.includes(OP_FEATURE[request.op])) {
+      audit(false, "没有这项操作");
+      return remoteError("unsupported", "这个工作区没有这项操作");
+    }
     const share = peerShares(config, peer).find((s) => s.projectId === request.projectId);
     const project = (await deps.listProjects()).find((p) => p.id === request.projectId);
     if (share === undefined || project === undefined) {

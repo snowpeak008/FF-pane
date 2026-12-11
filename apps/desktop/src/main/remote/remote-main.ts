@@ -19,6 +19,12 @@ import { isValidHost } from "./client-config";
 import { isRemoteShell, isValidPort } from "./host-config";
 import { HostSessions } from "./host-sessions";
 import type { KeyVault } from "./identity";
+import {
+  DEFAULT_LOCAL_FEATURES,
+  type LocalFeatures,
+  parseFeatureList,
+  REMOTE_BASELINE_FEATURES,
+} from "./protocol";
 import { isRelayUser } from "./relay";
 import { RemoteService } from "./remote-service";
 import { installSandbox, readSandboxStatus } from "./sandbox-admin";
@@ -279,6 +285,35 @@ export function resolveSrtWinPath(): string {
   );
 }
 
+/**
+ * 只在 e2e 里认（FF_PANE_E2E=1）：让这个 FF-pane 假装会的功能不一样（设计 §5.10 的测试）。
+ * - FF_PANE_REMOTE_FEATURES=baseline：像 2.1.x 一样打招呼时不报功能；
+ * - FF_PANE_REMOTE_FEATURES=shell,fs,…：只报这些（可以带假的新功能名）；
+ * - FF_PANE_REMOTE_REQUIRED_FEATURES=a,b：要求对方必须会这些。
+ */
+export function e2eLocalFeatures(env: NodeJS.ProcessEnv): LocalFeatures | undefined {
+  if (env["FF_PANE_E2E"] !== "1") {
+    return undefined;
+  }
+  const list = (value: string | undefined): readonly string[] | undefined =>
+    value === undefined || value.trim() === ""
+      ? undefined
+      : parseFeatureList(value.split(",").map((f) => f.trim()));
+  const features = env["FF_PANE_REMOTE_FEATURES"];
+  const required = list(env["FF_PANE_REMOTE_REQUIRED_FEATURES"]);
+  if (features === undefined && required === undefined) {
+    return undefined;
+  }
+  const baseline = features?.trim() === "baseline";
+  return {
+    features: baseline
+      ? REMOTE_BASELINE_FEATURES
+      : (list(features) ?? DEFAULT_LOCAL_FEATURES.features),
+    required: required ?? DEFAULT_LOCAL_FEATURES.required,
+    report: !baseline,
+  };
+}
+
 export async function startRemoteService(options: {
   readonly globalRoot: string;
   readonly onChanged?: () => void;
@@ -290,6 +325,7 @@ export async function startRemoteService(options: {
 }): Promise<RemoteService | undefined> {
   try {
     const registry = createProjectRegistry(join(options.globalRoot, "projects.json"));
+    const e2eFeatures = e2eLocalFeatures(process.env);
     const service = new RemoteService({
       globalRoot: options.globalRoot,
       vault: createRemoteKeyVault(options.globalRoot),
@@ -300,6 +336,7 @@ export async function startRemoteService(options: {
           rootPath: p.rootPath,
         })),
       ...(options.onChanged !== undefined ? { onChanged: options.onChanged } : {}),
+      ...(e2eFeatures !== undefined ? { features: e2eFeatures } : {}),
     });
     await service.start();
     service.attachSessions(

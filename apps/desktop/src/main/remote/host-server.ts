@@ -229,7 +229,7 @@ export async function startHostServer(
               }
               const parsed = parseRemoteRequest(Buffer.concat(chunks).toString("utf8").trim());
               if (!parsed.ok) {
-                reply(remoteError("bad-request", parsed.error));
+                reply(remoteError(parsed.code ?? "bad-request", parsed.error));
                 return;
               }
               deps.handle(me, parsed.request, origin).then(reply, (error: unknown) => {

@@ -16,7 +16,9 @@
  * 语言相关的结论时用它，否则断言只能弱化为「是一种受支持语言」。
  */
 
+import { createSocket as createUdpSocket } from "node:dgram";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,6 +109,11 @@ export interface LaunchOptions {
   readonly codexHome?: string;
   /** 追加到 Electron 进程环境。子进程会继承，供假 CLI 选择脚本。 */
   readonly extraEnv?: Readonly<Record<string, string>>;
+  /**
+   * 改启动一份打好包的程序（比如上一个正式版，测新旧对连）。程序名要带 -test 后缀，
+   * 和用户正在用的 FF-pane.exe 分开（2026-12-11 的规矩）。
+   */
+  readonly executablePath?: string;
 }
 
 const e2eTempDirs: string[] = [];
@@ -167,9 +174,13 @@ export async function launchApp(options: LaunchOptions = {}): Promise<LaunchedAp
     }
   }
 
+  if (options.executablePath !== undefined && !/-test\.exe$/i.test(options.executablePath)) {
+    throw new Error(`打好包的程序名要带 -test 后缀：${options.executablePath}`);
+  }
   const app = await _electron.launch({
+    ...(options.executablePath !== undefined ? { executablePath: options.executablePath } : {}),
     args: [
-      ".",
+      ...(options.executablePath === undefined ? ["."] : []),
       `--user-data-dir=${userDataDir}`,
       ...(options.lang !== undefined ? [`--lang=${options.lang}`] : []),
       // CI 容器（Ubuntu）无 SUID sandbox，需显式关闭以启动 Chromium。
@@ -278,4 +289,26 @@ export async function gotoRoute(page: Page, route: string): Promise<void> {
   await page.evaluate((hash) => {
     window.location.hash = hash;
   }, `#${route}`);
+}
+
+/**
+ * 向系统要一个现在空着的端口（TCP 或 UDP）。别自己随机挑：Windows 会保留一些端口段
+ * （这台机器有 49669–49768、50000–50059），挑中了就 EACCES，测试偶尔失败。
+ */
+export async function freePort(kind: "tcp" | "udp" = "tcp"): Promise<number> {
+  if (kind === "udp") {
+    const socket = createUdpSocket("udp4");
+    await new Promise<void>((done) => socket.bind(0, "127.0.0.1", () => done()));
+    const port = socket.address().port;
+    await new Promise<void>((done) => socket.close(() => done()));
+    return port;
+  }
+  const server = createTcpServer();
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+  const address = server.address();
+  await new Promise<void>((done) => server.close(() => done()));
+  if (address === null || typeof address === "string") {
+    throw new Error("没要到空端口");
+  }
+  return address.port;
 }

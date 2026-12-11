@@ -7,12 +7,19 @@
  */
 
 import { expect, type Page, test } from "@playwright/test";
-import { e2eTempDir, gotoRoute, type LaunchedApp, launchApp, removeE2eTempDirs } from "./_launch";
+import {
+  e2eTempDir,
+  freePort,
+  gotoRoute,
+  type LaunchedApp,
+  launchApp,
+  removeE2eTempDirs,
+} from "./_launch";
 
 test.describe.configure({ mode: "serial" });
 
-const discoveryPort = String(40000 + Math.floor(Math.random() * 10000));
-const sshPort = String(50000 + Math.floor(Math.random() * 10000));
+let discoveryPort = "";
+let sshPort = "";
 let hostApp: LaunchedApp;
 let clientApp: LaunchedApp;
 
@@ -37,6 +44,8 @@ async function openRemoteSettings(page: Page): Promise<void> {
 }
 
 test.beforeAll(async () => {
+  discoveryPort = String(await freePort("udp"));
+  sshPort = String(await freePort());
   const env = { FF_PANE_REMOTE_DISCOVERY_PORT: discoveryPort };
   hostApp = await launchApp({ extraEnv: env });
   clientApp = await launchApp({ extraEnv: env });

@@ -657,6 +657,14 @@ export interface RemotePeerView {
   readonly projectIds: readonly string[];
   readonly online: boolean;
   readonly paused: boolean;
+  /** 这台电脑缺本机要求的必需功能（设计 §5.10），连不上；没缺就没有。 */
+  readonly missingRequired?: readonly string[];
+}
+
+/** 必需功能缺了：哪边缺（peer = 对方要更新，self = 本机要更新）、缺哪些。 */
+export interface RemoteMissingRequiredView {
+  readonly side: "peer" | "self";
+  readonly features: readonly string[];
 }
 
 export interface RemotePairingView {
@@ -707,6 +715,10 @@ export interface RemoteDeviceView {
   readonly route?: "lan" | "relay";
   /** 对方经云服务器接受连接时在服务器上的端口。 */
   readonly relayPort?: number;
+  /** 两边都会的功能（设计 §5.10）；界面只显示这些功能的按钮。还没打过招呼就没有。 */
+  readonly features?: readonly string[];
+  /** 缺必需功能，连不上（唯一会提示的情况）。 */
+  readonly missingRequired?: RemoteMissingRequiredView;
 }
 
 /** A 端：一个远程工作区（本机项目挂上对方的开放项目）。 */

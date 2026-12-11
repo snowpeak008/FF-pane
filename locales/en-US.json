@@ -1779,6 +1779,7 @@
       "status": "{{seconds}} s left, {{tries}} tries left. Ask the other side to check this computer's fingerprint starts with {{fp}}.",
       "hint": "Tick the projects to give this time, create a code and tell it to the other side. The code is valid for 5 minutes, 5 tries, single use."
     },
+    "featureSep": ", ",
     "peers": {
       "title": "Paired computers",
       "empty": "No computer has paired yet.",
@@ -1789,7 +1790,8 @@
       "remove": "Remove",
       "projects": "Can use:",
       "removeTitle": "Remove this computer?",
-      "removeBody": "It is disconnected at once and cannot connect again unless it pairs again."
+      "removeBody": "It is disconnected at once and cannot connect again unless it pairs again.",
+      "missingRequired": "This computer's FF-pane is missing features this computer requires ({{features}}). Update FF-pane on that computer; until then it can't work here."
     },
     "devices": {
       "title": "My devices",
@@ -1800,6 +1802,8 @@
       "noShares": "The other side has not opened any project to this computer.",
       "removeTitle": "Remove this device?",
       "removeBody": "Remote workspaces on it are removed too. The pairing record on the other side has to be removed there.",
+      "missingPeer": "The other FF-pane is missing features this computer requires ({{features}}). Update FF-pane on that computer; until then it can't be used.",
+      "missingSelf": "This FF-pane is missing features the other computer requires ({{features}}). Update FF-pane here; until then it can't be used.",
       "route": {
         "lan": "LAN",
         "relay": "Via relay"

@@ -10,6 +10,7 @@ import type {
   RemoteDeviceView,
   RemoteFoundView,
   RemoteHostView,
+  RemoteMissingRequiredView,
   RemotePeerShareView,
   RemoteRelayView,
 } from "../../shared-ipc/contracts";
@@ -53,6 +54,7 @@ import {
   withoutPeer,
   withoutShare,
   withPeer,
+  withPeerFeatures,
   withPeerName,
   withPeerProjects,
   withPort,
@@ -71,7 +73,19 @@ import {
   renameIdentity,
 } from "./identity";
 import { PairingCodes } from "./pairing";
-import type { RemoteRequest, RemoteResponse } from "./protocol";
+import {
+  agreeFeatures,
+  DEFAULT_LOCAL_FEATURES,
+  type FeatureAgreement,
+  featureFields,
+  type LocalFeatures,
+  missingRequiredMessage,
+  OP_FEATURE,
+  opsForFeatures,
+  parseFeatureList,
+  type RemoteRequest,
+  type RemoteResponse,
+} from "./protocol";
 import {
   openRelayTunnel,
   probeRelayHostKey,
@@ -100,12 +114,27 @@ export interface RemoteServiceOptions {
   readonly discoveryPort?: number;
   /** 界面要刷新时（连上、断开、配对成功）。 */
   readonly onChanged?: () => void;
+  /** 本机会的功能（设计 §5.10）；缺省是这个版本的全部功能。e2e 用它假装旧版本。 */
+  readonly features?: LocalFeatures;
 }
 
 interface HelloInfo {
   readonly name: string;
   readonly paused: boolean;
   readonly shares: readonly RemotePeerShareView[];
+  /** 两边商量好的功能。 */
+  readonly agreement: FeatureAgreement;
+}
+
+/** 必需功能缺了给界面的结构（界面自己按语言写字）。 */
+function missingView(agreement: FeatureAgreement): RemoteMissingRequiredView | undefined {
+  if (agreement.peerMissing.length > 0) {
+    return { side: "peer", features: agreement.peerMissing };
+  }
+  if (agreement.selfMissing.length > 0) {
+    return { side: "self", features: agreement.selfMissing };
+  }
+  return undefined;
 }
 
 function serialQueue() {
@@ -153,6 +182,9 @@ export class RemoteService {
   private readonly paused = new Set<string>();
   private readonly notes = new Map<string, string[]>();
   private readonly hellos = new Map<string, HelloInfo>();
+  private readonly features: LocalFeatures;
+  /** 连接断过、要重新打招呼的设备。 */
+  private readonly staleHellos = new Set<string>();
   private readonly hostQueue = serialQueue();
   private readonly clientQueue = serialQueue();
   private readonly now: () => number;
@@ -162,6 +194,7 @@ export class RemoteService {
   private executor: HostExecutor | undefined;
 
   constructor(private readonly options: RemoteServiceOptions) {
+    this.features = options.features ?? DEFAULT_LOCAL_FEATURES;
     this.now = options.now ?? (() => Date.now());
     this.log = options.log ?? ((message) => console.log(`[remote] ${message}`));
     this.pairing = new PairingCodes(this.now);
@@ -172,7 +205,13 @@ export class RemoteService {
         return { deviceId: me.deviceId, privateKey: me.privateKey };
       },
       now: this.now,
-      onStatus: () => this.options.onChanged?.(),
+      onStatus: (deviceId, status) => {
+        // 断过的连接，对方可能换了版本：下次用之前重新打招呼，重新商量功能。
+        if (status.state !== "online") {
+          this.staleHellos.add(deviceId);
+        }
+        this.options.onChanged?.();
+      },
       open: (device, identity) => this.openDevice(device, identity),
     });
     this.publisher = new RelayPublisher({
@@ -423,6 +462,9 @@ export class RemoteService {
       audit: this.audit,
       now: this.now,
       relayPort: () => (this.publisher.state === "online" ? this.publishedPort : undefined),
+      features: () => this.features,
+      updatePeerFeatures: (deviceId, features) =>
+        this.updateHost((c) => withPeerFeatures(c, deviceId, features)).then(() => undefined),
     });
     this.publishedPort = (await this.readRelay()).listenPort;
     try {
@@ -535,6 +577,7 @@ export class RemoteService {
         projectIds: p.projectIds,
         online: online.has(p.deviceId),
         paused: this.paused.has(p.deviceId),
+        ...this.peerMissing(p),
       })),
       ...(pairing !== undefined ? { pairing } : {}),
     };
@@ -635,6 +678,7 @@ export class RemoteService {
   private deviceView(device: KnownDevice): RemoteDeviceView {
     const status = this.pool.status(device.deviceId);
     const hello = this.hellos.get(device.deviceId);
+    const missing = hello !== undefined ? missingView(hello.agreement) : undefined;
     const route = this.routes.get(device.deviceId);
     return {
       deviceId: device.deviceId,
@@ -646,8 +690,30 @@ export class RemoteService {
       ...(status.error !== undefined ? { error: status.error } : {}),
       ...(route !== undefined && status.state === "online" ? { route } : {}),
       ...(device.relayPort !== undefined ? { relayPort: device.relayPort } : {}),
-      ...(hello !== undefined ? { shares: hello.shares, paused: hello.paused } : {}),
+      ...(hello !== undefined
+        ? { shares: hello.shares, paused: hello.paused, features: hello.agreement.shared }
+        : {}),
+      ...(missing !== undefined ? { missingRequired: missing } : {}),
     };
+  }
+
+  private needsHello(deviceId: string): boolean {
+    return !this.hellos.has(deviceId) || this.staleHellos.has(deviceId);
+  }
+
+  /** B 端：这台电脑缺不缺本机要求的必需功能（按它上次报的功能）。 */
+  private peerMissing(peer: PairedPeer): { missingRequired?: readonly string[] } {
+    const missing = agreeFeatures(this.features, peer.features, undefined).peerMissing;
+    return missing.length > 0 ? { missingRequired: missing } : {};
+  }
+
+  /** A 端：从对方打招呼的回复里读出功能，和本机商量。 */
+  private agreementFrom(response: Record<string, unknown>): FeatureAgreement {
+    return agreeFeatures(
+      this.features,
+      parseFeatureList(response["features"]),
+      parseFeatureList(response["required"]),
+    );
   }
 
   async clientView(): Promise<RemoteClientView> {
@@ -677,13 +743,19 @@ export class RemoteService {
 
   /** 向一台设备打个招呼，更新它开放给我的项目和暂停状态。 */
   async hello(device: KnownDevice): Promise<RemoteResponse> {
-    const response = await this.pool.request(device, { op: "hello", name: this.me().name });
+    const response = await this.pool.request(device, {
+      op: "hello",
+      name: this.me().name,
+      ...featureFields(this.features),
+    });
     if (response.ok) {
       const name = typeof response["name"] === "string" ? response["name"] : device.name;
+      this.staleHellos.delete(device.deviceId);
       this.hellos.set(device.deviceId, {
         name,
         paused: response["paused"] === true,
         shares: parseShares(response["shares"]),
+        agreement: this.agreementFrom(response),
       });
       if (name !== device.name) {
         await this.updateClient((c) => withDeviceName(c, device.deviceId, name));
@@ -743,7 +815,12 @@ export class RemoteService {
     const response = await pairWithDevice(
       target,
       { deviceId: me.deviceId, privateKey: me.privateKey },
-      { expectedHostKey: input.hostKey, code: input.code.trim(), myName: me.name },
+      {
+        expectedHostKey: input.hostKey,
+        code: input.code.trim(),
+        myName: me.name,
+        features: featureFields(this.features),
+      },
     );
     if (!response.ok) {
       throw new Error(response.error);
@@ -768,6 +845,7 @@ export class RemoteService {
       name: device.name,
       paused: response["paused"] === true,
       shares: parseShares(response["shares"]),
+      agreement: this.agreementFrom(response),
     });
     void this.audit({
       at: this.now(),
@@ -828,6 +906,25 @@ export class RemoteService {
     if (device === undefined) {
       return { ok: false, code: "failed", error: "没有登记这台设备" };
     }
+    if (request.op !== "hello") {
+      // 功能兼容（设计 §5.10）：先打过招呼才知道两边都会什么；只发两边都会的。
+      if (this.needsHello(deviceId)) {
+        const hello = await this.hello(device);
+        if (!hello.ok) {
+          return hello;
+        }
+      }
+      const agreement = this.hellos.get(deviceId)?.agreement;
+      if (agreement !== undefined) {
+        const missing = missingRequiredMessage(agreement);
+        if (missing !== undefined) {
+          return { ok: false, code: "missing-required", error: missing };
+        }
+        if (!agreement.shared.includes(OP_FEATURE[request.op])) {
+          return { ok: false, code: "unsupported", error: "这个工作区没有这项操作" };
+        }
+      }
+    }
     return this.pool.request(device, request, timeoutMs);
   }
 
@@ -838,14 +935,14 @@ export class RemoteService {
     const devices = new Map(config.devices.map((d) => [d.deviceId, d]));
     for (const deviceId of new Set(mine.map((w) => w.deviceId))) {
       const device = devices.get(deviceId);
-      if (device !== undefined && !this.hellos.has(deviceId)) {
+      if (device !== undefined && this.needsHello(deviceId)) {
         await this.hello(device).catch(() => undefined);
       }
     }
     return mine.map((w) => {
-      const share = this.hellos
-        .get(w.deviceId)
-        ?.shares.find((s) => s.projectId === w.remoteProjectId);
+      const hello = this.hellos.get(w.deviceId);
+      const share = hello?.shares.find((s) => s.projectId === w.remoteProjectId);
+      const missing = hello !== undefined ? missingRequiredMessage(hello.agreement) : undefined;
       return {
         id: w.id,
         label: w.label,
@@ -860,6 +957,8 @@ export class RemoteService {
             }
           : {}),
         state: this.pool.status(w.deviceId).state,
+        ...(hello !== undefined ? { ops: opsForFeatures(hello.agreement.shared) } : {}),
+        ...(missing !== undefined ? { blocked: missing } : {}),
       };
     });
   }

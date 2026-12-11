@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { isWorkbenchPermissionLevel, type WorkbenchPermissionLevel } from "@ff-pane/shared";
 import { writeTextAtomic } from "@ff-pane/storage";
 import { cleanDeviceName, fingerprintOf, remoteDir } from "./identity";
+import { parseFeatureList } from "./protocol";
 
 export const DEFAULT_REMOTE_PORT = 47210;
 export const REMOTE_SHELLS = ["powershell", "cmd"] as const;
@@ -32,6 +33,8 @@ export interface PairedPeer {
   readonly pairedAt: number;
   /** 这台电脑能用的开放项目。 */
   readonly projectIds: readonly string[];
+  /** 这台电脑上次打招呼报的功能（设计 §5.10）；没有就是没报过，当 2.1.x。B 重启后靠它查必需功能。 */
+  readonly features?: readonly string[];
 }
 
 export interface HostConfig {
@@ -94,6 +97,7 @@ function parsePeer(raw: unknown): PairedPeer | undefined {
   if (!isDeviceId(r["deviceId"]) || fingerprint === undefined) {
     return undefined;
   }
+  const features = parseFeatureList(r["features"]);
   return {
     deviceId: r["deviceId"],
     name: cleanDeviceName(typeof r["name"] === "string" ? r["name"] : "", "?"),
@@ -103,6 +107,7 @@ function parsePeer(raw: unknown): PairedPeer | undefined {
     projectIds: Array.isArray(r["projectIds"])
       ? r["projectIds"].filter((id): id is string => typeof id === "string")
       : [],
+    ...(features !== undefined ? { features } : {}),
   };
 }
 
@@ -215,6 +220,35 @@ export function withPeerName(config: HostConfig, deviceId: string, name: string)
       p.deviceId === deviceId ? { ...p, name: cleanDeviceName(name, p.name) } : p,
     ),
   };
+}
+
+/** 记下这台电脑这次打招呼报的功能（undefined = 没报，当 2.1.x）。 */
+export function withPeerFeatures(
+  config: HostConfig,
+  deviceId: string,
+  features: readonly string[] | undefined,
+): HostConfig {
+  return {
+    ...config,
+    peers: config.peers.map((p) => {
+      if (p.deviceId !== deviceId) {
+        return p;
+      }
+      const { features: _old, ...rest } = p;
+      return features !== undefined ? { ...rest, features } : rest;
+    }),
+  };
+}
+
+/** 两份功能名单是不是一样（undefined 只和 undefined 一样）。 */
+export function sameFeatures(
+  a: readonly string[] | undefined,
+  b: readonly string[] | undefined,
+): boolean {
+  if (a === undefined || b === undefined) {
+    return a === b;
+  }
+  return a.length === b.length && a.every((f, i) => f === b[i]);
 }
 
 /** 这台电脑能用的开放项目（开放项目被收回的不算）。 */
