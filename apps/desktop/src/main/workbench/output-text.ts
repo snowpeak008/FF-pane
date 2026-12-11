@@ -4,6 +4,7 @@
  * 屏幕模式（缺省）：用无头终端重放，返回渲染后的最近若干行，不含转圈动画的中间帧。
  */
 
+import xtermUnicode11 from "@xterm/addon-unicode11";
 import xtermHeadless from "@xterm/headless";
 
 export const READ_OUTPUT_DEFAULT_BYTES = 8 * 1024;
@@ -143,6 +144,9 @@ export async function renderTerminalText(
     scrollback: SCREEN_SCROLLBACK,
     allowProposedApi: true,
   });
+  // 字宽和界面上的终端一致（Unicode 11，emoji 占两格），否则读出来的折行和看到的不一样。
+  terminal.loadAddon(new xtermUnicode11.Unicode11Addon());
+  terminal.unicode.activeVersion = "11";
   try {
     await new Promise<void>((done) => {
       terminal.write(raw, () => done());

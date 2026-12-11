@@ -279,7 +279,15 @@
       "restartFresh": "重新开始",
       "platformRestarting": "平台正在重启这个窗口，稍等片刻会自动接上。",
       "convertToShell": "转为 PowerShell",
-      "promptTooLong": "初始指令过长（上限 {{max}} 字符）。更长内容请后续用工作台 briefs。"
+      "promptTooLong": "初始指令过长（上限 {{max}} 字符）。更长内容请后续用工作台 briefs。",
+      "link": {
+        "title": "打开这个链接？",
+        "web": "这是终端里输出的网页链接。点「用浏览器打开」会交给系统默认浏览器打开，FF-pane 自己不打开网页。链接可能是 AI 写的，打开前先看一眼地址对不对。",
+        "other": "这个链接不是网页（http / https），FF-pane 不直接打开它。需要的话复制下来自己处理。",
+        "open": "用浏览器打开",
+        "copy": "复制链接",
+        "copied": "链接已复制"
+      }
     },
     "newWindow": {
       "title": "新建窗口",

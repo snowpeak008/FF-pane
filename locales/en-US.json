@@ -279,7 +279,15 @@
       "restartFresh": "Start fresh",
       "platformRestarting": "The platform is restarting this window. It reconnects automatically.",
       "convertToShell": "Convert to PowerShell",
-      "promptTooLong": "Initial prompt is too long (max {{max}} characters). Longer text will use workbench briefs later."
+      "promptTooLong": "Initial prompt is too long (max {{max}} characters). Longer text will use workbench briefs later.",
+      "link": {
+        "title": "Open this link?",
+        "web": "This web link was printed in the terminal. \"Open in browser\" hands it to your default browser; FF-pane itself doesn't open web pages. The link may have been written by an AI, so check the address before opening it.",
+        "other": "This link isn't a web page (http / https), so FF-pane won't open it. Copy it if you need it.",
+        "open": "Open in browser",
+        "copy": "Copy link",
+        "copied": "Link copied"
+      }
     },
     "newWindow": {
       "title": "New window",

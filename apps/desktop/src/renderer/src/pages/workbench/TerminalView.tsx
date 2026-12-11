@@ -4,6 +4,7 @@
 
 import type { WorkbenchAiKind } from "@ff-pane/shared";
 import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal } from "@xterm/xterm";
 import { TerminalSquare } from "lucide-react";
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
@@ -17,6 +18,7 @@ import { cn } from "../../lib/cn";
 import { useTheme } from "../../theme";
 import { forgetLiveTerminal, peekLiveTerminal, rememberLiveTerminal } from "./live-terminals";
 import { createRelaunchGuard } from "./relaunch-guard";
+import { TerminalLinkDialog } from "./TerminalLinkDialog";
 import { CTRL_V, terminalKeyAction, terminalRightClickAction } from "./terminal-clipboard";
 import { ackTerminalOutput } from "./terminal-output-ack";
 import { terminalWebgl } from "./terminal-webgl";
@@ -132,6 +134,8 @@ export function TerminalView({
   const [info, setInfo] = useState<TerminalInfo | null>(null);
   const [exitCode, setExitCode] = useState<number | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
+  /** 终端里点了的链接，等用户在说明框里决定。 */
+  const [linkUrl, setLinkUrl] = useState<string | undefined>(undefined);
   const [stopped, setStopped] = useState(
     () => cliLaunch !== undefined && cliLaunch.autoStart === false,
   );
@@ -482,7 +486,20 @@ export function TerminalView({
         selectionBackground: colors.selectionBackground,
       },
       allowProposedApi: true,
+      // 终端里的超链接（OSC 8）点开先弹自己的说明框；xterm 默认的 confirm + 空白窗口会被安全基线拦掉。
+      linkHandler: {
+        activate: (event, uri) => {
+          event.preventDefault();
+          setLinkUrl(uri);
+        },
+        allowNonHttpProtocols: true,
+      },
     });
+    // 字宽按 Unicode 11 算（emoji 占两格），和 Claude Code / Codex 自己算的一致。
+    // 用 xterm 默认的 Unicode 6 时 ✅🎉 这类只算一格，CLI 往回挪光标重画输入框会挪错行，
+    // 输出里 emoji 越攒越多，输入框就越画越偏。
+    term.loadAddon(new Unicode11Addon());
+    term.unicode.activeVersion = "11";
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
@@ -722,6 +739,13 @@ export function TerminalView({
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col bg-surface-sunken", className)}>
       <div ref={hostRef} className="min-h-0 flex-1 p-1" data-testid="terminal-host" />
+      <TerminalLinkDialog
+        url={linkUrl}
+        onClose={() => {
+          setLinkUrl(undefined);
+          termRef.current?.focus();
+        }}
+      />
       {error !== undefined ? (
         <div className="absolute inset-x-0 bottom-0 border-t border-danger-border bg-danger-surface px-3 py-2 text-xs text-danger-text">
           {error}

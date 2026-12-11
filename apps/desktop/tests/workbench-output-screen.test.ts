@@ -27,6 +27,15 @@ describe("屏幕模式", () => {
     expect(await renderTerminalText(raw, { cols: 20, rows: 10 }, 2)).toBe("二\n三");
   });
 
+  it("emoji 按 Unicode 11 占两格，折行和界面上的终端、CLI 自己算的一致", async () => {
+    // 20 列：10 个 ✅ 正好一行，11 个折成两行（Unicode 6 只算一格，会挤在一行里）。
+    const ten = "✅".repeat(10);
+    expect(await renderTerminalText(ten, { cols: 20, rows: 5 }, 10, { keepRows: true })).toBe(ten);
+    expect(
+      await renderTerminalText(`${ten}✅`, { cols: 20, rows: 5 }, 10, { keepRows: true }),
+    ).toBe(`${ten}\n✅`);
+  });
+
   it("行数夹紧", () => {
     expect(clampReadScreenLines(undefined)).toBe(READ_SCREEN_DEFAULT_LINES);
     expect(clampReadScreenLines(0)).toBe(READ_SCREEN_DEFAULT_LINES);

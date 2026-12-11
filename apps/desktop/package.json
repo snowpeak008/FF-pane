@@ -22,6 +22,7 @@
     "@ff-pane/shared": "workspace:*",
     "@ff-pane/storage": "workspace:*",
     "@lydell/node-pty": "1.2.0-beta.15",
+    "@xterm/addon-unicode11": "^0.9.0",
     "@xterm/headless": "^6.0.0",
     "better-sqlite3": "^13.0.3",
     "i18next": "^26.4.0",
