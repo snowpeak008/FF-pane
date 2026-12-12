@@ -12,7 +12,7 @@ import { readRecentClosedIn, TASK_BOARD_DONE_LIMIT, toItem } from "../workbench/
 import { parseActiveLedger } from "../workbench/task-ledger-store";
 import { readThreadIndexTailAt } from "../workbench/thread-store";
 import type { AuditEntry } from "./audit";
-import { listRecordsFolders } from "./records-store";
+import { listOwnerNotes, listRecordsFolders } from "./records-store";
 
 const THREADS_SHOWN = 80;
 const OPS_SHOWN = 80;
@@ -79,6 +79,7 @@ export async function readRemoteRecords(
       ...(deviceId !== undefined ? { deviceId } : {}),
       ...(folder.info !== undefined ? { lastSyncAt: folder.info.lastSyncAt } : {}),
       tasks: await readTasks(folder.root),
+      notes: (await listOwnerNotes(folder.root)).slice(-50).reverse(),
       threads,
       ops,
     });

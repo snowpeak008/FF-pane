@@ -332,6 +332,20 @@ export type RemoteRequest =
       readonly caller: RemoteCaller;
     }
   | {
+      /** B 的主人还没送到的留言（§6.4）。 */
+      readonly op: "records.notes";
+      readonly projectId: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** A 把这些留言送到管理者那里了。 */
+      readonly op: "records.notes-ack";
+      readonly projectId: string;
+      readonly ids: readonly string[];
+      readonly caller: RemoteCaller;
+      readonly msgId?: string;
+    }
+  | {
       /** 按编号查一条消息执行了没有（§7.2）。 */
       readonly op: "msg.status";
       readonly projectId: string;
@@ -377,6 +391,8 @@ export const OP_FEATURE: Readonly<Record<Exclude<RemoteOp, "hello">, string>> = 
   "records.append": "records.sync",
   "records.state": "records.sync",
   "records.done": "records.sync",
+  "records.notes": "records.sync",
+  "records.notes-ack": "records.sync",
   "session.read": "session.read",
   "fs.read": "fs",
   "fs.write": "fs",
@@ -480,6 +496,7 @@ export const MUTATING_OPS: ReadonlySet<RemoteOp> = new Set([
   "fs.write",
   "records.put",
   "records.append",
+  "records.notes-ack",
 ]);
 
 /** 管理记录同步的操作（不是执行者的操作，不受档位和暂停管）。 */
@@ -620,7 +637,16 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
     }
     case "records.state":
     case "records.done":
+    case "records.notes":
       return { ok: true, request: { op, projectId, caller } };
+    case "records.notes-ack": {
+      const ids = Array.isArray(raw["ids"])
+        ? raw["ids"]
+            .slice(0, 200)
+            .filter((id): id is string => typeof id === "string" && /^[A-Za-z0-9-]{1,64}$/.test(id))
+        : [];
+      return { ok: true, request: { op, projectId, ids, caller, ...msgIdOf(raw) } };
+    }
     case "msg.status": {
       const id = msgIdOf(raw).msgId;
       if (id === undefined) {

@@ -7,6 +7,8 @@
  * - 记着「B 上已经有什么」（每台设备、每个项目一份清单，存在 A 的数据目录里）。每次重新连上先问 B
  *   有哪些、各多大，B 上丢了或对不上的重送。
  * - 断着的时候不送，连上后按清单补齐；每块都走消息确认（同一个编号只执行一次，不会追加两遍）。
+ * - 顺便取 B 的主人留言（§6.4），送到这个项目的管理者那里，再告诉 B 送到了。
+ *   记着送过哪些（告诉 B 的那一下丢了，B 下次还会给，不能送两遍）。
  */
 
 import { createHash } from "node:crypto";
@@ -32,6 +34,8 @@ export interface RecordsSyncTarget {
   readonly projectRoot: string;
   /** B 那边的项目。 */
   readonly remoteProjectId: string;
+  /** B 的名字（留言写「远程电脑 xxx 的主人」）。 */
+  readonly deviceName: string;
 }
 
 export interface RecordsSyncDeps {
@@ -44,6 +48,12 @@ export interface RecordsSyncDeps {
   readonly manifestDir: string;
   readonly now: () => number;
   readonly log?: (message: string) => void;
+  /** 把 B 的主人留言送给 A 这个项目的管理者；送不到（比如没有管理者窗口）回 false，下次再送。 */
+  readonly deliverNote?: (input: {
+    readonly projectId: string;
+    readonly text: string;
+    readonly deviceName: string;
+  }) => Promise<boolean>;
 }
 
 interface ManifestEntry {
@@ -172,6 +182,9 @@ export class RecordsSyncer {
           continue;
         }
         sent += await this.syncTarget(target, budget - sent);
+        if ((this.offlineUntil.get(target.deviceId) ?? 0) <= this.deps.now()) {
+          await this.pullNotes(target);
+        }
       }
     } catch (error) {
       this.deps.log?.(
@@ -213,6 +226,61 @@ export class RecordsSyncer {
   private async saveManifest(target: RecordsSyncTarget, manifest: Manifest): Promise<void> {
     await mkdir(this.deps.manifestDir, { recursive: true });
     await writeTextAtomic(this.manifestFile(target), `${JSON.stringify(manifest)}\n`);
+  }
+
+  private notesFile(target: RecordsSyncTarget): string {
+    return this.manifestFile(target).replace(/\.json$/, ".notes.json");
+  }
+
+  /** 取 B 的主人留言，送到管理者那里，再告诉 B 送到了（§6.4）。 */
+  private async pullNotes(target: RecordsSyncTarget): Promise<void> {
+    const deliver = this.deps.deliverNote;
+    if (deliver === undefined) {
+      return;
+    }
+    const projectId = target.remoteProjectId;
+    const response = await this.send(target, { op: "records.notes", projectId, caller: CALLER });
+    if (response === undefined || !response.ok || !Array.isArray(response["ownerNotes"])) {
+      return;
+    }
+    const notes = (response["ownerNotes"] as unknown[]).filter(
+      (n): n is { id: string; text: string } =>
+        typeof n === "object" &&
+        n !== null &&
+        typeof (n as { id?: unknown }).id === "string" &&
+        typeof (n as { text?: unknown }).text === "string",
+    );
+    if (notes.length === 0) {
+      return;
+    }
+    let delivered: string[] = [];
+    try {
+      delivered = JSON.parse(await readFile(this.notesFile(target), "utf8")) as string[];
+    } catch {
+      delivered = [];
+    }
+    const done = new Set(delivered);
+    const ack: string[] = [];
+    for (const note of notes) {
+      if (!done.has(note.id)) {
+        const ok = await deliver({
+          projectId: target.projectId,
+          text: note.text,
+          deviceName: target.deviceName,
+        }).catch(() => false);
+        if (!ok) {
+          continue;
+        }
+        done.add(note.id);
+        delivered = [...delivered, note.id].slice(-500);
+        await mkdir(this.deps.manifestDir, { recursive: true });
+        await writeTextAtomic(this.notesFile(target), `${JSON.stringify(delivered)}\n`);
+      }
+      ack.push(note.id);
+    }
+    if (ack.length > 0) {
+      await this.send(target, { op: "records.notes-ack", projectId, ids: ack, caller: CALLER });
+    }
   }
 
   /** 发一个请求；对方离线就记下，过一会再试。回 undefined 表示这一轮先不送了。 */

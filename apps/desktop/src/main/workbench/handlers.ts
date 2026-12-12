@@ -291,6 +291,16 @@ export interface WorkbenchCliLayer {
       readonly outputTail?: string;
     },
   ) => void;
+  /**
+   * 远程开发时 B 的主人留言（docs/远程多平台与联机方式计划.md §6.4）：送进这个项目管理者的收件箱，
+   * 和用户本人发的消息一样处理。项目现在没有管理者窗口时回 ok: false（B 那边留着，下次再送）。
+   */
+  readonly deliverOwnerNote: (input: {
+    readonly projectId: string;
+    readonly text: string;
+    /** 留言的那台电脑的名字。 */
+    readonly deviceName: string;
+  }) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
   readonly dispose: () => Promise<void>;
 }
 
@@ -3352,6 +3362,76 @@ export async function createWorkbenchCliLayer(
     });
   };
 
+  /** 远程开发时 B 的主人留言送给这个项目的管理者（§6.4）。 */
+  const deliverOwnerNote = async (input: {
+    readonly projectId: string;
+    readonly text: string;
+    readonly deviceName: string;
+  }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> => {
+    // 找这个项目的现任管理者：有授权、不是候补的优先，其次任何一个管理者窗口。
+    let managerId: string | undefined;
+    let managerTitle = "";
+    for (const current of Object.values(await layouts.readAll())) {
+      if (current.projectId !== input.projectId) {
+        continue;
+      }
+      for (const [id, window] of Object.entries(current.windows)) {
+        const role = authRegistry.get(id)?.role ?? window.role;
+        if (role !== "manager") {
+          continue;
+        }
+        const current =
+          authRegistry.isManagerGranted(id) && authRegistry.get(id)?.standbyOf === undefined;
+        if (managerId === undefined || current) {
+          managerId = id;
+          managerTitle = window.title;
+        }
+        if (current) {
+          break;
+        }
+      }
+    }
+    if (managerId === undefined) {
+      return { ok: false, error: "这个项目现在没有管理者窗口" };
+    }
+    const projectRoot = await projectRootOf(input.projectId);
+    const date = new Date();
+    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const fromTitle = `远程电脑 ${input.deviceName} 的主人`;
+    const record: ThreadRecord = {
+      v: 1,
+      id: `m-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`,
+      ts: date.toISOString(),
+      projectId: input.projectId,
+      // 和用户本人发的消息一样处理（§6.4），名字写清楚是远程电脑的主人。
+      from: { windowId: USER_PARTY_ID, title: fromTitle, role: "none" },
+      to: { windowId: managerId, title: managerTitle, role: "manager" },
+      kind: "message",
+      text: `（${fromTitle}在远程开发记录里留言）\n${input.text}`,
+      threadFile: `${day}-${teamFileSlug("远程留言", managerId)}.md`,
+    };
+    await appendThreadRecord(projectRoot, record, date);
+    const deps = toolDeps();
+    const target = await deps.describe(managerId);
+    const body =
+      target !== undefined && hasInboxHook(target)
+        ? { id: record.id, delivery: "attached" as const }
+        : { id: record.id, delivery: "summary" as const, summary: record.text };
+    const to = managerId;
+    deps.remind(
+      to,
+      (count) =>
+        count <= 1
+          ? buildNewMessageReminder({ title: fromTitle, role: "none", kind: "message", body })
+          : buildCoalescedReminder(count, body),
+      USER_PARTY_ID,
+    );
+    const records = await readThreadIndex(projectRoot);
+    const cursor = await cursors.get(to);
+    deps.publishInbox({ windowId: to, unread: recordsAddressedTo(records, to, cursor).length });
+    return { ok: true };
+  };
+
   const toolDeps = (): WorkbenchToolDeps => ({
     outsidePrograms: outsideProgramsOf,
     outsideRunner,
@@ -4082,6 +4162,7 @@ export async function createWorkbenchCliLayer(
     modelEffort,
     rolePromptTemps,
     releaseConfigHub: disposeConfigHub,
+    deliverOwnerNote,
     handleCanvasImage: createCanvasImageHandler({
       projectRootOf,
       cacheDir: join(layout.rootDir, "cache", "canvas-thumbs"),

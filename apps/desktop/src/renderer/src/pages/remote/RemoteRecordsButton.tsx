@@ -31,6 +31,8 @@ export function RemoteRecordsButton({
   const [folderIndex, setFolderIndex] = useState(0);
   const [tab, setTab] = useState<Tab>("tasks");
   const [now, setNow] = useState(() => Date.now());
+  const [note, setNote] = useState("");
+  const [sending, setSending] = useState(false);
 
   const load = useCallback(async () => {
     const settled = await invokeQuery("remote:records-view", { projectId });
@@ -204,6 +206,63 @@ export function RemoteRecordsButton({
                       </ul>
                     )
                   ) : null}
+                </div>
+                {/* §6.4：B 的主人给那台电脑的管理者留言，对方下次同步时取走，和用户本人发的消息一样处理 */}
+                <div
+                  className="flex flex-col gap-1 border-t border-border pt-2"
+                  data-testid="remote-records-notes"
+                >
+                  <span className="text-xs font-medium text-fg">
+                    {t("remote.records.noteTitle", { device: folder.deviceName })}
+                  </span>
+                  <textarea
+                    className="min-h-16 rounded-md border border-border bg-surface px-2 py-1 text-sm text-fg"
+                    value={note}
+                    maxLength={4000}
+                    placeholder={t("remote.records.notePlaceholder")}
+                    data-testid="remote-records-note-input"
+                    onChange={(event) => setNote(event.target.value)}
+                  />
+                  <div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={note.trim() === "" || sending}
+                      data-testid="remote-records-note-send"
+                      onClick={() => {
+                        setSending(true);
+                        void invokeQuery("remote:records-note", {
+                          projectId,
+                          folder: folder.folder,
+                          text: note,
+                        }).then((settled) => {
+                          setSending(false);
+                          if (settled.status === "success" && settled.data.ok) {
+                            setNote("");
+                            void load();
+                          }
+                        });
+                      }}
+                    >
+                      {t("remote.records.noteSend")}
+                    </Button>
+                  </div>
+                  {folder.notes.map((n) => (
+                    <p
+                      key={n.id}
+                      className="text-xs text-fg-muted"
+                      data-testid="remote-records-note"
+                      data-delivered={n.delivered ? "true" : "false"}
+                    >
+                      {new Date(n.at).toLocaleString()} ·{" "}
+                      {n.delivered
+                        ? t("remote.records.noteDelivered")
+                        : t("remote.records.notePending")}
+                      {" · "}
+                      {n.text}
+                    </p>
+                  ))}
                 </div>
               </>
             ) : null}

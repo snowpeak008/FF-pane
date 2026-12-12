@@ -67,10 +67,7 @@ export interface HostHandlerDeps {
   readonly records?: (
     peer: PairedPeer,
     project: SharedProject,
-    request: Extract<
-      RemoteRequest,
-      { op: "records.put" | "records.append" | "records.state" | "records.done" }
-    >,
+    request: Extract<RemoteRequest, { op: `records.${string}` }>,
   ) => Promise<RemoteResponse>;
   /** A 那边的人点了「重新连接」：清掉「主人断开了」（§4.4）。 */
   readonly clearDisconnected?: (deviceId: string) => Promise<void>;
@@ -199,7 +196,9 @@ export function createHostHandler(deps: HostHandlerDeps) {
       request.op === "records.put" ||
       request.op === "records.append" ||
       request.op === "records.state" ||
-      request.op === "records.done"
+      request.op === "records.done" ||
+      request.op === "records.notes" ||
+      request.op === "records.notes-ack"
     ) {
       const records = deps.records;
       if (records === undefined) {

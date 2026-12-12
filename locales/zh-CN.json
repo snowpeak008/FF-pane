@@ -1977,7 +1977,12 @@
       },
       "noTasks": "还没有任务。",
       "noThreads": "还没有消息。",
-      "noOps": "这台电脑还没在本机这个项目上操作过。"
+      "noOps": "这台电脑还没在本机这个项目上操作过。",
+      "noteTitle": "给 {{device}} 的管理者留言",
+      "notePlaceholder": "比如：先别动 Unity 的存档目录。对方下次同步时会送到管理者那里，和用户本人发的消息一样处理。",
+      "noteSend": "留言",
+      "notePending": "等送到",
+      "noteDelivered": "已送到"
     }
   }
 }

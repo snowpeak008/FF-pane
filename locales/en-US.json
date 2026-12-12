@@ -1977,7 +1977,12 @@
       },
       "noTasks": "No tasks yet.",
       "noThreads": "No messages yet.",
-      "noOps": "That computer hasn't done anything in this project here yet."
+      "noOps": "That computer hasn't done anything in this project here yet.",
+      "noteTitle": "Message to the manager on {{device}}",
+      "notePlaceholder": "For example: don't touch the Unity save folder yet. It reaches the manager on their next sync and is treated like a message from the user.",
+      "noteSend": "Send",
+      "notePending": "Waiting to be delivered",
+      "noteDelivered": "Delivered"
     }
   }
 }

@@ -93,7 +93,10 @@ import {
   type RemoteResponse,
 } from "./protocol";
 import {
+  ackOwnerNotes,
+  addOwnerNote,
   appendRecords,
+  listOwnerNotes,
   markRecordsSynced,
   putRecordsChunk,
   type RecordsResult,
@@ -221,6 +224,25 @@ export class RemoteService {
   private readonly pollFrom = new Map<string, number>();
   private readonly lastOnline = new Map<string, number>();
   private readonly lastState = new Map<string, string>();
+  /** A 端：B 的主人留言送到管理者那里（工作台起来以后接上，§6.4）。 */
+  private ownerNoteDelivery:
+    | ((input: {
+        readonly projectId: string;
+        readonly text: string;
+        readonly deviceName: string;
+      }) => Promise<{ readonly ok: boolean }>)
+    | undefined;
+
+  setOwnerNoteDelivery(
+    deliver: (input: {
+      readonly projectId: string;
+      readonly text: string;
+      readonly deviceName: string;
+    }) => Promise<{ readonly ok: boolean }>,
+  ): void {
+    this.ownerNoteDelivery = deliver;
+  }
+
   /** A 端：把管理记录同步到 B（§6），每 5 秒一轮。 */
   private readonly recordsSyncer: RecordsSyncer;
   private recordsTimer: NodeJS.Timeout | undefined;
@@ -253,6 +275,14 @@ export class RemoteService {
       manifestDir: join(options.globalRoot, "remote", "records-sync"),
       now: this.now,
       log: this.log,
+      deliverNote: async (input) => {
+        const deliver = this.ownerNoteDelivery;
+        if (deliver === undefined) {
+          return false;
+        }
+        const result = await deliver(input);
+        return result.ok;
+      },
     });
     this.pool = new RemoteDevicePool({
       identity: () => {
@@ -494,6 +524,7 @@ export class RemoteService {
       return [];
     }
     const roots = new Map((await this.options.listProjects()).map((p) => [p.id, p.rootPath]));
+    const names = new Map(config.devices.map((d) => [d.deviceId, d.name]));
     return config.workspaces.flatMap((w) => {
       const projectRoot = roots.get(w.projectId);
       return projectRoot === undefined
@@ -504,6 +535,7 @@ export class RemoteService {
               projectId: w.projectId,
               projectRoot,
               remoteProjectId: w.remoteProjectId,
+              deviceName: names.get(w.deviceId) ?? w.deviceId,
             },
           ];
     });
@@ -519,14 +551,21 @@ export class RemoteService {
     return readRemoteRecords(project.rootPath, projectId, audit);
   }
 
+  /** B 端：B 的主人在「远程开发记录」里给那台 A 的管理者留言（§6.4）。A 下次同步时取走。 */
+  async addRecordsNote(projectId: string, folder: string, text: string): Promise<void> {
+    const project = (await this.options.listProjects()).find((p) => p.id === projectId);
+    if (project === undefined || !/^[^\\/:*?"<>|]+$/.test(folder) || folder.includes("..")) {
+      throw new Error("没有这个项目或这份记录");
+    }
+    await addOwnerNote(recordsRoot(project.rootPath, folder), text, this.now());
+    this.options.onChanged?.();
+  }
+
   /** B 端：收 A 同步来的管理记录（§6）。 */
   private async receiveRecords(
     peer: PairedPeer,
     project: { readonly rootPath: string },
-    request: Extract<
-      RemoteRequest,
-      { op: "records.put" | "records.append" | "records.state" | "records.done" }
-    >,
+    request: Extract<RemoteRequest, { op: `records.${string}` }>,
   ): Promise<RemoteResponse> {
     const root = recordsRoot(project.rootPath, recordsFolderName(peer.name, peer.deviceId));
     const answer = (result: RecordsResult): RemoteResponse =>
@@ -573,6 +612,17 @@ export class RemoteService {
             data: Buffer.from(request.dataBase64, "base64"),
           }),
         );
+      case "records.notes":
+        return {
+          ok: true,
+          ownerNotes: (await listOwnerNotes(root))
+            .filter((note) => !note.delivered)
+            .map((note) => ({ id: note.id, at: note.at, text: note.text })),
+        };
+      case "records.notes-ack":
+        await ackOwnerNotes(root, request.ids, this.now());
+        this.options.onChanged?.();
+        return { ok: true };
     }
   }
 

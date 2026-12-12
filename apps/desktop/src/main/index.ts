@@ -479,6 +479,11 @@ async function bootstrap(): Promise<void> {
       ...(sharedMemoryIndex !== undefined ? { memoryIndex: sharedMemoryIndex } : {}),
     });
     registerInvokeHandlers(ipcMain, workbenchCliLayer.handlers);
+    // 远程开发时 B 的主人留言送到这个项目的管理者那里（docs/远程多平台与联机方式计划.md §6.4）
+    if (remoteService !== undefined) {
+      const layer = workbenchCliLayer;
+      remoteService.setOwnerNoteDelivery((input) => layer.deliverOwnerNote(input));
+    }
     const canvasImages = workbenchCliLayer.handleCanvasImage;
     protocol.handle(CANVAS_IMAGE_SCHEME, (request) => canvasImages(request));
 

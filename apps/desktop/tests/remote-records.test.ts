@@ -19,8 +19,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RemoteRequest, RemoteResponse } from "../src/main/remote/protocol";
 import {
+  ackOwnerNotes,
+  addOwnerNote,
   appendRecords,
   cleanRecordsPath,
+  listOwnerNotes,
   listRecordsFolders,
   markRecordsSynced,
   putRecordsChunk,
@@ -160,6 +163,9 @@ function setup() {
   const requests: RemoteRequest[] = [];
   let online = true;
   let now = 1000;
+  let managerOnline = true;
+  let dropAck = false;
+  const delivered: { projectId: string; text: string; deviceName: string }[] = [];
   const request = async (_deviceId: string, r: RemoteRequest): Promise<RemoteResponse> => {
     requests.push(r);
     if (!online) {
@@ -189,16 +195,41 @@ function setup() {
         });
         return result.ok ? { ok: true } : { ok: false, code: "mismatch", error: result.error };
       }
+      case "records.notes":
+        return {
+          ok: true,
+          ownerNotes: (await listOwnerNotes(store)).filter((n) => !n.delivered),
+        };
+      case "records.notes-ack":
+        if (dropAck) {
+          // 假装 B 收到前断了：这一下没记上
+          return { ok: false, code: "transport", error: "断了" };
+        }
+        await ackOwnerNotes(store, r.ids, now);
+        return { ok: true };
       default:
         return { ok: false, code: "bad-request", error: "?" };
     }
   };
   const syncer = new RecordsSyncer({
     targets: async () => [
-      { deviceId: "B", projectId: "a1", projectRoot: aRoot, remoteProjectId: "b1" },
+      {
+        deviceId: "B",
+        projectId: "a1",
+        projectRoot: aRoot,
+        remoteProjectId: "b1",
+        deviceName: "B 电脑",
+      },
     ],
     canSync: () => true,
     request,
+    deliverNote: async (input) => {
+      if (!managerOnline) {
+        return false;
+      }
+      delivered.push(input);
+      return true;
+    },
     manifestDir: join(tempDir(), "manifests"),
     now: () => now,
   });
@@ -213,6 +244,13 @@ function setup() {
     },
     advance: (ms: number) => {
       now += ms;
+    },
+    delivered,
+    setManagerOnline: (value: boolean) => {
+      managerOnline = value;
+    },
+    setDropAck: (value: boolean) => {
+      dropAck = value;
     },
   };
 }
@@ -248,7 +286,8 @@ describe("A 把管理记录同步到 B", () => {
 
     s.requests.length = 0;
     await s.syncer.tick();
-    expect(s.requests).toEqual([]);
+    // 没变的不送（每轮只问一下 B 有没有主人的留言）
+    expect(s.requests.map((r) => r.op)).toEqual(["records.notes"]);
   });
 
   it("每轮有上限：大文件分几轮送完", async () => {
@@ -326,5 +365,31 @@ describe("A 把管理记录同步到 B", () => {
       threads: [{ from: "管理者", to: "执行者 1", text: "先做海面" }],
     });
     expect((await listRecordsFolders(s.bRoot)).map((f) => f.folder)).toEqual(["A-aaaaaaaa"]);
+  });
+});
+
+describe("B 的主人留言（§6.4）", () => {
+  it("A 同步时取走、送到管理者那里、告诉 B 送到了；没有管理者时留着下次送；告诉 B 的那一下丢了也不送两遍", async () => {
+    const s = setup();
+    await addOwnerNote(s.store, "  先别动 Unity 的存档目录  ", 500);
+    // A 这边没有管理者窗口：送不到，B 上还留着
+    s.setManagerOnline(false);
+    await s.syncer.tick();
+    expect(s.delivered).toEqual([]);
+    expect((await listOwnerNotes(s.store))[0]).toMatchObject({ delivered: false });
+    // 有管理者了，但告诉 B 的那一下丢了
+    s.setManagerOnline(true);
+    s.setDropAck(true);
+    await s.syncer.tick();
+    expect(s.delivered).toEqual([
+      { projectId: "a1", text: "先别动 Unity 的存档目录", deviceName: "B 电脑" },
+    ]);
+    // 网好了：B 还会给这条，A 记得送过，不再送，只告诉 B
+    s.setDropAck(false);
+    s.advance(31_000);
+    await s.syncer.tick();
+    expect(s.delivered).toHaveLength(1);
+    expect((await listOwnerNotes(s.store))[0]).toMatchObject({ delivered: true });
+    await expect(addOwnerNote(s.store, "   ", 1)).rejects.toThrow("留言不能空");
   });
 });

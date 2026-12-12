@@ -742,6 +742,13 @@ export interface RemoteRecordsFolderView {
   /** 最后一次同步（B 的时间）；还没同步完过一轮就没有。 */
   readonly lastSyncAt?: number;
   readonly tasks: readonly TaskBoardItem[];
+  /** B 的主人给这台 A 的管理者的留言（§6.4），新的在前；delivered 是 A 已经送到了。 */
+  readonly notes: readonly {
+    readonly id: string;
+    readonly at: number;
+    readonly text: string;
+    readonly delivered: boolean;
+  }[];
   /** 管理者和执行者的消息、汇报，新的在前。 */
   readonly threads: readonly {
     readonly id: string;
@@ -2452,6 +2459,11 @@ export interface IpcInvokeContracts {
     request: { readonly projectId: string };
     response: RemoteRecordsView;
   };
+  /** B 端：B 的主人给那台 A 的管理者留言（§6.4）。 */
+  "remote:records-note": {
+    request: { readonly projectId: string; readonly folder: string; readonly text: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
   /** 对方的主人断开后，这边的人点「重新连接」（§4.4，不用码）。 */
   "remote:device-reconnect": {
     request: { readonly deviceId: string };
@@ -2851,6 +2863,7 @@ export const INVOKE_CHANNELS = [
   "remote:device-remove",
   "remote:device-reconnect",
   "remote:records-view",
+  "remote:records-note",
   "remote:workspace-add",
   "remote:workspace-remove",
   "remote:audit-list",

@@ -288,3 +288,84 @@ export async function listRecordsFolders(
   }
   return out;
 }
+
+// ---------- B 主人留言（§6.4）：存在 B 上这台 A 的记录目录里，A 同步时取走、送到管理者那里 ----------
+
+export interface OwnerNote {
+  readonly id: string;
+  readonly at: number;
+  readonly text: string;
+  /** A 已经送到管理者那里了。 */
+  readonly delivered: boolean;
+}
+
+export const OWNER_NOTE_MAX_CHARS = 4000;
+
+function notesFile(root: string): string {
+  return join(root, "notes.jsonl");
+}
+
+/** 读留言：每条留言一行，送到了另记一行 ack。 */
+export async function listOwnerNotes(root: string): Promise<readonly OwnerNote[]> {
+  let text = "";
+  try {
+    text = await readFile(notesFile(root), "utf8");
+  } catch {
+    return [];
+  }
+  const notes = new Map<string, { id: string; at: number; text: string; delivered: boolean }>();
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim() === "") {
+      continue;
+    }
+    try {
+      const raw = JSON.parse(line) as { id?: unknown; at?: unknown; text?: unknown; ack?: unknown };
+      if (typeof raw.ack === "string") {
+        const note = notes.get(raw.ack);
+        if (note !== undefined) {
+          note.delivered = true;
+        }
+      } else if (
+        typeof raw.id === "string" &&
+        typeof raw.at === "number" &&
+        typeof raw.text === "string"
+      ) {
+        notes.set(raw.id, { id: raw.id, at: raw.at, text: raw.text, delivered: false });
+      }
+    } catch {
+      // 坏行跳过
+    }
+  }
+  return [...notes.values()];
+}
+
+/** B 的主人留一条言。 */
+export async function addOwnerNote(root: string, text: string, now: number): Promise<OwnerNote> {
+  const clean = text.trim().slice(0, OWNER_NOTE_MAX_CHARS);
+  if (clean === "") {
+    throw new Error("留言不能空");
+  }
+  const note = {
+    id: `n-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    at: now,
+    text: clean,
+  };
+  await mkdir(root, { recursive: true });
+  await appendFile(notesFile(root), `${JSON.stringify(note)}\n`, "utf8");
+  return { ...note, delivered: false };
+}
+
+/** A 送到了：记下来，以后不再给 A。 */
+export async function ackOwnerNotes(
+  root: string,
+  ids: readonly string[],
+  now: number,
+): Promise<void> {
+  const known = new Set((await listOwnerNotes(root)).filter((n) => !n.delivered).map((n) => n.id));
+  const lines = ids
+    .filter((id) => known.has(id))
+    .map((id) => `${JSON.stringify({ ack: id, at: now })}\n`);
+  if (lines.length > 0) {
+    await appendFile(notesFile(root), lines.join(""), "utf8");
+  }
+}
