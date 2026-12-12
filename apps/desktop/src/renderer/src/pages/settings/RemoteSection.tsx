@@ -455,20 +455,29 @@ function ThisDevicePanel(): ReactElement {
           ) : (
             <div className="flex flex-wrap items-center gap-3">
               {view.shares.map((share) => (
-                <label key={share.projectId} className="flex items-center gap-1 text-xs text-fg">
+                <label
+                  key={share.projectId}
+                  className={cn(
+                    "flex items-center gap-1 text-xs",
+                    share.givenTo !== undefined ? "text-fg-subtle" : "text-fg",
+                  )}
+                >
                   <input
-                    type="checkbox"
+                    type="radio"
+                    name="remote-pairing-pick"
                     data-testid={`remote-pairing-pick-${share.projectId}`}
+                    disabled={share.givenTo !== undefined}
                     checked={pairPick.includes(share.projectId)}
-                    onChange={(e) =>
-                      setPairPick((prev) =>
-                        e.target.checked
-                          ? [...prev, share.projectId]
-                          : prev.filter((id) => id !== share.projectId),
-                      )
-                    }
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setPairPick([share.projectId]);
+                      }
+                    }}
                   />
                   {share.projectName}
+                  {share.givenTo !== undefined
+                    ? t("remote.pairing.givenTo", { name: share.givenTo.name })
+                    : ""}
                 </label>
               ))}
               <Button
@@ -559,9 +568,21 @@ function ThisDevicePanel(): ReactElement {
             <div className="flex flex-wrap items-center gap-3">
               <span className="text-2xs text-fg-subtle">{t("remote.peers.projects")}</span>
               {view.shares.map((share) => (
-                <label key={share.projectId} className="flex items-center gap-1 text-xs text-fg">
+                <label
+                  key={share.projectId}
+                  className="flex items-center gap-1 text-xs text-fg"
+                  title={
+                    share.givenTo !== undefined && share.givenTo.deviceId !== peer.deviceId
+                      ? t("remote.peers.givenToOther", { name: share.givenTo.name })
+                      : undefined
+                  }
+                >
                   <input
                     type="checkbox"
+                    data-testid={`remote-peer-${peer.deviceId}-project-${share.projectId}`}
+                    disabled={
+                      share.givenTo !== undefined && share.givenTo.deviceId !== peer.deviceId
+                    }
                     checked={peer.projectIds.includes(share.projectId)}
                     onChange={(e) => {
                       const projectIds = e.target.checked
@@ -1019,15 +1040,33 @@ function MyDevicesPanel(): ReactElement {
               )}
             </p>
           ) : null}
-          {device.shares?.map((share) => (
-            <ShareMount
-              key={share.projectId}
-              device={device}
-              share={share}
-              projects={projects}
-              onDone={setView}
-            />
-          ))}
+          {device.shares?.map((share) => {
+            const mounted = view.workspaces.find(
+              (w) => w.deviceId === device.deviceId && w.remoteProjectId === share.projectId,
+            );
+            return mounted !== undefined ? (
+              <p
+                key={share.projectId}
+                className="pl-3 text-xs text-fg-muted"
+                data-testid={`remote-device-share-${share.projectId}-mounted`}
+              >
+                {t("remote.workspaces.mountedTo", {
+                  remote: share.name,
+                  project: mounted.projectName,
+                })}
+              </p>
+            ) : (
+              <ShareMount
+                key={share.projectId}
+                device={device}
+                share={share}
+                projects={projects.filter(
+                  (p) => !view.workspaces.some((w) => w.projectId === String(p.id)),
+                )}
+                onDone={setView}
+              />
+            );
+          })}
           {device.shares !== undefined && device.shares.length === 0 ? (
             <p className="pl-3 text-2xs text-fg-muted">{t("remote.devices.noShares")}</p>
           ) : null}

@@ -1814,8 +1814,9 @@
       "create": "Create pairing code",
       "cancel": "Cancel",
       "status": "New code in {{seconds}} s. Ask the other side to check this computer's fingerprint starts with {{fp}}.",
-      "hint": "Tick the projects to give this time, create a code and tell it to the other side. The code changes every 30 seconds and the previous one still works; it is used up once a computer pairs. 5 wrong tries from one source block it for 10 minutes. Pairing closes itself after 10 minutes.",
-      "paused": "Someone keeps trying pairing codes; paused for {{seconds}} s."
+      "hint": "Pick one project to give this time (project to project, one to one; a project already given to another computer can't be picked), create a code and tell it to the other side. The code changes every 30 seconds and the previous one still works; it is used up once a computer pairs. 5 wrong tries from one source block it for 10 minutes. Pairing closes itself after 10 minutes.",
+      "paused": "Someone keeps trying pairing codes; paused for {{seconds}} s.",
+      "givenTo": " (given to {{name}})"
     },
     "featureSep": ", ",
     "peers": {
@@ -1829,7 +1830,8 @@
       "projects": "Can use:",
       "removeTitle": "Remove this computer?",
       "removeBody": "It is disconnected at once and cannot connect again unless it pairs again.",
-      "missingRequired": "The remote features on the two computers differ too much ({{features}} missing or version mismatch). Update FF-pane on that computer; until then it can't operate on this one."
+      "missingRequired": "The remote features on the two computers differ too much ({{features}} missing or version mismatch). Update FF-pane on that computer; until then it can't operate on this one.",
+      "givenToOther": "This project is already given to {{name}} (one computer per project)"
     },
     "devices": {
       "title": "My devices",
@@ -1872,7 +1874,8 @@
       "label": "Workspace name",
       "mount": "Mount",
       "line": "Local \"{{project}}\" → \"{{remote}}\" on {{device}}",
-      "remove": "Remove"
+      "remove": "Remove",
+      "mountedTo": "{{remote}} is connected to this computer's \"{{project}}\" (one remote project per project)"
     },
     "audit": {
       "title": "Remote activity",

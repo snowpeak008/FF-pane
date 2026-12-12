@@ -3,6 +3,8 @@
  *
  * - 我连的设备：B 的设备 ID、名字、主机钥匙和指纹、地址；
  * - 远程工作区：A 的某个项目挂上「某台设备的某个开放项目」，带一个短名字给 AI 和人叫。
+ *   七-1 起永远一对一（docs/远程多平台与联机方式计划.md §3）：一个 A 项目只连一个远程项目，
+ *   一个远程项目也只连一个 A 项目。旧配置里一个项目挂了好几个的，读的时候只留第一个。
  */
 
 import { randomUUID } from "node:crypto";
@@ -138,10 +140,29 @@ export function parseClientConfig(text: string | undefined): ClientConfig {
           .map(parseWorkspace)
           .filter((w): w is RemoteWorkspace => w !== undefined && deviceIds.has(w.deviceId))
       : [];
-    return { v: 1, devices, workspaces };
+    return { v: 1, devices, workspaces: oneToOneWorkspaces(workspaces) };
   } catch {
     return EMPTY_CLIENT_CONFIG;
   }
+}
+
+/** 一对一：每个 A 项目、每个远程项目（设备 + 对方项目）都只留第一个。 */
+export function oneToOneWorkspaces(
+  workspaces: readonly RemoteWorkspace[],
+): readonly RemoteWorkspace[] {
+  const projects = new Set<string>();
+  const remotes = new Set<string>();
+  const out: RemoteWorkspace[] = [];
+  for (const w of workspaces) {
+    const remote = `${w.deviceId}|${w.remoteProjectId}`;
+    if (projects.has(w.projectId) || remotes.has(remote)) {
+      continue;
+    }
+    projects.add(w.projectId);
+    remotes.add(remote);
+    out.push(w);
+  }
+  return out;
 }
 
 /** 登记（或更新）一台设备。同一台换了地址就更新地址；钥匙变了由调用方先确认过。 */
@@ -221,16 +242,23 @@ export function addWorkspace(
   if (!config.devices.some((d) => d.deviceId === input.deviceId)) {
     return { ok: false, error: "没有这台设备" };
   }
-  const sameProject = config.workspaces.filter((w) => w.projectId === input.projectId);
-  if (sameProject.some((w) => w.label.toLowerCase() === label.toLowerCase())) {
-    return { ok: false, error: `这个项目里已经有叫「${label}」的工作区` };
+  const sameRemote = config.workspaces.find(
+    (w) => w.deviceId === input.deviceId && w.remoteProjectId === input.remoteProjectId,
+  );
+  if (sameRemote !== undefined) {
+    return {
+      ok: false,
+      error:
+        sameRemote.projectId === input.projectId
+          ? "这个远程项目已经连在这个项目上了"
+          : "这个远程项目已经连在本机另一个项目上了：一个远程项目只能连一个项目，先把那边的断开",
+    };
   }
-  if (
-    sameProject.some(
-      (w) => w.deviceId === input.deviceId && w.remoteProjectId === input.remoteProjectId,
-    )
-  ) {
-    return { ok: false, error: "这个远程项目已经挂在这个项目上了" };
+  if (config.workspaces.some((w) => w.projectId === input.projectId)) {
+    return {
+      ok: false,
+      error: "这个项目已经连着一个远程项目了：一个项目只能连一个远程项目，先把原来的断开",
+    };
   }
   const workspace: RemoteWorkspace = {
     id: makeId(),

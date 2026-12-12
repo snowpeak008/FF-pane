@@ -4,6 +4,8 @@
  * - 允许连接开关、端口；
  * - 开放项目：B 的主人允许别的电脑连的本机项目，每个带最高权限档和命令行；
  * - 已配对的电脑：配对成功的 A，带公钥和能用哪些开放项目。
+ *   七-1 起项目通道一对一（docs/远程多平台与联机方式计划.md §3）：一个开放项目只给一台电脑，
+ *   后给的那台拿走（界面上先拦住）；旧配置里给了好几台的，留给最近配对的那台。
  *
  * 这里只有纯函数和读写；监听、鉴权在 host-server.ts。
  */
@@ -142,11 +144,45 @@ export function parseHostConfig(text: string | undefined): HostConfig {
       enabled: raw["enabled"] === true,
       port: isValidPort(raw["port"]) ? raw["port"] : DEFAULT_REMOTE_PORT,
       shares: dedupeBy(shares, (s) => s.projectId),
-      peers: dedupeBy(peers, (p) => p.deviceId),
+      peers: oneProjectOnePeer(dedupeBy(peers, (p) => p.deviceId)),
     };
   } catch {
     return EMPTY_HOST_CONFIG;
   }
+}
+
+/** 一个开放项目只留给一台电脑：给了好几台的，留给最近配对的那台。 */
+function oneProjectOnePeer(peers: readonly PairedPeer[]): PairedPeer[] {
+  const owner = new Map<string, PairedPeer>();
+  for (const peer of peers) {
+    for (const projectId of peer.projectIds) {
+      const before = owner.get(projectId);
+      if (before === undefined || peer.pairedAt > before.pairedAt) {
+        owner.set(projectId, peer);
+      }
+    }
+  }
+  return peers.map((p) => ({
+    ...p,
+    projectIds: p.projectIds.filter((id) => owner.get(id) === p),
+  }));
+}
+
+/** 把这些项目从别的电脑那里拿走（一对一）。 */
+function takeFromOthers(
+  peers: readonly PairedPeer[],
+  deviceId: string,
+  projectIds: readonly string[],
+): PairedPeer[] {
+  const taken = new Set(projectIds);
+  return peers.map((p) =>
+    p.deviceId === deviceId ? p : { ...p, projectIds: p.projectIds.filter((id) => !taken.has(id)) },
+  );
+}
+
+/** 这个开放项目给了哪台电脑（一对一，最多一台）。 */
+export function projectOwner(config: HostConfig, projectId: string): PairedPeer | undefined {
+  return config.peers.find((p) => p.projectIds.includes(projectId));
 }
 
 function dedupeBy<T>(items: readonly T[], key: (item: T) => string): T[] {
@@ -203,7 +239,14 @@ export function withPeer(config: HostConfig, peer: PairedPeer): HostConfig {
   );
   return {
     ...config,
-    peers: [...config.peers.filter((p) => p.deviceId !== peer.deviceId), { ...peer, projectIds }],
+    peers: [
+      ...takeFromOthers(
+        config.peers.filter((p) => p.deviceId !== peer.deviceId),
+        peer.deviceId,
+        projectIds,
+      ),
+      { ...peer, projectIds },
+    ],
   };
 }
 
@@ -217,12 +260,11 @@ export function withPeerProjects(
   projectIds: readonly string[],
 ): HostConfig {
   const shared = new Set(config.shares.map((s) => s.projectId));
+  const chosen = [...new Set(projectIds)].filter((id) => shared.has(id));
   return {
     ...config,
-    peers: config.peers.map((p) =>
-      p.deviceId === deviceId
-        ? { ...p, projectIds: [...new Set(projectIds)].filter((id) => shared.has(id)) }
-        : p,
+    peers: takeFromOthers(config.peers, deviceId, chosen).map((p) =>
+      p.deviceId === deviceId ? { ...p, projectIds: chosen } : p,
     ),
   };
 }

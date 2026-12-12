@@ -18,6 +18,7 @@ import {
   EMPTY_HOST_CONFIG,
   parseHostConfig,
   peerShares,
+  projectOwner,
   withoutShare,
   withPeer,
   withPeerProjects,
@@ -40,6 +41,7 @@ import {
   PairingCodes,
 } from "../src/main/remote/pairing";
 import { encodeRemoteRequest, parseRemoteRequest } from "../src/main/remote/protocol";
+import { generateEd25519KeyPair } from "../src/main/remote/ssh2-lib";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -313,7 +315,7 @@ describe("A 端配置", () => {
     addedAt: 1,
   };
 
-  it("挂工作区：名字不能空、不能重，同一个远程项目不重复挂；移除设备连同工作区", () => {
+  it("连远程项目（七-1 一对一）：名字不能空；一个项目只连一个远程项目，一个远程项目只连一个项目；移除设备连同工作区", () => {
     let config = withDevice(EMPTY_CLIENT_CONFIG, device);
     const first = addWorkspace(
       config,
@@ -325,45 +327,104 @@ describe("A 端配置", () => {
     config = first.config;
     expect(
       addWorkspace(config, {
-        projectId: "a1",
+        projectId: "a2",
         deviceId: PEER_ID,
         remoteProjectId: "b2",
         label: " ",
       }).ok,
     ).toBe(false);
+    // a1 已经连着 b1，不能再连 b2
     expect(
       addWorkspace(config, {
         projectId: "a1",
         deviceId: PEER_ID,
         remoteProjectId: "b2",
-        label: "后端",
-      }).ok,
-    ).toBe(false);
-    expect(
-      addWorkspace(config, {
-        projectId: "a1",
-        deviceId: PEER_ID,
-        remoteProjectId: "b1",
-        label: "别名",
-      }).ok,
-    ).toBe(false);
+        label: "x",
+      }),
+    ).toEqual({
+      ok: false,
+      error: "这个项目已经连着一个远程项目了：一个项目只能连一个远程项目，先把原来的断开",
+    });
+    // b1 已经连在 a1 上，a2 不能再连 b1
     expect(
       addWorkspace(config, {
         projectId: "a2",
         deviceId: PEER_ID,
         remoteProjectId: "b1",
+        label: "x",
+      }),
+    ).toEqual({
+      ok: false,
+      error: "这个远程项目已经连在本机另一个项目上了：一个远程项目只能连一个项目，先把那边的断开",
+    });
+    // 别的项目连别的远程项目可以
+    expect(
+      addWorkspace(config, {
+        projectId: "a2",
+        deviceId: PEER_ID,
+        remoteProjectId: "b2",
         label: "后端",
       }).ok,
     ).toBe(true);
     expect(
       addWorkspace(config, {
-        projectId: "a1",
+        projectId: "a3",
         deviceId: "11111111-2222",
-        remoteProjectId: "b1",
+        remoteProjectId: "b3",
         label: "x",
       }).ok,
     ).toBe(false);
     expect(withoutDevice(config, PEER_ID)).toEqual(EMPTY_CLIENT_CONFIG);
+  });
+
+  it("旧配置里一个项目挂了好几个工作区：读的时候只留第一个（一对一）", () => {
+    const text = JSON.stringify({
+      devices: [device],
+      workspaces: [
+        { id: "w1", projectId: "a", deviceId: PEER_ID, remoteProjectId: "b", label: "后端" },
+        { id: "w2", projectId: "a", deviceId: PEER_ID, remoteProjectId: "c", label: "文档" },
+        { id: "w3", projectId: "z", deviceId: PEER_ID, remoteProjectId: "b", label: "又挂一次" },
+        { id: "w4", projectId: "z", deviceId: PEER_ID, remoteProjectId: "d", label: "别的" },
+      ],
+    });
+    expect(parseClientConfig(text).workspaces.map((w) => w.id)).toEqual(["w1", "w4"]);
+  });
+
+  it("B 端：一个开放项目只给一台电脑；后给的拿走；旧配置留给最近配对的那台", () => {
+    const share = (projectId: string) => ({
+      projectId,
+      maxPermission: "edit-exec" as const,
+      shell: "powershell" as const,
+    });
+    const peer = (deviceId: string, pairedAt: number, projectIds: string[]) => ({
+      deviceId,
+      name: deviceId.slice(0, 4),
+      publicKey: generateEd25519KeyPair().publicKey,
+      fingerprint: "f",
+      pairedAt,
+      projectIds,
+    });
+    const X = "aaaaaaaa-0000-4000-8000-000000000001";
+    const Y = "aaaaaaaa-0000-4000-8000-000000000002";
+    let config = withShare(withShare(EMPTY_HOST_CONFIG, share("p1")), share("p2"));
+    config = withPeer(config, peer(X, 1, ["p1"]));
+    config = withPeer(config, peer(Y, 2, ["p1", "p2"]));
+    expect(projectOwner(config, "p1")?.deviceId).toBe(Y);
+    expect(config.peers.find((p) => p.deviceId === X)?.projectIds).toEqual([]);
+    config = withPeerProjects(config, X, ["p2"]);
+    expect(projectOwner(config, "p2")?.deviceId).toBe(X);
+    expect(config.peers.find((p) => p.deviceId === Y)?.projectIds).toEqual(["p1"]);
+    // 旧配置：同一个项目给了两台，留给最近配对的
+    const old = JSON.stringify({
+      ...config,
+      peers: [
+        { ...peer(X, 5, ["p1"]), fingerprint: undefined },
+        { ...peer(Y, 3, ["p1"]), fingerprint: undefined },
+      ],
+    });
+    const parsed = parseHostConfig(old);
+    expect(projectOwner(parsed, "p1")?.deviceId).toBe(X);
+    expect(parsed.peers.find((p) => p.deviceId === Y)?.projectIds).toEqual([]);
   });
 
   it("读回时丢掉挂在不存在设备上的工作区", () => {

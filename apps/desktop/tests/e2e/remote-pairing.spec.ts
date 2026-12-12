@@ -104,9 +104,16 @@ test("B 允许连接、开放项目、生成配对码；A 找到 B、核对指�
   await a.locator('[data-testid^="remote-mount-label-"]').fill("backend");
   await a.locator('[data-testid^="remote-mount-add-"]').click();
   await expect(a.getByTestId("remote-workspace-backend")).toContainText("A Game");
+  // 一对一：连上以后这个远程项目不再给别的项目连，写着连在哪
+  await expect(
+    a.locator('[data-testid^="remote-device-share-"][data-testid$="-mounted"]'),
+  ).toContainText(`is connected to this computer's "A Game"`);
 
   // ---- B 看到 A，并且码已作废 ----
   await expect(b.getByTestId("remote-pairing-code")).toHaveCount(0, { timeout: 10_000 });
+  // 一对一：这个项目已经给了 A，再配对时不能再选
+  await expect(b.locator('[data-testid^="remote-pairing-pick-"]')).toBeDisabled();
+  await expect(b.getByTestId("remote-pairing")).toContainText("(given to");
   const peer = b.locator('[data-testid^="remote-peer-"]').first();
   await expect(peer).toContainText("Online", { timeout: 10_000 });
 

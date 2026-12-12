@@ -649,6 +649,8 @@ export interface RemoteShareView {
   readonly missing: boolean;
   readonly maxPermission: WorkbenchPermissionLevel;
   readonly shell: RemoteShellKind;
+  /** 这个项目给了哪台电脑（项目对项目一对一，最多一台）。 */
+  readonly givenTo?: { readonly deviceId: string; readonly name: string };
 }
 
 /** B 端：一台已配对的电脑。 */

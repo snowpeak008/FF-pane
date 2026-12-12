@@ -48,6 +48,7 @@ import {
   hostConfigFile,
   isDeviceId,
   type PairedPeer,
+  projectOwner,
   type RemoteShare,
   readHostConfig,
   withEnabled,
@@ -593,6 +594,14 @@ export class RemoteService {
         missing: !names.has(s.projectId),
         maxPermission: s.maxPermission,
         shell: s.shell,
+        ...(projectOwner(config, s.projectId) !== undefined
+          ? {
+              givenTo: {
+                deviceId: projectOwner(config, s.projectId)?.deviceId ?? "",
+                name: projectOwner(config, s.projectId)?.name ?? "",
+              },
+            }
+          : {}),
       })),
       peers: config.peers.map((p) => ({
         deviceId: p.deviceId,
@@ -647,9 +656,9 @@ export class RemoteService {
       throw new Error("先打开「允许别的电脑连接」");
     }
     const shared = new Set(config.shares.map((s) => s.projectId));
-    const chosen = projectIds.filter((id) => shared.has(id));
-    if (chosen.length === 0) {
-      throw new Error("先选至少一个开放的项目");
+    const chosen = [...new Set(projectIds)].filter((id) => shared.has(id));
+    if (chosen.length !== 1) {
+      throw new Error("一次配对给对方一个项目（项目对项目，一对一）");
     }
     this.pairing.create(chosen);
   }
