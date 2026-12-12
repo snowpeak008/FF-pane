@@ -2,6 +2,8 @@
   "name": "@ff-pane/desktop",
   "version": "2.3.0",
   "productName": "FF-pane",
+  "description": "FF-pane desktop workbench",
+  "homepage": "https://github.com/snowpeak008/FF-pane",
   "private": true,
   "type": "module",
   "main": "./out/main/index.js",

@@ -109,3 +109,28 @@ nsis:
   artifactName: ${productName}-Setup-${version}.${ext}
   # T11.20：卸载时可选一起卸 Claude 沙盒（默认不卸，静默和升级不问）
   include: resources/installer.nsh
+
+# ---- macOS / Linux（docs/远程多平台与联机方式计划.md §10：Windows 本机打，Mac、Linux 在 GitHub Actions 上打）----
+# 每个平台、每种芯片在对应的机器上打（.github/workflows/release.yml）：原生模块（better-sqlite3、node-pty、koffi、
+# sqlite-vec）要用那个平台自己的二进制，不跨平台交叉打。远程主机这期只做了 Windows（会话用 PowerShell、沙盒用 srt-win），
+# Mac、Linux 包里远程功能要到第八、九期才能用。
+mac:
+  icon: resources/icon/icon.png
+  category: public.app-category.developer-tools
+  # 没有 Apple 开发者证书：不签名、不公证。第一次打开要右键 → 打开（或 xattr -cr 去掉隔离标记）。
+  identity: null
+  target:
+    - dmg
+    - zip
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+
+linux:
+  icon: resources/icon/icon.png
+  category: Development
+  executableName: ff-pane
+  maintainer: FF-pane <ff-pane@users.noreply.github.com>
+  synopsis: FF-pane desktop workbench
+  target:
+    - AppImage
+    - deb
+  artifactName: ${productName}-${version}-linux-${arch}.${ext}
