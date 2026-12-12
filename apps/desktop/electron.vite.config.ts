@@ -2,11 +2,64 @@ import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
+import { build, type Plugin } from "vite";
+
+/**
+ * 给普通 node / worker_threads 直接跑的脚本：每个单独打成一个 .mjs，不和主进程共用 chunk。
+ * 放在主进程的多入口里时，和主进程共用的模块会被拆进 out/main/chunks/，而安装包只把
+ * workbench-hook.mjs 拷到 resources/，chunks 留在 asar 里，普通 node 读不到（2.2.2 现场：
+ * api-error-type 被拆出去，所有钩子和中转窗口的 apiKeyHelper 都报 ERR_MODULE_NOT_FOUND）。
+ */
+const STANDALONE_NODE_SCRIPTS: Record<string, string> = {
+  // T10.6' 观察型 hook：安装包走 extraResources 放到 resources/，不进 asar。
+  "workbench-hook": resolve(__dirname, "src/mcp/workbench-hook.ts"),
+  // T11.12 主线程看门狗：主进程用 worker_threads 拉起，asarUnpack 解包。
+  "watchdog-worker": resolve(__dirname, "src/main/diagnostics/watchdog-worker.ts"),
+};
+
+function standaloneNodeScripts(): Plugin {
+  return {
+    name: "ffpane-standalone-node-scripts",
+    apply: "build",
+    async closeBundle() {
+      for (const [name, entry] of Object.entries(STANDALONE_NODE_SCRIPTS)) {
+        const result = await build({
+          configFile: false,
+          root: __dirname,
+          logLevel: "warn",
+          build: {
+            ssr: entry,
+            outDir: "out/main",
+            emptyOutDir: false,
+            copyPublicDir: false,
+            minify: false,
+            rollupOptions: {
+              output: { format: "es", entryFileNames: `${name}.mjs`, inlineDynamicImports: true },
+            },
+          },
+        });
+        // 只准有一个文件、只引 node: 内置模块；否则构建失败，不让坏包出去。
+        const outputs = (Array.isArray(result) ? result : [result]).flatMap((r) =>
+          "output" in r ? r.output : [],
+        );
+        const chunks = outputs.filter((o) => o.type === "chunk");
+        const bad = chunks.flatMap((c) =>
+          [...c.imports, ...c.dynamicImports].filter((i) => !i.startsWith("node:")),
+        );
+        if (chunks.length !== 1 || bad.length > 0) {
+          throw new Error(
+            `${name}.mjs 必须是单个文件、只引 node: 内置模块：产出 ${chunks.length} 个 chunk，另引了 ${bad.join(", ") || "无"}`,
+          );
+        }
+      }
+    },
+  };
+}
 
 export default defineConfig({
   main: {
     // dependencies（better-sqlite3 等原生/运行时依赖）不打进 bundle，保持外部 require
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), standaloneNodeScripts()],
     build: {
       rollupOptions: {
         input: {
@@ -18,24 +71,15 @@ export default defineConfig({
           "knowledge-mcp": resolve(__dirname, "src/mcp/server.ts"),
           // T9.1 工作台自配置 MCP sidecar：同上进程模型（CLI 拉起、文件信箱与主进程通信）。
           "config-mcp": resolve(__dirname, "src/mcp/config-server.ts"),
-          // T10.6' 观察型 hook：普通 node 直接执行的 .mjs，不进 asar。
-          "workbench-hook": resolve(__dirname, "src/mcp/workbench-hook.ts"),
+          // workbench-hook.mjs / watchdog-worker.mjs 不在这里：见 STANDALONE_NODE_SCRIPTS。
           // T10.7a 工作台 MCP sidecar：与知识库 sidecar 相同，由 CLI 以 ELECTRON_RUN_AS_NODE 拉起。
           "workbench-mcp": resolve(__dirname, "src/mcp/workbench-server.ts"),
           // 外链 MCP sidecar：Antigravity / agy 通过外链插件拉起，经本机管道读 FF-pane 的计划和外链状态。
           "links-mcp": resolve(__dirname, "src/mcp/links-server.ts"),
           // 远程主机的沙盒小进程：主进程以 ELECTRON_RUN_AS_NODE 拉起，一个远程会话一个。
           "remote-sandbox-session": resolve(__dirname, "src/main/remote/sandbox-session-entry.ts"),
-          // T11.12 主线程看门狗：主进程用 worker_threads 拉起。只引 Node 内置模块和
-          // watchdog-policy.ts（主进程不引它），不会拆出公共 chunk；.mjs 解包出 asar 后也按 ESM 读。
-          "watchdog-worker": resolve(__dirname, "src/main/diagnostics/watchdog-worker.ts"),
         },
-        output: {
-          entryFileNames: (chunk) =>
-            chunk.name === "workbench-hook" || chunk.name === "watchdog-worker"
-              ? `${chunk.name}.mjs`
-              : "[name].js",
-        },
+        output: { entryFileNames: "[name].js" },
       },
     },
   },

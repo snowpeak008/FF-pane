@@ -158,7 +158,9 @@ async function finish(
   const hookPlainNode =
     hookText.includes("agent-turn-complete") &&
     !hookText.includes("electron") &&
-    !hookText.includes("cmd.exe");
+    !hookText.includes("cmd.exe") &&
+    // 普通 node 跑它：只能引 node: 内置模块，引了 ./chunks/… 在安装包里就找不到（2.2.2 现场）。
+    !/^\s*import\b[^;]*?\bfrom\s*["'](?!node:)/m.test(hookText);
   const hookOk = existsSync(hookScript) && hookOutsideAsar && hookPlainNode;
   const hookLine = `[smoke] ${hookOk ? "PASS" : "FAIL"} workbench-hook —— ${hookOk ? hookScript : "missing plain node script outside asar"}`;
   if (hookOk) {
