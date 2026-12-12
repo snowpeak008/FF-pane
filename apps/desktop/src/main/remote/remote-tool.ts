@@ -46,6 +46,22 @@ export interface RemoteWorkspaceInfo {
   readonly ops?: readonly RemoteOp[];
   /** 缺必需功能连不上时的说明。 */
   readonly blocked?: string;
+  /** 本机的代码镜像（对方开了「存代码」，§6.3）。 */
+  readonly mirror?: {
+    readonly dir: string;
+    readonly lastSyncAt?: number;
+    readonly files: number;
+    readonly skipped: number;
+    readonly error?: string;
+  };
+}
+
+function mirrorLine(mirror: NonNullable<RemoteWorkspaceInfo["mirror"]>, now: number): string {
+  const age =
+    mirror.lastSyncAt === undefined
+      ? "还没同步完过"
+      : `最后同步于 ${Math.max(0, Math.round((now - mirror.lastSyncAt) / 60_000))} 分钟前`;
+  return `代码镜像（只读，${mirror.files} 个文件，${age}${mirror.skipped > 0 ? `，${mirror.skipped} 个大文件没进镜像` : ""}）：${mirror.dir}`;
 }
 
 /** 工具的 action 对应哪个操作。 */
@@ -298,7 +314,7 @@ async function runRemoteTool(
               w.maxPermission !== undefined ? `，对方上限「${LEVEL_NAME[w.maxPermission]}」` : ""
             }${w.shell !== undefined ? `，命令行 ${w.shell === "cmd" ? "cmd" : "PowerShell"}` : ""}${
               w.state !== undefined ? `，${w.state === "online" ? "在线" : "现在连不上"}` : ""
-            }${
+            }${w.mirror !== undefined ? `\n  ${mirrorLine(w.mirror, deps.now())}` : ""}${
               w.blocked !== undefined
                 ? `，用不了：${w.blocked}`
                 : workspaceActions(w).length < Object.keys(ACTION_OP).length
@@ -871,6 +887,13 @@ export function remoteRoleNote(list: readonly RemoteWorkspaceInfo[]): string | u
     `- 你自带的执行命令、改文件工具只作用于本机。要动对方电脑上的东西，一律用工作台工具：看文件、列目录、看会话记录用 ${REMOTE_VIEW_TOOL_NAME}；跑命令、写文件用 ${REMOTE_TOOL_NAME}。不要在本机建同名文件冒充。`,
     "- 命令在对方的一个常驻 PowerShell（或 cmd）会话里跑，当前目录和变量会保留；长命令先返回「还在跑」，用 poll 取后面的输出。",
     "- 在对方那里能做什么，取你窗口的档和对方给这个项目的上限里低的那个。被拒、对方暂停了，照结果里说的办，不要换着法子绕过。",
+    ...list.flatMap((w) =>
+      w.mirror !== undefined
+        ? [
+            `- 「${w.label}」在本机有一份对方项目的只读镜像：${w.mirror.dir}。读代码、搜代码先在镜像里用你自带的工具（快），镜像可能比对方晚一会儿（${REMOTE_VIEW_TOOL_NAME} 的 workspaces 写着最后同步的时间），要最新的用 read。镜像只读，不要在里面改；改对方的文件一律用 ${REMOTE_TOOL_NAME} 的 write。`,
+          ]
+        : [],
+    ),
     "- 对方的主人可能手动操作过（结果里的【对方的提示】会写），动手前先看一眼现状。",
     "- 管理者派活时在任务里写明在哪个工作区做；汇报时写明在哪个工作区改了什么。",
     `- 管理者：派要出沙盒的活（跑 Unity 这类）或要传可执行文件时，先用 ${REMOTE_VIEW_TOOL_NAME} 的 recipes 看清每个做法的风险（占哪把锁、最长多久、要多少内存、保护哪些目录），再用 ffpane_tasks 的 allow 在那条任务里写明允许哪些做法、哪些文件类型；执行者只能用自己当前任务里允许的。`,

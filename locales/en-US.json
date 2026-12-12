@@ -1850,7 +1850,8 @@
       "switchUnsupported": " (that computer's FF-pane doesn't support it; update it first)",
       "switchRequested": "{{by}} asks you to turn on \"{{name}}\" ({{time}})",
       "switchAllow": "Turn on",
-      "switchDismiss": "Decline"
+      "switchDismiss": "Decline",
+      "mirrorHint": "Whether that computer may keep a read-only copy of this project's source (excluding .gitignore'd files and Unity's Library and Temp) for its AI to read and search. Turning it off deletes that copy. Off by default."
     },
     "devices": {
       "title": "My devices",
@@ -1901,7 +1902,9 @@
       "line": "Local \"{{project}}\" → \"{{remote}}\" on {{device}}",
       "remove": "Remove",
       "mountedTo": "{{remote}} is connected to this computer's \"{{project}}\" (one remote project per project)",
-      "noFreeProject": "Every project on this computer is already connected to a remote project (one each): create a new project or disconnect an existing one to use this"
+      "noFreeProject": "Every project on this computer is already connected to a remote project (one each): create a new project or disconnect an existing one to use this",
+      "mirror": "Code mirror (read-only): {{dir}} · {{files}} files · last synced {{when}}",
+      "mirrorNever": "not finished yet"
     },
     "audit": {
       "title": "Remote activity",

@@ -5,6 +5,7 @@
  * 配置文件、身份、连接池、配对码、暂停状态都在这里；IPC 处理在 remote-main.ts。
  */
 
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   RemoteClientView,
@@ -97,6 +98,7 @@ import {
   type InterruptBridge,
   InterruptionBook,
 } from "./interruptions";
+import { MirrorSyncer, mirrorManifest, mirrorReadable } from "./mirror";
 import { MsgLedger } from "./msg-ledger";
 import { PairingCodes } from "./pairing";
 import {
@@ -151,7 +153,7 @@ import { checkRequestAuth, newPairSecret, type RequestAuth } from "./rolling-key
 import type { Client } from "./ssh2-lib";
 import { createTransferHost, TransferQuota, transferQuotaFile } from "./transfer-host";
 import { type TransferRecord, TransferRunner } from "./transfer-runner";
-import { cancelInbox, listInbox } from "./transfer-store";
+import { cancelInbox, chunkSha, listInbox, readFileChunk } from "./transfer-store";
 
 /** 只经云服务器连的设备，局域网地址处填这个。 */
 export const RELAY_ONLY_HOST = "relay";
@@ -175,6 +177,8 @@ export interface RemoteServiceOptions {
   readonly transferRetryMs?: number;
   /** 传文件一块多大（字节，测试用）。 */
   readonly transferChunkBytes?: number;
+  /** 代码镜像多久同步一次（毫秒，测试用）。 */
+  readonly mirrorIntervalMs?: number;
   /** 做法怎么起进程、查内存（测试用）。 */
   readonly recipeRunner?: Partial<
     Pick<
@@ -363,6 +367,9 @@ export class RemoteService {
   readonly transfers: TransferRunner;
   /** B 端：按做法跑的程序（§9.2）。 */
   readonly recipeRunner: RecipeRunner;
+  /** A 端：对方项目的代码镜像（§6.3）。 */
+  readonly mirrors: MirrorSyncer;
+  private mirrorTimer: NodeJS.Timeout | undefined;
   private readonly transferQuota: TransferQuota;
 
   constructor(private readonly options: RemoteServiceOptions) {
@@ -394,6 +401,14 @@ export class RemoteService {
       },
     });
     this.transferQuota = new TransferQuota(transferQuotaFile(options.globalRoot), this.now);
+    this.mirrors = new MirrorSyncer({
+      root: join(options.globalRoot, "remote", "mirror"),
+      targets: () => this.mirrorTargets(),
+      request: (deviceId, request, timeoutMs) => this.request(deviceId, request, timeoutMs),
+      now: this.now,
+      log: this.log,
+      ...(options.onChanged !== undefined ? { onChanged: options.onChanged } : {}),
+    });
     this.recipeRunner = new RecipeRunner({
       now: this.now,
       log: this.log,
@@ -799,6 +814,49 @@ export class RemoteService {
     }, 5000);
     this.recordsTimer.unref?.();
     void this.transfers.resume();
+    this.mirrorTimer = setInterval(() => {
+      void this.mirrorTick();
+    }, this.options.mirrorIntervalMs ?? 60_000);
+    this.mirrorTimer.unref?.();
+  }
+
+  /** A 端：同步一轮代码镜像（还没打过招呼的设备先打一次，才知道对方开没开「存代码」）。 */
+  async mirrorTick(): Promise<void> {
+    const config = await readClientConfig(this.clientFile);
+    for (const deviceId of new Set(config.workspaces.map((w) => w.deviceId))) {
+      const device = config.devices.find((d) => d.deviceId === deviceId);
+      if (
+        device !== undefined &&
+        this.needsHello(deviceId) &&
+        !this.peerDisconnected.has(deviceId)
+      ) {
+        await this.hello(device).catch(() => undefined);
+      }
+    }
+    await this.mirrors.tick();
+  }
+
+  /** A 端：要不要留镜像的工作区（对方开没开「存代码」、两边会不会）。 */
+  private async mirrorTargets() {
+    const config = await readClientConfig(this.clientFile);
+    return config.workspaces.map((w) => {
+      const hello = this.hellos.get(w.deviceId);
+      const allowed =
+        hello === undefined || this.staleHellos.has(w.deviceId)
+          ? undefined
+          : hello.switches?.mirror === true && hello.agreement.shared.includes("mirror")
+            ? true
+            : hello.switches !== undefined
+              ? false
+              : undefined;
+      return {
+        workspaceId: w.id,
+        label: w.label,
+        deviceId: w.deviceId,
+        remoteProjectId: w.remoteProjectId,
+        allowed,
+      };
+    });
   }
 
   private async startServer(config: HostConfig): Promise<void> {
@@ -814,6 +872,24 @@ export class RemoteService {
         ...(this.options.onChanged !== undefined ? { onChanged: this.options.onChanged } : {}),
       }),
       recipe: (approved, request) => this.handleRecipe(approved, request),
+      mirror: async (approved, request) => {
+        if (request.op === "mirror.list") {
+          const manifest = await mirrorManifest(approved.project.rootPath);
+          return { ok: true, ...manifest };
+        }
+        const full = await mirrorReadable(approved.project.rootPath, request.path);
+        if (full === undefined) {
+          return remoteError("denied", "这个文件不在镜像里");
+        }
+        const info = await stat(full);
+        const data = await readFileChunk(full, request.offset, request.length);
+        return {
+          ok: true,
+          dataBase64: data.toString("base64"),
+          sha256: chunkSha(data),
+          size: info.size,
+        };
+      },
       requestSwitch: async (peer, name, by) => {
         await this.updateHost((c) =>
           withSwitchRequest(c, peer.deviceId, {
@@ -998,6 +1074,7 @@ export class RemoteService {
         },
         switchRequests: p.switchRequests ?? [],
         canTransfer: this.peerAgreement(p).shared.includes("transfer"),
+        canMirror: this.peerAgreement(p).shared.includes("mirror"),
       })),
       ...(pairing !== undefined ? { pairing } : {}),
     };
@@ -1112,8 +1189,8 @@ export class RemoteService {
     if (on && name === "transfer" && !this.peerAgreement(peer).shared.includes("transfer")) {
       throw new Error("对方的 FF-pane 不支持传文件，要先更新");
     }
-    if (on && name === "mirror") {
-      throw new Error("「存代码」还没做好");
+    if (on && name === "mirror" && !this.peerAgreement(peer).shared.includes("mirror")) {
+      throw new Error("对方的 FF-pane 不支持存代码，要先更新");
     }
     await this.updateHost((c) => withPeerSwitch(c, deviceId, name, on));
     this.options.onChanged?.();
@@ -1521,6 +1598,7 @@ export class RemoteService {
 
   async clientView(): Promise<RemoteClientView> {
     const config = await readClientConfig(this.clientFile);
+    const mirrors = await this.mirrorStatuses();
     const projects = await this.options.listProjects();
     const names = new Map(projects.map((p) => [p.id, p.name]));
     const devices = new Map(config.devices.map((d) => [d.deviceId, d]));
@@ -1539,9 +1617,23 @@ export class RemoteService {
           remoteProjectId: w.remoteProjectId,
           ...(remoteName !== undefined ? { remoteProjectName: remoteName } : {}),
           label: w.label,
+          ...((m) => (m !== undefined ? { mirror: m } : {}))(mirrors.get(w.id)),
         };
       }),
     };
+  }
+
+  /** A 端：每个工作区的代码镜像现在什么样。 */
+  private async mirrorStatuses() {
+    const out = new Map<string, NonNullable<RemoteWorkspaceInfo["mirror"]>>();
+    for (const target of await this.mirrorTargets()) {
+      const status = await this.mirrors.status(target).catch(() => undefined);
+      if (status !== undefined) {
+        const { workspaceId: _id, ...rest } = status;
+        out.set(target.workspaceId, rest);
+      }
+    }
+    return out;
   }
 
   /** 向一台设备打个招呼，更新它开放给我的项目和暂停状态。 */
@@ -1559,6 +1651,7 @@ export class RemoteService {
     if (response.ok) {
       const name = typeof response["name"] === "string" ? response["name"] : device.name;
       const switches = parseSwitchesView(response["switches"]);
+      const mirrorBefore = this.hellos.get(device.deviceId)?.switches?.mirror;
       this.staleHellos.delete(device.deviceId);
       this.hellos.set(device.deviceId, {
         name,
@@ -1569,6 +1662,10 @@ export class RemoteService {
       });
       if (name !== device.name) {
         await this.updateClient((c) => withDeviceName(c, device.deviceId, name));
+      }
+      // 对方开、关了「存代码」：马上同步或删掉镜像，不等下一轮
+      if (switches !== undefined && mirrorBefore !== switches.mirror) {
+        void this.mirrors.tick();
       }
       const relayPort =
         typeof response["relayPort"] === "number" ? response["relayPort"] : undefined;
@@ -1872,6 +1969,7 @@ export class RemoteService {
   /** 第三期：某个本机项目的远程工作区（给 AI 工具和角色说明）。没打过招呼的设备先打一次。 */
   async workspaceInfos(projectId: string): Promise<readonly RemoteWorkspaceInfo[]> {
     const config = await readClientConfig(this.clientFile);
+    const mirrors = await this.mirrorStatuses();
     const mine = config.workspaces.filter((w) => w.projectId === projectId);
     const devices = new Map(config.devices.map((d) => [d.deviceId, d]));
     for (const deviceId of new Set(mine.map((w) => w.deviceId))) {
@@ -1900,6 +1998,7 @@ export class RemoteService {
         state: this.pool.status(w.deviceId).state,
         ...(hello !== undefined ? { ops: opsForFeatures(hello.agreement.shared) } : {}),
         ...(missing !== undefined ? { blocked: missing } : {}),
+        ...((m) => (m !== undefined ? { mirror: m } : {}))(mirrors.get(w.id)),
       };
     });
   }
@@ -2186,6 +2285,9 @@ export class RemoteService {
       clearInterval(this.recordsTimer);
     }
     this.transfers.close();
+    if (this.mirrorTimer !== undefined) {
+      clearInterval(this.mirrorTimer);
+    }
     await this.recipeRunner.dispose();
     this.publisher.stop();
     await this.sessions?.close();

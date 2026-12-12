@@ -679,6 +679,8 @@ export interface RemotePeerView {
   }[];
   /** 这台电脑会不会传文件（它的 FF-pane 太旧就不会，开关灰掉）。 */
   readonly canTransfer: boolean;
+  /** 这台电脑会不会存代码（§6.3）。 */
+  readonly canMirror: boolean;
 }
 
 export type RemoteSwitchKind = "transfer" | "mirror";
@@ -904,6 +906,14 @@ export interface RemoteWorkspaceView {
   readonly remoteProjectId: string;
   readonly remoteProjectName?: string;
   readonly label: string;
+  /** 本机的代码镜像（对方开了「存代码」才有，§6.3）。 */
+  readonly mirror?: {
+    readonly dir: string;
+    readonly lastSyncAt?: number;
+    readonly files: number;
+    readonly skipped: number;
+    readonly error?: string;
+  };
 }
 
 export interface RemoteClientView {

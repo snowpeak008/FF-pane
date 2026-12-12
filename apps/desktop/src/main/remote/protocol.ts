@@ -69,6 +69,8 @@ export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "transfer", version: 1, min: 1, core: false },
   /** 做法（七-2 第 2 步，§9.2）：B 的主人登记的、能出沙盒跑的程序（Unity 这类）。附加功能。 */
   { name: "recipe", version: 1, min: 1, core: false },
+  /** 存代码（七-2 第 4 步，§6.3）：A 上留一份 B 项目源码的只读镜像。附加功能。 */
+  { name: "mirror", version: 1, min: 1, core: false },
   { name: "session.read", version: 1, min: 1, core: false },
   { name: "relay", version: 1, min: 1, core: false },
 ];
@@ -455,6 +457,21 @@ export type RemoteRequest =
       readonly caller: RemoteCaller;
     }
   | {
+      /** 存代码（§6.3）：要进镜像的文件清单（路径、大小、修改时间）。 */
+      readonly op: "mirror.list";
+      readonly projectId: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** 存代码：取清单里一个文件的一块。 */
+      readonly op: "mirror.read";
+      readonly projectId: string;
+      readonly path: string;
+      readonly offset: number;
+      readonly length: number;
+      readonly caller: RemoteCaller;
+    }
+  | {
       /** 做法（§9.2）：这个项目登记了哪些做法、AI 能填哪些参数。 */
       readonly op: "recipe.list";
       readonly projectId: string;
@@ -543,6 +560,8 @@ export const OP_FEATURE: Readonly<Record<Exclude<RemoteOp, "hello">, string>> = 
   "recipe.run": "recipe",
   "recipe.status": "recipe",
   "recipe.stop": "recipe",
+  "mirror.list": "mirror",
+  "mirror.read": "mirror",
 };
 
 /** 在这些功能下能用的操作（给 AI 看工作区能做什么）。 */
@@ -649,6 +668,13 @@ export const MUTATING_OPS: ReadonlySet<RemoteOp> = new Set([
   "recipe.run",
   "recipe.stop",
 ]);
+
+export type MirrorRequest = Extract<RemoteRequest, { op: `mirror.${string}` }>;
+
+/** 存代码的操作（§6.3）：要 B 开了这台电脑的「存代码」开关。 */
+export function isMirrorRequest(request: RemoteRequest): request is MirrorRequest {
+  return request.op.startsWith("mirror.");
+}
 
 export type RecipeRequest = Extract<RemoteRequest, { op: `recipe.${string}` }>;
 
@@ -873,6 +899,24 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
     case "transfer.pull":
       return parseTransfer(op, raw, projectId, caller);
     case "transfer.read": {
+      const path = str(raw, "path", REMOTE_PATH_MAX_CHARS);
+      const offset = raw["offset"];
+      const length = raw["length"];
+      if (
+        path === undefined ||
+        path === "" ||
+        !isCount(offset) ||
+        !isCount(length) ||
+        length === 0 ||
+        length > TRANSFER_READ_MAX_BYTES
+      ) {
+        return { ok: false, error: "缺路径、位置或长度" };
+      }
+      return { ok: true, request: { op, projectId, path, offset, length, caller } };
+    }
+    case "mirror.list":
+      return { ok: true, request: { op, projectId, caller } };
+    case "mirror.read": {
       const path = str(raw, "path", REMOTE_PATH_MAX_CHARS);
       const offset = raw["offset"];
       const length = raw["length"];

@@ -1850,7 +1850,8 @@
       "switchUnsupported": "（对方的 FF-pane 不支持，要先更新）",
       "switchRequested": "{{by}} 请你打开「{{name}}」（{{time}}）",
       "switchAllow": "打开",
-      "switchDismiss": "不开"
+      "switchDismiss": "不开",
+      "mirrorHint": "对方能不能在它那台电脑上留一份这个项目源码的只读副本（按 .gitignore 排除，Unity 的 Library、Temp 不要），给它的 AI 读代码、搜代码。关掉时对方的副本整个删掉。默认关。"
     },
     "devices": {
       "title": "我连的设备",
@@ -1901,7 +1902,9 @@
       "line": "本机「{{project}}」→ {{device}} 的「{{remote}}」",
       "remove": "去掉",
       "mountedTo": "{{remote}} 已连到本机的「{{project}}」（一个项目只连一个远程项目）",
-      "noFreeProject": "本机的项目都已经连着远程项目了（一个项目只连一个）：要连这个，先建一个新项目，或者断开一个原来的"
+      "noFreeProject": "本机的项目都已经连着远程项目了（一个项目只连一个）：要连这个，先建一个新项目，或者断开一个原来的",
+      "mirror": "代码镜像（只读）：{{dir}} · {{files}} 个文件 · 最后同步 {{when}}",
+      "mirrorNever": "还没同步完"
     },
     "audit": {
       "title": "远程操作记录",

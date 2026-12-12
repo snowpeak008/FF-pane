@@ -14,9 +14,11 @@ import {
   DEFAULT_LOCAL_FEATURES,
   type FeatureVersionsWire,
   featureFields,
+  isMirrorRequest,
   isRecipeRequest,
   isTransferRequest,
   type LocalFeatures,
+  type MirrorRequest,
   MUTATING_OPS,
   missingRequiredMessage,
   OP_FEATURE,
@@ -81,6 +83,8 @@ export interface HostHandlerDeps {
     approved: ApprovedRequest,
     request: Exclude<TransferRequest, { op: "transfer.place" }>,
   ) => Promise<RemoteResponse>;
+  /** 存代码（§6.3）：镜像的文件清单、取文件。开关在这里先查过。 */
+  readonly mirror?: (approved: ApprovedRequest, request: MirrorRequest) => Promise<RemoteResponse>;
   /** 做法（§9.2）：列、按做法跑、查、停。档位在里面核对（跑、停要可改+跑命令）。 */
   readonly recipe?: (approved: ApprovedRequest, request: RecipeRequest) => Promise<RemoteResponse>;
   /** A 请 B 的主人打开开关（§4.5）：记进远程面板，不弹窗。 */
@@ -289,6 +293,18 @@ export function createHostHandler(deps: HostHandlerDeps) {
         }
         return deps.transfer(approved, request);
       }
+    }
+    // 存代码（§6.3）：B 的主人没开「存代码」就不给（A 收到拒绝会把本机的镜像删掉）。只读，暂停时照常。
+    if (isMirrorRequest(request)) {
+      if (!switchOn(peer, "mirror")) {
+        return remoteError(
+          "denied",
+          "对方（B 的主人）没给这台电脑开「存代码」，本机不能留对方项目的镜像",
+        );
+      }
+      return deps.mirror === undefined
+        ? remoteError("unsupported", "对方的 FF-pane 不给镜像")
+        : deps.mirror(approved, request);
     }
     // 做法（§9.2）：暂停时不能起、不能停（停也算动手）；列、查照常。带编号的只执行一次。
     if (isRecipeRequest(request)) {

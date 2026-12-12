@@ -688,6 +688,33 @@ function ThisDevicePanel(): ReactElement {
                   <span className="text-fg-subtle">{t("remote.peers.switchUnsupported")}</span>
                 ) : null}
               </label>
+              <label
+                className={cn(
+                  "flex items-center gap-1 text-xs",
+                  peer.canMirror ? "text-fg" : "text-fg-subtle",
+                )}
+                title={peer.canMirror ? t("remote.peers.mirrorHint") : undefined}
+              >
+                <input
+                  type="checkbox"
+                  data-testid={`remote-peer-${peer.deviceId}-switch-mirror`}
+                  disabled={busy || (!peer.canMirror && !peer.switches.mirror)}
+                  checked={peer.switches.mirror}
+                  onChange={(e) =>
+                    void apply(() =>
+                      invokeQuery("remote:peer-switch", {
+                        deviceId: peer.deviceId,
+                        name: "mirror",
+                        on: e.target.checked,
+                      }),
+                    )
+                  }
+                />
+                {t("remote.peers.switch.mirror")}
+                {!peer.canMirror ? (
+                  <span className="text-fg-subtle">{t("remote.peers.switchUnsupported")}</span>
+                ) : null}
+              </label>
               {peer.switchRequests.map((request) => (
                 <span
                   key={request.name}
@@ -702,7 +729,11 @@ function ThisDevicePanel(): ReactElement {
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={busy || (request.name === "transfer" && !peer.canTransfer)}
+                    disabled={
+                      busy ||
+                      (request.name === "transfer" && !peer.canTransfer) ||
+                      (request.name === "mirror" && !peer.canMirror)
+                    }
                     data-testid={`remote-peer-${peer.deviceId}-request-${request.name}-allow`}
                     onClick={() =>
                       void apply(() =>
@@ -1316,6 +1347,9 @@ function MyDevicesPanel(): ReactElement {
           {device.switches !== undefined && device.features?.includes("transfer") === true ? (
             <SwitchLine device={device} name="transfer" />
           ) : null}
+          {device.switches !== undefined && device.features?.includes("mirror") === true ? (
+            <SwitchLine device={device} name="mirror" />
+          ) : null}
         </div>
       ))}
       <AddDeviceForm onPaired={setView} />
@@ -1355,6 +1389,22 @@ function MyDevicesPanel(): ReactElement {
             >
               {t("remote.workspaces.remove")}
             </Button>
+            {w.mirror !== undefined ? (
+              <p
+                className="basis-full pl-2 text-2xs text-fg-muted"
+                data-testid={`remote-workspace-${w.label}-mirror`}
+              >
+                {t("remote.workspaces.mirror", {
+                  dir: w.mirror.dir,
+                  files: w.mirror.files,
+                  when:
+                    w.mirror.lastSyncAt !== undefined
+                      ? new Date(w.mirror.lastSyncAt).toLocaleString()
+                      : t("remote.workspaces.mirrorNever"),
+                })}
+                {w.mirror.error !== undefined ? ` · ${w.mirror.error}` : ""}
+              </p>
+            ) : null}
           </div>
         ))}
       </div>
