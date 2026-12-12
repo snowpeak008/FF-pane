@@ -54,9 +54,18 @@ export interface InterruptBridge {
 }
 export type InterruptDecision = "pending" | "rerun" | "hold" | "cancel";
 
+/**
+ * 怎么停的（七-2 第 5 步，§15.2）：
+ * - 没写：人在 FF-pane 的会话窗口里点了停止；
+ * - external：做法起的程序被 FF-pane 外面结束了（B 的主人关的，或者不是自己跑完的）；
+ * - window-closed：人关掉了这个执行者的窗口，它在 B 上跑着的停掉了。
+ */
+export type InterruptHow = "external" | "window-closed";
+
 export interface Interruption {
   readonly id: string;
   readonly at: number;
+  readonly how?: InterruptHow;
   /** A 这边的项目。 */
   readonly projectId: string;
   /** 起这条命令的执行者窗口。 */
@@ -90,15 +99,24 @@ function clock(at: number): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+/** 怎么停的，给 AI、管理者、用户看的说法。 */
+export function howText(how: InterruptHow | undefined): string {
+  return how === "external"
+    ? "被外部结束了（B 的主人关的，或者不是自己跑完的）"
+    : how === "window-closed"
+      ? "因为用户关掉了执行者的窗口被停了"
+      : "被用户手动停了";
+}
+
 /** 执行者调远程工具时结果最前面的那段话。 */
 export function interruptNotice(item: Interruption): string {
   const task = item.taskTitle !== undefined ? `在任务「${item.taskTitle}」里` : "";
-  return `【先看这条】你${task}在 ${item.deviceName} 上起的命令「${item.command.slice(0, 120)}」在 ${clock(item.at)} 被用户手动停了（中断编号 ${item.id}）。不是你出错了，不要重试。先调 ffpane_remote，action=ack、interruption=${item.id}，回一声「知道了」，才能接着跑命令、写文件；读文件、看输出不受影响。${item.taskTitle !== undefined ? "这个任务已经转给用户决定（重跑 / 先放着 / 取消），" : ""}用户定之前不能再跑命令。`;
+  return `【先看这条】你${task}在 ${item.deviceName} 上起的「${item.command.slice(0, 120)}」在 ${clock(item.at)} ${howText(item.how)}（中断编号 ${item.id}）。不是你出错了，不要重试。先调 ffpane_remote，action=ack、interruption=${item.id}，回一声「知道了」，才能接着跑命令、写文件；读文件、看输出不受影响。${item.taskTitle !== undefined ? "这个任务已经转给用户决定（重跑 / 先放着 / 取消），" : ""}用户定之前不能再跑命令。`;
 }
 
 /** 用户定之前不能跑命令的那段话。 */
 export function lockedText(item: Interruption): string {
-  return `用户停的，等用户决定（中断编号 ${item.id}${item.taskTitle !== undefined ? `，任务「${item.taskTitle}」` : ""}）：用户选「重跑」之前，你在这个任务里不能再在 ${item.deviceName} 上跑命令。可以先汇报情况、做别的不跑命令的事。`;
+  return `${item.how === "external" ? "被外部结束的" : "用户停的"}，等用户决定（中断编号 ${item.id}${item.taskTitle !== undefined ? `，任务「${item.taskTitle}」` : ""}）：用户选「重跑」之前，你在这个任务里不能再在 ${item.deviceName} 上跑命令、按做法跑程序。可以先汇报情况、做别的不跑命令的事。`;
 }
 
 export class InterruptionBook {
@@ -202,11 +220,22 @@ export function checkInterruptions(
 ): { readonly block?: string; readonly prefix: string } {
   const unacked = items.filter((item) => !item.acked);
   const prefix = unacked.map(interruptNotice).join("\n");
-  const mutating = action === "shell" || action === "write" || action === "interrupt";
+  // 会改东西的（跑命令、停命令、写文件、按做法跑、传文件、放进项目）：没确认之前都拦
+  const mutating = [
+    "shell",
+    "write",
+    "interrupt",
+    "recipe",
+    "recipe_stop",
+    "send",
+    "fetch",
+    "place",
+  ].includes(action);
   if (mutating && unacked.length > 0) {
     return { block: prefix, prefix };
   }
-  if (action === "shell") {
+  // 用户定之前：跑命令、按做法跑都不行（选了「重跑」才解锁）
+  if (action === "shell" || action === "recipe") {
     // 锁跟着任务走：任务还卡在被中断那里才锁；管理者按用户的意思把任务接着派（不再卡住）就解了，
     // 不会因为决定丢了（比如 A 重启）一直锁着。没有任务的，只在真的在等用户决定时锁。
     const locked = items.find((item) => {

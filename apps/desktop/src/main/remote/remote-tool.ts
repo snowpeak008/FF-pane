@@ -102,6 +102,8 @@ export interface RemoteToolDeps {
   ) => Promise<RemoteResponse>;
   readonly audit?: AuditLogger;
   readonly now: () => number;
+  /** 执行者的窗口关了：它在 B 上跑着的停掉、任务转给用户定（§15.2）。 */
+  readonly windowClosed?: (windowId: string) => Promise<void>;
   /** 这个窗口现在的任务和管理者在里面允许的事（§9.3）；没接上当作没有任务。 */
   readonly taskOf?: (
     projectId: string,
@@ -578,6 +580,7 @@ const RECIPE_STATUS_TEXT: Readonly<Record<string, string>> = {
   timeout: "超时，已结束整个进程树",
   stopped: "被停了",
   "touched-protected": "碰了保护的目录，已经停了",
+  "external-ended": "被外部结束了（不是自己跑完的）",
 };
 
 /** 做法（§9.2）：列、跑、查、停。只能用对方登记过的做法，参数只能填登记过的、格式对的。 */
@@ -647,6 +650,7 @@ async function runRecipeAction(
       changed?: string[];
       startedAt: number;
       finishedAt?: number;
+      byOwner?: boolean;
     };
     const files = (Array.isArray(response["files"]) ? response["files"] : []) as {
       path: string;
@@ -658,9 +662,9 @@ async function runRecipeAction(
       Math.round(((run.finishedAt ?? Date.now()) - run.startedAt) / 60_000),
     );
     return [
-      `[${workspace.label}] 做法「${run.recipeName}」（编号 ${run.runId}）：${RECIPE_STATUS_TEXT[run.status] ?? run.status}${
-        run.exitCode !== undefined ? `，退出码 ${run.exitCode}` : ""
-      }，${minutes} 分钟`,
+      `[${workspace.label}] 做法「${run.recipeName}」（编号 ${run.runId}）：${
+        run.byOwner === true ? "被 B 的主人停了" : (RECIPE_STATUS_TEXT[run.status] ?? run.status)
+      }${run.exitCode !== undefined ? `，退出码 ${run.exitCode}` : ""}，${minutes} 分钟`,
       ...(run.error !== undefined ? [run.error] : []),
       ...(run.changed !== undefined
         ? [

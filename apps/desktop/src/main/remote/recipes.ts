@@ -40,6 +40,11 @@ export interface Recipe {
   readonly maxMinutes: number;
   /** 保护的目录：跑之前记下样子，跑的时候和跑完核对，变了就停。 */
   readonly protectedDirs: readonly string[];
+  /**
+   * 结束标记（§15.2）：程序自己跑完时一定会写到输出或任务目录里日志的一句话。
+   * 程序退出了却没看到它，就认成「被外部结束」（B 的主人在 FF-pane 外面关了它）。不写就不认。
+   */
+  readonly endMarker?: string;
   /** 上次碰了保护的目录：B 的主人点「我看过了」之前这个做法不能再用。 */
   readonly needsReview?: {
     readonly at: number;
@@ -209,6 +214,12 @@ export function recipeError(recipe: Recipe): string | undefined {
   if (recipe.protectedDirs.some((dir) => !isAbsolute(dir))) {
     return "保护的目录要写完整路径";
   }
+  if (
+    recipe.endMarker !== undefined &&
+    (recipe.endMarker.trim() === "" || recipe.endMarker.length > 200)
+  ) {
+    return "结束标记最长 200 个字";
+  }
   return undefined;
 }
 
@@ -260,6 +271,9 @@ export function coerceRecipe(item: unknown): Recipe | undefined {
     ...(typeof r["minFreeMemoryGb"] === "number" ? { minFreeMemoryGb: r["minFreeMemoryGb"] } : {}),
     maxMinutes: typeof r["maxMinutes"] === "number" ? r["maxMinutes"] : 60,
     protectedDirs: strings(r["protectedDirs"]),
+    ...(typeof r["endMarker"] === "string" && r["endMarker"].trim() !== ""
+      ? { endMarker: r["endMarker"] }
+      : {}),
     ...(typeof review === "object" &&
     review !== null &&
     typeof review["at"] === "number" &&

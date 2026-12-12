@@ -90,6 +90,38 @@ export function WorkbenchPage(): ReactElement {
   const maxWindows = queryData(configState)?.maxWorkbenchWindows ?? 12;
 
   const [confirmCloseTabId, setConfirmCloseTabId] = useState<string | null>(null);
+  /**
+   * 七-2 §15.2：要关的窗口里有执行者在别的电脑上还跑着东西：先说清楚停的是什么、属于哪个任务，
+   * 人再点一次才关（关了会停掉它，任务转给用户定）。这是人自己发起的操作，不是 AI 问人。
+   */
+  const [remoteClose, setRemoteClose] = useState<{
+    readonly windowIds: readonly string[];
+    readonly tabId?: string;
+    readonly items: readonly {
+      readonly what: string;
+      readonly deviceName: string;
+      readonly startedAt: number;
+      readonly taskTitle?: string;
+    }[];
+  } | null>(null);
+  const remoteBusy = useCallback(
+    async (windowIds: readonly string[]) => {
+      if (entry === null) {
+        return [];
+      }
+      const all = await Promise.all(
+        windowIds.map(async (windowId) => {
+          const settled = await invokeQuery("remote:window-busy", {
+            projectId: String(entry.id),
+            windowId,
+          });
+          return settled.status === "success" ? settled.data.items : [];
+        }),
+      );
+      return all.flat();
+    },
+    [entry],
+  );
   const [newWindowOpen, setNewWindowOpen] = useState(false);
   // tab：新建页；page：加到当前页末尾；after：加在某个窗口后面。满了都开新页。
   const [pendingCreate, setPendingCreate] = useState<
@@ -218,8 +250,23 @@ export function WorkbenchPage(): ReactElement {
     );
   }, [activeTab, projectLayout, requestCreate]);
 
+  const requestCloseWindow = useCallback(
+    async (windowId: string) => {
+      if (entry === null) {
+        return;
+      }
+      const items = await remoteBusy([windowId]);
+      if (items.length > 0) {
+        setRemoteClose({ windowIds: [windowId], items });
+        return;
+      }
+      void closeWindow(entry.id, windowId);
+    },
+    [closeWindow, entry, remoteBusy],
+  );
+
   const requestCloseTab = useCallback(
-    (tabId: string) => {
+    async (tabId: string) => {
       if (entry === null || projectLayout === null) {
         return;
       }
@@ -228,6 +275,11 @@ export function WorkbenchPage(): ReactElement {
         return;
       }
       const ids = tabWindowIds(tab);
+      const items = await remoteBusy(ids);
+      if (items.length > 0) {
+        setRemoteClose({ windowIds: ids, tabId, items });
+        return;
+      }
       const hasRunning = ids.some((id) => projectLayout.windows[id]?.terminalId !== undefined);
       if (hasRunning) {
         setConfirmCloseTabId(tabId);
@@ -235,7 +287,7 @@ export function WorkbenchPage(): ReactElement {
       }
       void closeTab(entry.id, tabId);
     },
-    [closeTab, entry, projectLayout],
+    [closeTab, entry, projectLayout, remoteBusy],
   );
 
   useCommandHandler("workbench-new-tab", handleNewTab);
@@ -253,13 +305,13 @@ export function WorkbenchPage(): ReactElement {
     if (entry === null || projectLayout?.focusedWindowId === null || projectLayout === null) {
       return;
     }
-    void closeWindow(entry.id, projectLayout.focusedWindowId);
+    void requestCloseWindow(projectLayout.focusedWindowId);
   });
   useCommandHandler("workbench-close-tab", () => {
     if (projectLayout?.activeTabId === null || projectLayout === null) {
       return;
     }
-    requestCloseTab(projectLayout.activeTabId);
+    void requestCloseTab(projectLayout.activeTabId);
   });
   useCommandHandler("workbench-maximize-window", () => {
     if (entry === null || projectLayout?.focusedWindowId === null || projectLayout === null) {
@@ -398,7 +450,7 @@ export function WorkbenchPage(): ReactElement {
               focusedWindowId={projectLayout.focusedWindowId}
               maximizedWindowId={projectLayout.maximizedWindowId}
               onFocus={(windowId) => focusWindow(entry.id, windowId)}
-              onClose={(windowId) => void closeWindow(entry.id, windowId)}
+              onClose={(windowId) => void requestCloseWindow(windowId)}
               onAddWindow={(windowId) => requestCreate({ mode: "after", afterWindowId: windowId })}
               onToggleMaximize={(windowId) => toggleMaximize(entry.id, windowId)}
               onRename={(windowId, title) => renameWindow(entry.id, windowId, title)}
@@ -443,6 +495,51 @@ export function WorkbenchPage(): ReactElement {
             void closeTab(entry.id, confirmCloseTabId);
           }
           setConfirmCloseTabId(null);
+        }}
+      />
+      <ConfirmDialog
+        open={remoteClose !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRemoteClose(null);
+          }
+        }}
+        title={t("workbench.remoteClose.title")}
+        description={
+          <span className="flex flex-col gap-1" data-testid="workbench-remote-close">
+            {remoteClose?.items.map((item) => (
+              <span key={`${item.deviceName}-${item.startedAt}-${item.what}`}>
+                {t("workbench.remoteClose.item", {
+                  what: item.what,
+                  device: item.deviceName,
+                  minutes: Math.max(0, Math.round((Date.now() - item.startedAt) / 60_000)),
+                })}
+                {item.taskTitle !== undefined
+                  ? t("workbench.remoteClose.task", { task: item.taskTitle })
+                  : ""}
+              </span>
+            ))}
+            <span>{t("workbench.remoteClose.body")}</span>
+          </span>
+        }
+        tone="danger"
+        confirmLabel={t("workbench.remoteClose.confirm")}
+        onConfirm={() => {
+          const target = remoteClose;
+          setRemoteClose(null);
+          if (target === null) {
+            return;
+          }
+          void (async () => {
+            for (const windowId of target.windowIds) {
+              await invokeQuery("remote:window-closing", { projectId: String(entry.id), windowId });
+            }
+            if (target.tabId !== undefined) {
+              await closeTab(entry.id, target.tabId);
+            } else if (target.windowIds[0] !== undefined) {
+              await closeWindow(entry.id, target.windowIds[0]);
+            }
+          })();
         }}
       />
       <NewWindowDialog

@@ -293,6 +293,11 @@ async function main() {
     process.stdout.write(
       `FFPANE_RECIPE_RUN=${ran?.text.includes("RECIPE_RAN Sea.Tests") ? "ok" : `bad:${(ran?.text ?? "").slice(0, 300)}`}\n`,
     );
+    // §15.2：起一个跑很久的，等人关窗口
+    const long = await tool("ffpane_remote", { action: "recipe", recipe: "E2E Long", waitSec: 0 });
+    process.stdout.write(
+      `FFPANE_RECIPE_LONG=${long.text.includes("还在跑") ? "running" : `bad:${long.text.slice(0, 200)}`}\n`,
+    );
     process.stdout.write("FFPANE_RECIPE_DONE=1\n");
     keepAlive();
     return;

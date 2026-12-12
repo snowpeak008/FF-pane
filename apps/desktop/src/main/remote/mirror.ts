@@ -341,7 +341,9 @@ export class MirrorSyncer {
   tick(): Promise<void> {
     const run = (): Promise<void> => this.round();
     this.queue = this.queue.then(run).catch((error: unknown) => {
-      this.deps.log?.(`代码镜像同步出错：${error instanceof Error ? error.message : String(error)}`);
+      this.deps.log?.(
+        `代码镜像同步出错：${error instanceof Error ? error.message : String(error)}`,
+      );
     });
     return this.queue;
   }

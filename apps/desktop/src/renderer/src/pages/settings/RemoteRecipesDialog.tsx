@@ -34,6 +34,7 @@ interface Draft {
   readonly minFreeMemoryGb: string;
   readonly maxMinutes: string;
   readonly protectedDirs: string;
+  readonly endMarker: string;
 }
 
 function newId(): string {
@@ -51,6 +52,7 @@ function toDraft(recipe: Omit<RemoteRecipeView, "id">, id: string): Draft {
     minFreeMemoryGb: recipe.minFreeMemoryGb !== undefined ? String(recipe.minFreeMemoryGb) : "",
     maxMinutes: String(recipe.maxMinutes),
     protectedDirs: recipe.protectedDirs.join("\n"),
+    endMarker: recipe.endMarker ?? "",
   };
 }
 
@@ -82,6 +84,7 @@ function fromDraft(draft: Draft): RemoteRecipeView {
       : {}),
     maxMinutes: Number(draft.maxMinutes),
     protectedDirs: lines(draft.protectedDirs),
+    ...(draft.endMarker.trim() !== "" ? { endMarker: draft.endMarker.trim() } : {}),
   };
 }
 
@@ -331,6 +334,16 @@ function RecipesBody({ projectId }: { readonly projectId: string }): ReactElemen
             onChange={(e) => set({ protectedDirs: e.target.value })}
           />
           <span className="text-2xs text-fg-subtle">{t("remote.recipes.protectedHint")}</span>
+        </label>
+        <label className="flex flex-col gap-1" htmlFor="recipe-endMarker">
+          {t("remote.recipes.endMarker")}
+          <Input
+            id="recipe-endMarker"
+            value={draft.endMarker}
+            data-testid="remote-recipe-end-marker"
+            onChange={(e) => set({ endMarker: e.target.value })}
+          />
+          <span className="text-2xs text-fg-subtle">{t("remote.recipes.endMarkerHint")}</span>
         </label>
         <div className="flex gap-2">
           <Button

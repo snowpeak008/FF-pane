@@ -306,6 +306,46 @@ describe("按做法跑", () => {
     }
   });
 
+  it("结束标记（§15.2）：退出了却没看到它，认成被外部结束；看到了就是跑完了", async () => {
+    const runner = new RecipeRunner({ now: () => Date.now() });
+    closers.push(() => runner.dispose());
+    const normal = await runner.start({
+      recipe: recipe({ endMarker: "FAKE_UNITY_DONE" }),
+      project: project(),
+      device,
+      by: "执行者 1",
+      values: {},
+    });
+    const killed = await runner.start({
+      recipe: recipe({ lock: "other", endMarker: "NEVER_PRINTED" }),
+      project: project(),
+      device,
+      by: "执行者 1",
+      values: {},
+    });
+    expect(normal.ok && killed.ok).toBe(true);
+    if (normal.ok && killed.ok) {
+      expect((await runner.wait(normal.run.runId, 20_000))?.status).toBe("exited");
+      const ext = await runner.wait(killed.run.runId, 20_000);
+      expect(ext?.status).toBe("external-ended");
+      expect(ext?.error).toContain("NEVER_PRINTED");
+    }
+    // B 的主人在 FF-pane 里点停：记成主人停的
+    const owner = await runner.start({
+      recipe: recipe({ lock: "third" }),
+      project: project(),
+      device,
+      by: "执行者 1",
+      values: { sleepMs: "60000" },
+    });
+    if (owner.ok) {
+      runner.stop(owner.run.runId, "B 的主人停了", true);
+      const done = await runner.wait(owner.run.runId, 20_000);
+      expect(done?.status).toBe("stopped");
+      expect(done?.byOwner).toBe(true);
+    }
+  });
+
   it("碰了保护的目录：马上停、标出来、记到做法上", async () => {
     const saves = tempDir();
     writeFileSync(join(saves, "save.dat"), "real save");
@@ -432,24 +472,38 @@ describe("真的走一遍：A 的执行者按 B 登记的做法跑程序", () =>
       discoveryPort,
       log: () => {},
       retryDelays: [5, 10],
+      recipeWatchMs: 200,
     });
     await a.start();
     closers.push(() => a.close());
     // 工作台那边是假的：执行者 1 的当前任务，管理者在里面允许了哪些做法（§9.3）
     let allow: { recipes?: string[] } | undefined;
+    let taskStatus = "doing";
+    const marked: string[] = [];
+    const toManager: string[] = [];
+    const decisions: { question: string; onAnswer: (choice: string) => void }[] = [];
     a.setInterruptBridge({
       taskOfWindow: async ({ windowId }) =>
         windowId === "w-exec"
           ? {
               id: "t-sea",
               title: "跑海面测试",
-              status: "doing",
+              status: taskStatus,
               ...(allow !== undefined ? { allow } : {}),
             }
           : undefined,
-      markTaskInterrupted: async () => {},
-      notifyManager: async () => true,
-      requestDecision: async () => undefined,
+      markTaskInterrupted: async ({ note }) => {
+        marked.push(note);
+        taskStatus = "blocked";
+      },
+      notifyManager: async ({ text }) => {
+        toManager.push(text);
+        return true;
+      },
+      requestDecision: async ({ question, onAnswer }) => {
+        decisions.push({ question, onAnswer });
+        return `d-${decisions.length}`;
+      },
     });
     const probed = await a.probe("127.0.0.1", port);
     const device = await a.pair({
@@ -537,6 +591,74 @@ describe("真的走一遍：A 的执行者按 B 登记的做法跑程序", () =>
     expect(blocked.text).toContain("我看过了");
     await b.recipeReviewed("bp", "r-test-2");
     expect((await b.hostView()).shares[0]?.recipesNeedReview).toBe(0);
+
+    // §15.2：B 的主人在 FF-pane 里停了执行者起的做法 → A 认成被外部结束：任务转给用户定、管理者收到、
+    // 执行者下一次调工具先看到、要先确认；用户选重跑之前不能再按做法跑
+    const longOne = await tool(REMOTE_TOOL_NAME, {
+      action: "recipe",
+      recipe: "Unity 跑 EditMode 测试",
+      params: { sleepMs: "60000" },
+      waitSec: 0,
+    });
+    const longOneId = /编号 (run-[a-z0-9-]+)/.exec(longOne.text)?.[1] as string;
+    expect(await a.windowBusy("ap", "w-exec")).toEqual([
+      expect.objectContaining({ what: "做法「Unity 跑 EditMode 测试」", taskTitle: "跑海面测试" }),
+    ]);
+    b.recipeRunner.stop(longOneId, "B 的主人停了", true);
+    await b.recipeRunner.wait(longOneId, 20_000);
+    await expect
+      .poll(() => toManager.length, { timeout: 20_000, interval: 100 })
+      .toBeGreaterThan(0);
+    expect(toManager[0]).toContain("被外部结束");
+    expect(marked[0]).toContain("被外部结束");
+    expect(decisions[0]?.question).toContain("被外部结束");
+    const gated = await tool(REMOTE_TOOL_NAME, {
+      action: "recipe",
+      recipe: "Unity 跑 EditMode 测试",
+    });
+    expect(gated.isError).toBe(true);
+    expect(gated.text).toContain("被外部结束");
+    const interruption = /interruption=(i-[a-z0-9-]+)/.exec(gated.text)?.[1] as string;
+    await tool(REMOTE_TOOL_NAME, { action: "ack", interruption });
+    const locked = await tool(REMOTE_TOOL_NAME, {
+      action: "recipe",
+      recipe: "Unity 跑 EditMode 测试",
+    });
+    expect(locked.isError).toBe(true);
+    expect(locked.text).toContain("等用户决定");
+    decisions[0]?.onAnswer("重跑");
+    taskStatus = "doing";
+
+    // §15.2：人关掉执行者的窗口：它在 B 上跑着的做法停掉、任务转给用户定
+    const third = await tool(REMOTE_TOOL_NAME, {
+      action: "recipe",
+      recipe: "Unity 跑 EditMode 测试",
+      params: { sleepMs: "60000" },
+      waitSec: 0,
+    });
+    const thirdId = /编号 (run-[a-z0-9-]+)/.exec(third.text)?.[1] as string;
+    expect(thirdId).toBeDefined();
+    await a.windowClosed("w-exec");
+    const closed = await b.recipeRunner.wait(thirdId, 20_000);
+    expect(closed?.status).toBe("stopped");
+    await expect
+      .poll(() => toManager.some((text) => text.includes("关掉了执行者的窗口")), {
+        timeout: 20_000,
+      })
+      .toBe(true);
+    expect(await a.windowBusy("ap", "w-exec")).toEqual([]);
+    // 这一条也要先确认、等用户选重跑
+    const again = await tool(REMOTE_TOOL_NAME, {
+      action: "recipe",
+      recipe: "Unity 跑 EditMode 测试",
+    });
+    expect(again.text).toContain("关掉了执行者的窗口");
+    await tool(REMOTE_TOOL_NAME, {
+      action: "ack",
+      interruption: /interruption=(i-[a-z0-9-]+)/.exec(again.text)?.[1] as string,
+    });
+    decisions.at(-1)?.onAnswer("重跑");
+    taskStatus = "doing";
 
     // 跑着的时候 B 点断开：马上停
     const long = await tool(REMOTE_TOOL_NAME, {

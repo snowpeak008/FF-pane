@@ -3920,6 +3920,8 @@ export async function createWorkbenchCliLayer(
       returnTasks: (input) => returnTasksOfClosedWindow({ ...input, now: () => Date.now() }),
       releaseRuntime: (windowId) => {
         outsideRunner.killWindow(windowId);
+        // §15.2：管理者关掉执行者的窗口：它在别的电脑上跑着的停掉、任务转给用户定
+        void options.remote?.windowClosed?.(windowId).catch(() => undefined);
         modelEffort.drop(windowId);
         policyRestartPending.delete(windowId);
         void mcpRegistry.release(windowId);

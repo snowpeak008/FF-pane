@@ -101,6 +101,8 @@ test("做法：B 从模板登记、A 的 AI 只能按登记的做法跑、拿到
     const bDir = e2eTempDir("ffpane-e2e-recipe-b-");
     const toolDir = e2eTempDir("ffpane-e2e-recipe-tool-");
     const fakeUnity = join(toolDir, "fake-unity.js");
+    const slowUnity = join(toolDir, "slow-unity.js");
+    writeFileSync(slowUnity, "setTimeout(() => {}, 600000);");
     writeFileSync(
       fakeUnity,
       [
@@ -139,6 +141,21 @@ test("做法：B 从模板登记、A 的 AI 只能按登记的做法跑、拿到
     await expect(dialog.getByTestId("remote-recipe")).toContainText("E2E Tests");
     await b.keyboard.press("Escape");
     await expect(b.getByTestId(`remote-share-${bProject}-recipes`)).toContainText("(1)");
+
+    // 第二个做法：跑很久（测关窗口）
+    const saved = (await invoke(b, "remote:recipe-save", {
+      projectId: bProject,
+      recipe: {
+        id: "r-e2e-long",
+        name: "E2E Long",
+        program: process.execPath,
+        args: [slowUnity],
+        params: [],
+        maxMinutes: 10,
+        protectedDirs: [],
+      },
+    })) as { ok: boolean; error?: string };
+    expect(saved.error).toBeUndefined();
 
     await invoke(b, "remote:pairing-create", { projectIds: [bProject] });
     const hostView = (await invoke(b, "remote:host-view")) as { pairing?: { code: string } };
@@ -226,7 +243,7 @@ test("做法：B 从模板登记、A 的 AI 只能按登记的做法跑、拿到
             updatedAt: now,
             createdBy: { windowId: "m1", title: "Manager", role: "manager" },
             assignee: { windowId, title: "Worker", role: "worker" },
-            allow: { recipes: ["E2E Tests"] },
+            allow: { recipes: ["E2E Tests", "E2E Long"] },
             events: [],
           },
         ],
@@ -239,12 +256,30 @@ test("做法：B 从模板登记、A 的 AI 只能按登记的做法跑、拿到
     expect(replay).toContain("FFPANE_RECIPE_LIST=ok");
     expect(replay).toContain("FFPANE_RECIPE_MISSING=denied");
     expect(replay).toContain("FFPANE_RECIPE_RUN=ok");
+    expect(replay).toContain("FFPANE_RECIPE_LONG=running");
+
+    // ---- §15.2：人关掉这个执行者的窗口：先说清楚它在 B 上跑着什么、属于哪个任务，再点一次才关 ----
+    await win.getByRole("button", { name: "Close window" }).click();
+    const warning = a.getByTestId("workbench-remote-close");
+    await expect(warning).toContainText("E2E Long");
+    await expect(warning).toContainText("Run the sea tests");
+    await a.getByRole("button", { name: "Stop and close" }).click();
+    await expect(a.getByTestId("workbench-window")).toHaveCount(0);
 
     // ---- B 的做法窗口里看得到跑过的这次 ----
     await b.getByTestId(`remote-share-${bProject}-recipes`).click();
-    const run = b.getByTestId("remote-recipe-run").first();
-    await expect(run).toHaveAttribute("data-status", "exited", { timeout: 10_000 });
-    await expect(run).toContainText("E2E Tests");
+    // 跑很久的那个被停了；跑完的那个还在
+    const runs = b.getByTestId("remote-recipe-run");
+    await expect(runs.filter({ hasText: "E2E Long" })).toHaveAttribute("data-status", "stopped", {
+      timeout: 15_000,
+    });
+    await expect(runs.filter({ hasText: "E2E Tests" })).toHaveAttribute("data-status", "exited");
+    // A 的任务账本里这条任务转给用户定（被中断）
+    await expect
+      .poll(() => readFileSync(join(aDir, ".ffpane", "tasks", "active.json"), "utf8"), {
+        timeout: 15_000,
+      })
+      .toContain("blocked");
   } finally {
     await clientApp.cleanup();
     await hostApp.cleanup();

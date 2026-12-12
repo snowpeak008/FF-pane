@@ -12,7 +12,7 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, readdir, stat } from "node:fs/promises";
+import { mkdir, open, readdir, stat } from "node:fs/promises";
 import { freemem } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { buildRecipeArgs, type DirShape, dirShape, type Recipe, shapeChanges } from "./recipes";
@@ -23,7 +23,9 @@ export type RecipeRunStatus =
   | "failed-to-start"
   | "timeout"
   | "stopped"
-  | "touched-protected";
+  | "touched-protected"
+  /** 程序退出了，但不是自己跑完的（没看到结束标记），§15.2。 */
+  | "external-ended";
 
 export interface RecipeRunView {
   readonly runId: string;
@@ -46,6 +48,8 @@ export interface RecipeRunView {
   readonly output: string;
   /** 碰了保护的目录时：变了哪些文件。 */
   readonly changed?: readonly string[];
+  /** B 的主人在 FF-pane 里点停的（对 A 来说也算外部结束）。 */
+  readonly byOwner?: true;
 }
 
 interface Run {
@@ -54,9 +58,12 @@ interface Run {
   readonly lock?: string;
   readonly done: Promise<void>;
   finish: () => void;
+  /** 结果定下来了（结束标记、保护的目录都核对完了）。 */
+  settled: boolean;
   timers: NodeJS.Timeout[];
   readonly shapes: ReadonlyMap<string, DirShape>;
   readonly projectRoot: string;
+  readonly endMarker?: string;
 }
 
 export interface RecipeRunnerDeps {
@@ -201,9 +208,11 @@ export class RecipeRunner {
         finish = resolveDone;
       }),
       finish: () => finish(),
+      settled: false,
       timers: [],
       shapes,
       projectRoot: root,
+      ...(recipe.endMarker !== undefined ? { endMarker: recipe.endMarker } : {}),
     };
     this.runs.set(runId, run);
     if (recipe.lock !== undefined) {
@@ -328,6 +337,18 @@ export class RecipeRunner {
       ...(error !== undefined && run.view.error === undefined ? { error } : {}),
       finishedAt: this.deps.now(),
     };
+    // §15.2：自己退出的，看有没有结束标记；没有就是被外部结束了（比如 B 的主人在任务管理器里关了它）
+    if (
+      run.view.status === "exited" &&
+      run.endMarker !== undefined &&
+      !(await this.sawEndMarker(run, run.endMarker))
+    ) {
+      run.view = {
+        ...run.view,
+        status: "external-ended",
+        error: `程序退出了，但没看到结束标记「${run.endMarker}」：不是自己跑完的，可能被人在 FF-pane 外面关了`,
+      };
+    }
     // 跑完再核对一次保护的目录（跑得快的，中间的核对可能还没轮到）
     if (run.shapes.size > 0 && run.view.changed === undefined) {
       const changed: string[] = [];
@@ -351,6 +372,7 @@ export class RecipeRunner {
         });
       }
     }
+    run.settled = true;
     run.finish();
     this.deps.onChanged?.();
   }
@@ -361,7 +383,7 @@ export class RecipeRunner {
     if (run === undefined) {
       return undefined;
     }
-    if (run.view.finishedAt === undefined && waitMs > 0) {
+    if (!run.settled && waitMs > 0) {
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([
         run.done,
@@ -376,12 +398,43 @@ export class RecipeRunner {
     return run.view;
   }
 
-  stop(runId: string, reason: string): RecipeRunView | undefined {
+  stop(runId: string, reason: string, byOwner = false): RecipeRunView | undefined {
     const run = this.runs.get(runId);
     if (run !== undefined) {
+      if (byOwner && run.view.status === "running") {
+        run.view = { ...run.view, byOwner: true };
+      }
       this.kill(run, "stopped", reason);
     }
     return run?.view;
+  }
+
+  /** 输出或任务目录里的日志（每个看最后 256 KB）里有没有结束标记。 */
+  private async sawEndMarker(run: Run, marker: string): Promise<boolean> {
+    if (run.view.output.includes(marker)) {
+      return true;
+    }
+    for (const file of await this.taskFiles(run.view.runId)) {
+      if (!/\.(log|txt|xml|json)$/i.test(file.path)) {
+        continue;
+      }
+      const full = join(run.projectRoot, ...run.view.taskDir.split("/"), ...file.path.split("/"));
+      const start = Math.max(0, file.size - 256 * 1024);
+      const handle = await open(full, "r").catch(() => undefined);
+      if (handle === undefined) {
+        continue;
+      }
+      try {
+        const buffer = Buffer.alloc(file.size - start);
+        await handle.read(buffer, 0, buffer.length, start);
+        if (buffer.toString("utf8").includes(marker)) {
+          return true;
+        }
+      } finally {
+        await handle.close();
+      }
+    }
+    return false;
   }
 
   /** B 的主人断开、移除了这台电脑：它起的都停掉（§9.4）。 */
@@ -395,7 +448,7 @@ export class RecipeRunner {
 
   /** 关的时候：停掉还在跑的，等它们真的退出（最多 5 秒）。 */
   async dispose(): Promise<void> {
-    const running = [...this.runs.values()].filter((r) => r.view.finishedAt === undefined);
+    const running = [...this.runs.values()].filter((r) => !r.settled);
     for (const run of running) {
       this.kill(run, "stopped", "FF-pane 关了");
     }

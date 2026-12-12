@@ -738,6 +738,8 @@ export interface RemoteRecipeView {
   readonly minFreeMemoryGb?: number;
   readonly maxMinutes: number;
   readonly protectedDirs: readonly string[];
+  /** 结束标记：程序自己跑完时一定会写的一句话；退出了却没看到就认成被外部结束（§15.2）。 */
+  readonly endMarker?: string;
   /** 上次碰了保护的目录，等 B 的主人点「我看过了」。 */
   readonly needsReview?: {
     readonly at: number;
@@ -752,7 +754,8 @@ export type RemoteRecipeRunStatus =
   | "failed-to-start"
   | "timeout"
   | "stopped"
-  | "touched-protected";
+  | "touched-protected"
+  | "external-ended";
 
 /** B 端：按做法跑过的一次。 */
 export interface RemoteRecipeRunView {
@@ -768,6 +771,8 @@ export interface RemoteRecipeRunView {
   readonly error?: string;
   readonly taskDir: string;
   readonly changed?: readonly string[];
+  /** B 的主人在 FF-pane 里点停的。 */
+  readonly byOwner?: boolean;
 }
 
 /** B 端：本机收件区里的一次传输（别的电脑传过来的）。 */
@@ -2733,6 +2738,23 @@ export interface IpcInvokeContracts {
     request: { readonly id: string };
     response: { readonly ok: boolean; readonly error?: string };
   };
+  /** 七-2 §15.2：关窗口之前，这个执行者在别的电脑上还有什么在跑。 */
+  "remote:window-busy": {
+    request: { readonly projectId: string; readonly windowId: string };
+    response: {
+      readonly items: readonly {
+        readonly what: string;
+        readonly deviceName: string;
+        readonly startedAt: number;
+        readonly taskTitle?: string;
+      }[];
+    };
+  };
+  /** 人确认关窗口：它在别的电脑上跑着的停掉、任务转给用户定。 */
+  "remote:window-closing": {
+    request: { readonly projectId: string; readonly windowId: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
   /** 七-2 §9.2：B 的主人给开放项目登记做法。templates 是现成的模板。 */
   "remote:recipes": {
     request: { readonly projectId: string };
@@ -3104,6 +3126,8 @@ export const INVOKE_CHANNELS = [
   "remote:transfer-retry",
   "remote:inbox-cancel",
   "remote:recipes",
+  "remote:window-busy",
+  "remote:window-closing",
   "remote:recipe-save",
   "remote:recipe-delete",
   "remote:recipe-reviewed",

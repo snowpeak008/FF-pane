@@ -157,10 +157,14 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
       simple(() => service.recipeReviewed(String(projectId), String(id))),
     "remote:recipe-stop": ({ runId }) =>
       simple(() => {
-        if (service.recipeRunner.stop(String(runId), "B 的主人停了") === undefined) {
+        if (service.recipeRunner.stop(String(runId), "B 的主人停了", true) === undefined) {
           throw new Error("没有这次运行");
         }
       }),
+    "remote:window-busy": async ({ projectId, windowId }) => ({
+      items: await service.windowBusy(String(projectId), String(windowId)).catch(() => []),
+    }),
+    "remote:window-closing": ({ windowId }) => simple(() => service.windowClosed(String(windowId))),
     "remote:client-view": () => service.clientView(),
     "remote:refresh": async () => {
       await service.refresh();

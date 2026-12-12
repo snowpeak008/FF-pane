@@ -94,8 +94,10 @@ import {
 import {
   checkInterruptions,
   decisionOf,
+  howText,
   INTERRUPT_CHOICES,
   type InterruptBridge,
+  type InterruptHow,
   InterruptionBook,
 } from "./interruptions";
 import { MirrorSyncer, mirrorManifest, mirrorReadable } from "./mirror";
@@ -179,6 +181,8 @@ export interface RemoteServiceOptions {
   readonly transferChunkBytes?: number;
   /** 代码镜像多久同步一次（毫秒，测试用）。 */
   readonly mirrorIntervalMs?: number;
+  /** AI 起的做法多久查一次（毫秒，测试用）。 */
+  readonly recipeWatchMs?: number;
   /** 做法怎么起进程、查内存（测试用）。 */
   readonly recipeRunner?: Partial<
     Pick<
@@ -312,11 +316,11 @@ export class RemoteService {
       return;
     }
     for (const item of await this.interruptions.pending()) {
-      const what = `执行者「${item.windowTitle}」${item.taskTitle !== undefined ? `在任务「${item.taskTitle}」里` : ""}在 ${item.deviceName} 上起的命令「${item.command.slice(0, 120)}」`;
+      const what = `执行者「${item.windowTitle}」${item.taskTitle !== undefined ? `在任务「${item.taskTitle}」里` : ""}在 ${item.deviceName} 上起的「${item.command.slice(0, 120)}」`;
       const decisionId = await bridge
         .requestDecision({
           projectId: item.projectId,
-          question: `${what}被你停了，接下来怎么办？`,
+          question: `${what}${item.how === undefined ? "被你停了" : howText(item.how)}，接下来怎么办？`,
           options: INTERRUPT_CHOICES,
           onAnswer: (choice) => {
             void this.interruptions.decide(item.id, decisionOf(choice));
@@ -369,6 +373,20 @@ export class RemoteService {
   readonly recipeRunner: RecipeRunner;
   /** A 端：对方项目的代码镜像（§6.3）。 */
   readonly mirrors: MirrorSyncer;
+  /** A 端：AI 窗口在 B 上按做法起的、还没跑完的（§15.2：被外部结束、窗口被关时要知道是谁的）。 */
+  private readonly recipeWatch = new Map<
+    string,
+    {
+      readonly deviceId: string;
+      readonly remoteProjectId: string;
+      readonly windowId: string;
+      readonly windowTitle: string;
+      readonly recipeName: string;
+      readonly startedAt: number;
+    }
+  >();
+  private readonly recipeSettled = new Set<string>();
+  private recipeWatchTimer: NodeJS.Timeout | undefined;
   private mirrorTimer: NodeJS.Timeout | undefined;
   private readonly transferQuota: TransferQuota;
 
@@ -818,6 +836,176 @@ export class RemoteService {
       void this.mirrorTick();
     }, this.options.mirrorIntervalMs ?? 60_000);
     this.mirrorTimer.unref?.();
+    this.recipeWatchTimer = setInterval(() => {
+      void this.pollRecipeWatch();
+    }, this.options.recipeWatchMs ?? 15_000);
+    this.recipeWatchTimer.unref?.();
+  }
+
+  /** A 端：AI 起的做法跑完了没有、是不是被外部结束了（§15.2）。 */
+  private async pollRecipeWatch(): Promise<void> {
+    for (const [runId, watch] of [...this.recipeWatch]) {
+      if (this.pool.status(watch.deviceId).state !== "online") {
+        continue;
+      }
+      const response = await this.request(watch.deviceId, {
+        op: "recipe.status",
+        projectId: watch.remoteProjectId,
+        runId,
+        waitSec: 0,
+        caller: { permission: "read-only", windowTitle: "FF-pane" },
+      }).catch(() => undefined);
+      if (response !== undefined && !response.ok && response.code === "not-found") {
+        // B 重启过：那时在跑的已经停了，不再盯
+        this.recipeWatch.delete(runId);
+      }
+    }
+  }
+
+  /** A 端：看到一次做法的结果：跑完了就不再盯；被外部结束的走来回确认。 */
+  private async observeRecipeRun(
+    deviceId: string,
+    remoteProjectId: string,
+    caller: { readonly windowId?: string; readonly windowTitle?: string },
+    run: Record<string, unknown> | undefined,
+  ): Promise<void> {
+    if (run === undefined || typeof run["runId"] !== "string") {
+      return;
+    }
+    const runId = run["runId"];
+    const status = String(run["status"] ?? "");
+    if (status === "running") {
+      if (caller.windowId !== undefined && !this.recipeWatch.has(runId)) {
+        this.recipeWatch.set(runId, {
+          deviceId,
+          remoteProjectId,
+          windowId: caller.windowId,
+          windowTitle: caller.windowTitle ?? caller.windowId,
+          recipeName: String(run["recipeName"] ?? ""),
+          startedAt: typeof run["startedAt"] === "number" ? run["startedAt"] : this.now(),
+        });
+      }
+      return;
+    }
+    const watch = this.recipeWatch.get(runId);
+    this.recipeWatch.delete(runId);
+    const external =
+      status === "external-ended" || (status === "stopped" && run["byOwner"] === true);
+    const windowId = watch?.windowId ?? caller.windowId;
+    if (!external || windowId === undefined || this.recipeSettled.has(runId)) {
+      return;
+    }
+    this.recipeSettled.add(runId);
+    const workspace = (await readClientConfig(this.clientFile)).workspaces.find(
+      (w) => w.deviceId === deviceId && w.remoteProjectId === remoteProjectId,
+    );
+    if (workspace === undefined) {
+      return;
+    }
+    await this.registerInterruption(
+      { deviceId, projectId: workspace.projectId },
+      {
+        windowId,
+        windowTitle: watch?.windowTitle ?? caller.windowTitle ?? windowId,
+        command: `做法「${watch?.recipeName ?? String(run["recipeName"] ?? "")}」`,
+      },
+      "external",
+    );
+  }
+
+  /** A 端：这个窗口在 B 上还有什么在跑（人关窗口之前先说清楚，§15.2）。 */
+  async windowBusy(
+    projectId: string,
+    windowId: string,
+  ): Promise<
+    readonly {
+      readonly what: string;
+      readonly deviceName: string;
+      readonly startedAt: number;
+      readonly taskTitle?: string;
+    }[]
+  > {
+    const config = await readClientConfig(this.clientFile);
+    const names = new Map(config.devices.map((d) => [d.deviceId, d.name]));
+    const mine = new Set(
+      config.workspaces
+        .filter((w) => w.projectId === projectId)
+        .map((w) => `${w.deviceId}|${w.remoteProjectId}`),
+    );
+    const task = await this.interruptBridge
+      ?.taskOfWindow({ projectId, windowId })
+      .catch(() => undefined);
+    const out: { what: string; deviceName: string; startedAt: number; taskTitle?: string }[] = [];
+    for (const [key, running] of this.aiRunning) {
+      if (running.windowId === windowId && mine.has(key)) {
+        out.push({
+          what: running.command,
+          deviceName: names.get(key.split("|")[0] ?? "") ?? "",
+          startedAt: running.at,
+          ...(task !== undefined ? { taskTitle: task.title } : {}),
+        });
+      }
+    }
+    for (const watch of this.recipeWatch.values()) {
+      if (watch.windowId === windowId && mine.has(`${watch.deviceId}|${watch.remoteProjectId}`)) {
+        out.push({
+          what: `做法「${watch.recipeName}」`,
+          deviceName: names.get(watch.deviceId) ?? watch.deviceId,
+          startedAt: watch.startedAt,
+          ...(task !== undefined ? { taskTitle: task.title } : {}),
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * A 端：执行者的窗口关了（人关的、或者管理者关的）：它在 B 上跑着的命令、做法停掉，
+   * 记成中断、任务转给用户定（§15.2）。
+   */
+  async windowClosed(windowId: string): Promise<void> {
+    const config = await readClientConfig(this.clientFile);
+    const projectOf = (deviceId: string, remoteProjectId: string) =>
+      config.workspaces.find(
+        (w) => w.deviceId === deviceId && w.remoteProjectId === remoteProjectId,
+      )?.projectId;
+    for (const [key, running] of [...this.aiRunning]) {
+      if (running.windowId !== windowId) {
+        continue;
+      }
+      const [deviceId = "", remoteProjectId = ""] = key.split("|");
+      const projectId = projectOf(deviceId, remoteProjectId);
+      const response = await this.request(deviceId, {
+        op: "shell.interrupt",
+        projectId: remoteProjectId,
+        caller: this.humanCaller(),
+      }).catch(() => undefined);
+      this.aiRunning.delete(key);
+      if (response?.ok === true && projectId !== undefined) {
+        await this.registerInterruption({ deviceId, projectId }, running, "window-closed");
+      }
+    }
+    for (const [runId, watch] of [...this.recipeWatch]) {
+      if (watch.windowId !== windowId) {
+        continue;
+      }
+      this.recipeWatch.delete(runId);
+      this.recipeSettled.add(runId);
+      const projectId = projectOf(watch.deviceId, watch.remoteProjectId);
+      const response = await this.request(watch.deviceId, {
+        op: "recipe.stop",
+        projectId: watch.remoteProjectId,
+        runId,
+        caller: this.humanCaller(),
+      }).catch(() => undefined);
+      if (response?.ok === true && projectId !== undefined) {
+        await this.registerInterruption(
+          { deviceId: watch.deviceId, projectId },
+          { windowId, windowTitle: watch.windowTitle, command: `做法「${watch.recipeName}」` },
+          "window-closed",
+        );
+      }
+    }
   }
 
   /** A 端：同步一轮代码镜像（还没打过招呼的设备先打一次，才知道对方开没开「存代码」）。 */
@@ -1257,6 +1445,7 @@ export class RemoteService {
       ...(run.error !== undefined ? { error: run.error } : {}),
       taskDir: run.taskDir,
       ...(run.changed !== undefined ? { changed: run.changed } : {}),
+      ...(run.byOwner === true ? { byOwner: true } : {}),
     };
   }
 
@@ -1928,6 +2117,20 @@ export class RemoteService {
     });
     this.notePeerDisconnected(deviceId, response);
     this.readHashes.observe(deviceId, request, response);
+    // §15.2：AI 按做法起的，记下是谁的；跑完、被外部结束的在这里看到
+    if (
+      response.ok &&
+      (request.op === "recipe.run" ||
+        request.op === "recipe.status" ||
+        request.op === "recipe.stop")
+    ) {
+      await this.observeRecipeRun(
+        deviceId,
+        request.projectId,
+        request.op === "recipe.run" ? request.caller : {},
+        response["run"] as Record<string, unknown> | undefined,
+      );
+    }
     // §15：记下正在跑的命令是哪个 AI 窗口起的（人在界面上停的时候要知道停的是谁的）
     // 只在命令真的起了、或者真的结束了的时候改；别的窗口被拒（「还在跑」）不动它。
     if (request.op === "shell.exec" && response.ok) {
@@ -2023,6 +2226,7 @@ export class RemoteService {
       },
       taskOf: async (projectId, windowId) =>
         this.interruptBridge?.taskOfWindow({ projectId, windowId }).catch(() => undefined),
+      windowClosed: (windowId) => this.windowClosed(windowId),
       transfers: {
         start: (input) => this.startTransfer(input),
         list: async (projectId) =>
@@ -2163,6 +2367,7 @@ export class RemoteService {
   private async registerInterruption(
     target: { readonly deviceId: string; readonly projectId: string },
     running: { readonly windowId: string; readonly windowTitle: string; readonly command: string },
+    how?: InterruptHow,
   ): Promise<void> {
     const bridge = this.interruptBridge;
     const task = await bridge
@@ -2181,6 +2386,7 @@ export class RemoteService {
       windowTitle: running.windowTitle,
       deviceName,
       command: running.command,
+      ...(how !== undefined ? { how } : {}),
       ...(task !== undefined ? { taskId: task.id, taskTitle: task.title } : {}),
       acked: false,
       decision: "pending",
@@ -2188,13 +2394,16 @@ export class RemoteService {
     if (bridge === undefined) {
       return;
     }
-    const what = `执行者「${running.windowTitle}」${task !== undefined ? `在任务「${task.title}」里` : ""}在 ${deviceName} 上起的命令「${running.command.slice(0, 120)}」`;
+    const what = `执行者「${running.windowTitle}」${task !== undefined ? `在任务「${task.title}」里` : ""}在 ${deviceName} 上起的「${running.command.slice(0, 120)}」`;
+    const happened = howText(how);
+    const reason =
+      how === "external" ? "被外部结束" : how === "window-closed" ? "窗口被关" : "被用户中断";
     if (task !== undefined) {
       await bridge
         .markTaskInterrupted({
           projectId: target.projectId,
           taskId: task.id,
-          note: `被用户中断：${what}被用户手动停了（中断编号 ${id}），等用户决定：${INTERRUPT_CHOICES.join(" / ")}`,
+          note: `${reason}：${what}${happened}（中断编号 ${id}），等用户决定：${INTERRUPT_CHOICES.join(" / ")}`,
         })
         .catch(() => undefined);
     }
@@ -2202,13 +2411,13 @@ export class RemoteService {
       .notifyManager({
         projectId: target.projectId,
         fromTitle: "用户",
-        text: `${what}被用户手动停了（中断编号 ${id}）。已经请用户决定（${INTERRUPT_CHOICES.join(" / ")}），定之前这个执行者在这个任务里不能再跑命令；用户的决定会再告诉你。`,
+        text: `${what}${happened}（中断编号 ${id}）。已经请用户决定（${INTERRUPT_CHOICES.join(" / ")}），定之前这个执行者在这个任务里不能再跑命令；用户的决定会再告诉你。`,
       })
       .catch(() => false);
     const decisionId = await bridge
       .requestDecision({
         projectId: target.projectId,
-        question: `${what}被你停了，接下来怎么办？`,
+        question: `${what}${how === undefined ? "被你停了" : happened}，接下来怎么办？`,
         options: INTERRUPT_CHOICES,
         onAnswer: (choice) => {
           void this.interruptions.decide(id, decisionOf(choice));
@@ -2285,6 +2494,9 @@ export class RemoteService {
       clearInterval(this.recordsTimer);
     }
     this.transfers.close();
+    if (this.recipeWatchTimer !== undefined) {
+      clearInterval(this.recipeWatchTimer);
+    }
     if (this.mirrorTimer !== undefined) {
       clearInterval(this.mirrorTimer);
     }
