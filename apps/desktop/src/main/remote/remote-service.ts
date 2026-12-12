@@ -14,6 +14,8 @@ import type {
   RemoteInboxView,
   RemoteMissingRequiredView,
   RemotePeerShareView,
+  RemoteRecipeRunView,
+  RemoteRecipeView,
   RemoteRecordsView,
   RemoteRelayView,
   RemoteSwitchesView,
@@ -67,11 +69,17 @@ import {
   withPeerProjects,
   withPeerSwitch,
   withPort,
+  withRecipes,
   withShare,
   withSwitchRequest,
   writeHostConfig,
 } from "./host-config";
-import { createHostHandler, type HostExecutor, type SharedProject } from "./host-handler";
+import {
+  type ApprovedRequest,
+  createHostHandler,
+  type HostExecutor,
+  type SharedProject,
+} from "./host-handler";
 import { type HostServerHandle, startHostServer } from "./host-server";
 import type { HostSessions } from "./host-sessions";
 import {
@@ -102,11 +110,15 @@ import {
   opsForFeatures,
   parseFeatureList,
   parseFeatureVersions,
+  type RecipeRequest,
   type RemoteCaller,
   type RemoteRequest,
   type RemoteResponse,
   type RemoteSwitchName,
+  remoteError,
 } from "./protocol";
+import { RecipeRunner, type RecipeRunView } from "./recipe-runner";
+import { findRecipe, RECIPE_TEMPLATES, type Recipe, recipeError } from "./recipes";
 import {
   ackOwnerNotes,
   addOwnerNote,
@@ -163,6 +175,13 @@ export interface RemoteServiceOptions {
   readonly transferRetryMs?: number;
   /** 传文件一块多大（字节，测试用）。 */
   readonly transferChunkBytes?: number;
+  /** 做法怎么起进程、查内存（测试用）。 */
+  readonly recipeRunner?: Partial<
+    Pick<
+      ConstructorParameters<typeof RecipeRunner>[0],
+      "spawnProcess" | "killTree" | "freeMemory" | "watchMs" | "minuteMs"
+    >
+  >;
 }
 
 /** A 端：对方的主人断开了（§4.4）。 */
@@ -342,6 +361,8 @@ export class RemoteService {
   private executor: HostExecutor | undefined;
   /** A 端：后台传文件（§8）。 */
   readonly transfers: TransferRunner;
+  /** B 端：按做法跑的程序（§9.2）。 */
+  readonly recipeRunner: RecipeRunner;
   private readonly transferQuota: TransferQuota;
 
   constructor(private readonly options: RemoteServiceOptions) {
@@ -373,6 +394,22 @@ export class RemoteService {
       },
     });
     this.transferQuota = new TransferQuota(transferQuotaFile(options.globalRoot), this.now);
+    this.recipeRunner = new RecipeRunner({
+      now: this.now,
+      log: this.log,
+      ...(options.recipeRunner ?? {}),
+      onProtectedTouched: async ({ projectId, recipeId, runId, changed }) => {
+        await this.updateHost((c) =>
+          withRecipes(c, projectId, (list) =>
+            list.map((r) =>
+              r.id === recipeId ? { ...r, needsReview: { at: this.now(), runId, changed } } : r,
+            ),
+          ),
+        );
+        this.options.onChanged?.();
+      },
+      ...(options.onChanged !== undefined ? { onChanged: options.onChanged } : {}),
+    });
     this.transfers = new TransferRunner({
       file: join(options.globalRoot, "remote", "transfers.json"),
       request: (deviceId, request, timeoutMs) => this.request(deviceId, request, timeoutMs),
@@ -776,6 +813,7 @@ export class RemoteService {
         now: this.now,
         ...(this.options.onChanged !== undefined ? { onChanged: this.options.onChanged } : {}),
       }),
+      recipe: (approved, request) => this.handleRecipe(approved, request),
       requestSwitch: async (peer, name, by) => {
         await this.updateHost((c) =>
           withSwitchRequest(c, peer.deviceId, {
@@ -933,6 +971,8 @@ export class RemoteService {
         missing: !names.has(s.projectId),
         maxPermission: s.maxPermission,
         shell: s.shell,
+        recipeCount: s.recipes?.length ?? 0,
+        recipesNeedReview: s.recipes?.filter((r) => r.needsReview !== undefined).length ?? 0,
         ...(projectOwner(config, s.projectId) !== undefined
           ? {
               givenTo: {
@@ -1020,6 +1060,7 @@ export class RemoteService {
   }
 
   async removePeer(deviceId: string): Promise<void> {
+    this.recipeRunner.stopDevice(deviceId, "B 的主人移除了这台电脑，已经停了");
     await this.sessions?.closePeer(deviceId);
     const removed = (await readHostConfig(this.hostFile)).peers.find(
       (p) => p.deviceId === deviceId,
@@ -1052,6 +1093,8 @@ export class RemoteService {
    */
   async disconnectPeer(deviceId: string): Promise<void> {
     await this.updateHost((c) => withPeerDisconnected(c, deviceId, this.now()));
+    // §9.4：B 点断开，这台电脑按做法起的程序（Unity 这些）立刻停
+    this.recipeRunner.stopDevice(deviceId, "B 的主人断开了这台电脑，已经停了");
     await this.sessions?.closePeer(deviceId);
     this.server?.disconnectPeer(deviceId);
     this.options.onChanged?.();
@@ -1119,6 +1162,218 @@ export class RemoteService {
     }
     await cancelInbox(project.rootPath, id, this.now());
     this.options.onChanged?.();
+  }
+
+  // ---------- B 端：做法（§9.2） ----------
+
+  private recipeRunView(run: RecipeRunView): RemoteRecipeRunView {
+    return {
+      runId: run.runId,
+      projectId: run.projectId,
+      recipeName: run.recipeName,
+      deviceName: run.deviceName,
+      by: run.by,
+      startedAt: run.startedAt,
+      ...(run.finishedAt !== undefined ? { finishedAt: run.finishedAt } : {}),
+      status: run.status,
+      ...(run.exitCode !== undefined ? { exitCode: run.exitCode } : {}),
+      ...(run.error !== undefined ? { error: run.error } : {}),
+      taskDir: run.taskDir,
+      ...(run.changed !== undefined ? { changed: run.changed } : {}),
+    };
+  }
+
+  /** B 的主人：这个开放项目的做法、最近跑过的、模板。 */
+  async recipesView(projectId: string): Promise<{
+    recipes: readonly RemoteRecipeView[];
+    runs: readonly RemoteRecipeRunView[];
+    templates: typeof RECIPE_TEMPLATES;
+  }> {
+    const share = (await readHostConfig(this.hostFile)).shares.find(
+      (s) => s.projectId === projectId,
+    );
+    return {
+      recipes: share?.recipes ?? [],
+      runs: this.recipeRunner
+        .list(projectId)
+        .slice(0, 30)
+        .map((r) => this.recipeRunView(r)),
+      templates: RECIPE_TEMPLATES,
+    };
+  }
+
+  /** B 的主人保存一个做法（新的或改的）。改了的做法不清「要看过」的标记。 */
+  async saveRecipe(projectId: string, recipe: Recipe): Promise<void> {
+    const config = await readHostConfig(this.hostFile);
+    const share = config.shares.find((s) => s.projectId === projectId);
+    if (share === undefined) {
+      throw new Error("这个项目没开放");
+    }
+    const before = share.recipes?.find((r) => r.id === recipe.id);
+    const { needsReview: _ignored, ...clean } = recipe;
+    const next: Recipe =
+      before?.needsReview !== undefined ? { ...clean, needsReview: before.needsReview } : clean;
+    const error = recipeError(next);
+    if (error !== undefined) {
+      throw new Error(error);
+    }
+    if (
+      (share.recipes ?? []).some(
+        (r) => r.id !== next.id && r.name.trim().toLowerCase() === next.name.trim().toLowerCase(),
+      )
+    ) {
+      throw new Error("已经有同名的做法了");
+    }
+    await this.updateHost((c) =>
+      withRecipes(c, projectId, (list) =>
+        list.some((r) => r.id === next.id)
+          ? list.map((r) => (r.id === next.id ? next : r))
+          : [...list, next],
+      ),
+    );
+    this.options.onChanged?.();
+  }
+
+  async deleteRecipe(projectId: string, id: string): Promise<void> {
+    await this.updateHost((c) =>
+      withRecipes(c, projectId, (list) => list.filter((r) => r.id !== id)),
+    );
+    this.options.onChanged?.();
+  }
+
+  /** B 的主人看过了碰保护目录的那次：这个做法能再用。 */
+  async recipeReviewed(projectId: string, id: string): Promise<void> {
+    await this.updateHost((c) =>
+      withRecipes(c, projectId, (list) =>
+        list.map((r) => {
+          if (r.id !== id) {
+            return r;
+          }
+          const { needsReview: _done, ...rest } = r;
+          return rest;
+        }),
+      ),
+    );
+    this.options.onChanged?.();
+  }
+
+  /** B 端处理 A 发来的做法请求。 */
+  private async handleRecipe(
+    approved: ApprovedRequest,
+    request: RecipeRequest,
+  ): Promise<RemoteResponse> {
+    const share = (await readHostConfig(this.hostFile)).shares.find(
+      (s) => s.projectId === approved.project.id,
+    );
+    const recipes = share?.recipes ?? [];
+    const who = request.caller.windowTitle ?? request.caller.windowId ?? approved.peer.name;
+    const audit = (ok: boolean, extra: { command?: string; error?: string; exitCode?: number }) => {
+      void this.audit({
+        at: this.now(),
+        side: "host",
+        deviceId: approved.peer.deviceId,
+        deviceName: approved.peer.name,
+        ...(request.caller.windowId !== undefined ? { windowId: request.caller.windowId } : {}),
+        windowTitle: who,
+        by: "remote",
+        projectId: approved.project.id,
+        op: request.op,
+        ...extra,
+        ok,
+      });
+    };
+    const runResponse = async (run: RecipeRunView): Promise<RemoteResponse> => ({
+      ok: true,
+      run: this.recipeRunView(run),
+      output: run.output.slice(-12_000),
+      files: run.finishedAt !== undefined ? await this.recipeRunner.taskFiles(run.runId) : [],
+    });
+    const mine = (runId: string): RecipeRunView | undefined => {
+      const run = this.recipeRunner.get(runId);
+      return run !== undefined &&
+        run.deviceId === approved.peer.deviceId &&
+        run.projectId === approved.project.id
+        ? run
+        : undefined;
+    };
+    const canRun = ["edit-exec", "yolo"].includes(approved.permission);
+    switch (request.op) {
+      case "recipe.list":
+        return {
+          ok: true,
+          recipes: recipes.map((r) => ({
+            name: r.name,
+            params: r.params.map((p) => ({
+              name: p.name,
+              pattern: p.pattern,
+              ...(p.required === true ? { required: true } : {}),
+              ...(p.description !== undefined ? { description: p.description } : {}),
+            })),
+            ...(r.lock !== undefined ? { lock: r.lock } : {}),
+            maxMinutes: r.maxMinutes,
+            ...(r.minFreeMemoryGb !== undefined ? { minFreeMemoryGb: r.minFreeMemoryGb } : {}),
+            protectsDirs: r.protectedDirs.length,
+            ...(r.needsReview !== undefined ? { needsReview: true } : {}),
+          })),
+        };
+      case "recipe.run": {
+        if (!canRun) {
+          audit(false, { error: "权限不够" });
+          return remoteError(
+            "denied",
+            `权限不够：按做法跑程序要「可改+跑命令」，你在对方这个项目上的有效档是「${approved.permission}」`,
+          );
+        }
+        const recipe = findRecipe(recipes, request.recipe);
+        if (recipe === undefined) {
+          audit(false, { command: request.recipe, error: "没有这个做法" });
+          return remoteError(
+            "not-found",
+            `对方没登记「${request.recipe}」这个做法。登记了的：${recipes.map((r) => r.name).join("、") || "（没有）"}。没登记的跑不了，要的话汇报给管理者，请用户让 B 的主人登记`,
+          );
+        }
+        const started = await this.recipeRunner.start({
+          recipe,
+          project: approved.project,
+          device: { deviceId: approved.peer.deviceId, name: approved.peer.name },
+          by: who,
+          values: request.params,
+        });
+        audit(started.ok, {
+          command: `${recipe.name} ${JSON.stringify(request.params)}`,
+          ...(started.ok ? {} : { error: started.error }),
+        });
+        if (!started.ok) {
+          return remoteError(started.code, started.error);
+        }
+        const run = await this.recipeRunner.wait(started.run.runId, request.waitSec * 1000);
+        return runResponse(run ?? started.run);
+      }
+      case "recipe.status": {
+        const run = mine(request.runId);
+        if (run === undefined) {
+          return remoteError(
+            "not-found",
+            "没有这次运行（编号不对，或者 B 的 FF-pane 重启过，那时在跑的已经停了）",
+          );
+        }
+        return runResponse(
+          (await this.recipeRunner.wait(run.runId, request.waitSec * 1000)) ?? run,
+        );
+      }
+      case "recipe.stop": {
+        if (!canRun) {
+          return remoteError("denied", "权限不够：停做法要「可改+跑命令」");
+        }
+        const run = mine(request.runId);
+        if (run === undefined) {
+          return remoteError("not-found", "没有这次运行");
+        }
+        const stopped = this.recipeRunner.stop(run.runId, `被 ${who} 停了`);
+        audit(true, { command: `停 ${run.recipeName}` });
+        return runResponse(stopped ?? run);
+      }
+    }
   }
 
   isPeerPaused(deviceId: string): boolean {
@@ -1927,6 +2182,7 @@ export class RemoteService {
       clearInterval(this.recordsTimer);
     }
     this.transfers.close();
+    await this.recipeRunner.dispose();
     this.publisher.stop();
     await this.sessions?.close();
     this.pool.close();

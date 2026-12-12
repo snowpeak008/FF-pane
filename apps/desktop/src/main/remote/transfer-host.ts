@@ -126,6 +126,14 @@ export function inFfpaneDir(projectRoot: string, path: string): boolean {
   return first === ".ffpane";
 }
 
+/** 能取走的：项目里的，不在 .ffpane 下；只有做法的任务目录 .ffpane/runs/ 例外（结果、日志、截图在那里，§9.4）。 */
+export function pullable(projectRoot: string, path: string): boolean {
+  const parts = relative(resolve(projectRoot), resolve(path))
+    .split(/[\\/]/)
+    .map((part) => part.toLowerCase());
+  return parts[0] !== ".ffpane" || (parts[1] === "runs" && parts.length > 2);
+}
+
 function mb(bytes: number): string {
   return `${Math.round(bytes / 1024 / 1024)} MB`;
 }
@@ -275,8 +283,10 @@ export function createTransferHost(deps: TransferHostDeps) {
       case "transfer.pull": {
         try {
           const abs = await resolveRemotePath(root, request.path, false);
-          if (inFfpaneDir(root, abs) || resolve(abs) === resolve(root)) {
-            throw new RemotePathError("不能取整个项目或 .ffpane 里的东西，指一个文件或子目录");
+          if (!pullable(root, abs) || resolve(abs) === resolve(root)) {
+            throw new RemotePathError(
+              "不能取整个项目或 .ffpane 里的东西（做法的任务目录 .ffpane/runs/ 除外），指一个文件或子目录",
+            );
           }
           const files = await collectSendFiles(abs);
           const big = files.find((f) => f.size > limits.fileMax);
@@ -322,8 +332,8 @@ export function createTransferHost(deps: TransferHostDeps) {
       case "transfer.read": {
         try {
           const abs = await resolveRemotePath(root, request.path, false);
-          if (inFfpaneDir(root, abs)) {
-            throw new RemotePathError("不从 .ffpane 里取东西");
+          if (!pullable(root, abs)) {
+            throw new RemotePathError("不从 .ffpane 里取东西（做法的任务目录 .ffpane/runs/ 除外）");
           }
           const info = await stat(abs);
           if (!info.isFile()) {

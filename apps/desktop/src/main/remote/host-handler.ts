@@ -14,6 +14,7 @@ import {
   DEFAULT_LOCAL_FEATURES,
   type FeatureVersionsWire,
   featureFields,
+  isRecipeRequest,
   isTransferRequest,
   type LocalFeatures,
   MUTATING_OPS,
@@ -21,6 +22,7 @@ import {
   OP_FEATURE,
   parseFeatureVersions,
   REMOTE_SWITCH_NAMES,
+  type RecipeRequest,
   type RemoteRequest,
   type RemoteResponse,
   remoteError,
@@ -79,6 +81,8 @@ export interface HostHandlerDeps {
     approved: ApprovedRequest,
     request: Exclude<TransferRequest, { op: "transfer.place" }>,
   ) => Promise<RemoteResponse>;
+  /** 做法（§9.2）：列、按做法跑、查、停。档位在里面核对（跑、停要可改+跑命令）。 */
+  readonly recipe?: (approved: ApprovedRequest, request: RecipeRequest) => Promise<RemoteResponse>;
   /** A 请 B 的主人打开开关（§4.5）：记进远程面板，不弹窗。 */
   readonly requestSwitch?: (
     peer: PairedPeer,
@@ -285,6 +289,26 @@ export function createHostHandler(deps: HostHandlerDeps) {
         }
         return deps.transfer(approved, request);
       }
+    }
+    // 做法（§9.2）：暂停时不能起、不能停（停也算动手）；列、查照常。带编号的只执行一次。
+    if (isRecipeRequest(request)) {
+      if (
+        (request.op === "recipe.run" || request.op === "recipe.stop") &&
+        deps.isPaused(peer.deviceId)
+      ) {
+        audit(false, "暂停中");
+        return remoteError("paused", "对方（B 的主人）暂停了远程操作，等对方恢复后再试");
+      }
+      const recipe = deps.recipe;
+      if (recipe === undefined) {
+        return remoteError("unsupported", "对方的 FF-pane 没有做法");
+      }
+      const msgId = "msgId" in request ? request.msgId : undefined;
+      const response =
+        msgId !== undefined && deps.ledger !== undefined && MUTATING_OPS.has(request.op)
+          ? await deps.ledger.run(`${peer.deviceId}|${msgId}`, () => recipe(approved, request))
+          : await recipe(approved, request);
+      return withNotes(response, deps.takeNotes?.(peer.deviceId) ?? []);
     }
     // 暂停时拦执行和写；看会话记录、读文件、列目录照常。
     const readOnlyOp =

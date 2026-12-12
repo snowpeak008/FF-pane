@@ -67,6 +67,8 @@ export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "records.sync", version: 1, min: 1, core: false },
   /** 传文件（七-2 第 1 步，§8）：分块、断网接着传、先进收件区。附加功能：对方没有就不能传。 */
   { name: "transfer", version: 1, min: 1, core: false },
+  /** 做法（七-2 第 2 步，§9.2）：B 的主人登记的、能出沙盒跑的程序（Unity 这类）。附加功能。 */
+  { name: "recipe", version: 1, min: 1, core: false },
   { name: "session.read", version: 1, min: 1, core: false },
   { name: "relay", version: 1, min: 1, core: false },
 ];
@@ -451,6 +453,38 @@ export type RemoteRequest =
       readonly caller: RemoteCaller;
     }
   | {
+      /** 做法（§9.2）：这个项目登记了哪些做法、AI 能填哪些参数。 */
+      readonly op: "recipe.list";
+      readonly projectId: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** 按做法跑一次（不经 shell，参数由 B 按做法拼）；最多等 waitSec 秒，没跑完回「还在跑」和编号。 */
+      readonly op: "recipe.run";
+      readonly projectId: string;
+      readonly recipe: string;
+      readonly params: Readonly<Record<string, string>>;
+      readonly waitSec: number;
+      readonly caller: RemoteCaller;
+      readonly msgId?: string;
+    }
+  | {
+      /** 按编号查一次做法跑得怎样；最多等 waitSec 秒。 */
+      readonly op: "recipe.status";
+      readonly projectId: string;
+      readonly runId: string;
+      readonly waitSec: number;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** 停掉一次做法（结束整个进程树）。 */
+      readonly op: "recipe.stop";
+      readonly projectId: string;
+      readonly runId: string;
+      readonly caller: RemoteCaller;
+      readonly msgId?: string;
+    }
+  | {
       /** A 请 B 的主人打开一个开关（§4.5）：只进 B 的远程面板，不弹窗。 */
       readonly op: "switch.request";
       readonly projectId: string;
@@ -503,6 +537,10 @@ export const OP_FEATURE: Readonly<Record<Exclude<RemoteOp, "hello">, string>> = 
   "transfer.pull": "transfer",
   "transfer.read": "transfer",
   "switch.request": "transfer",
+  "recipe.list": "recipe",
+  "recipe.run": "recipe",
+  "recipe.status": "recipe",
+  "recipe.stop": "recipe",
 };
 
 /** 在这些功能下能用的操作（给 AI 看工作区能做什么）。 */
@@ -606,7 +644,16 @@ export const MUTATING_OPS: ReadonlySet<RemoteOp> = new Set([
   "records.append",
   "records.notes-ack",
   "transfer.place",
+  "recipe.run",
+  "recipe.stop",
 ]);
+
+export type RecipeRequest = Extract<RemoteRequest, { op: `recipe.${string}` }>;
+
+/** 做法的操作（§9.2）。 */
+export function isRecipeRequest(request: RemoteRequest): request is RecipeRequest {
+  return request.op.startsWith("recipe.");
+}
 
 export type TransferRequest = Extract<RemoteRequest, { op: `transfer.${string}` }>;
 
@@ -838,6 +885,46 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
         return { ok: false, error: "缺路径、位置或长度" };
       }
       return { ok: true, request: { op, projectId, path, offset, length, caller } };
+    }
+    case "recipe.list":
+      return { ok: true, request: { op, projectId, caller } };
+    case "recipe.run": {
+      const recipe = str(raw, "recipe", 200);
+      const rawParams = raw["params"];
+      if (recipe === undefined || recipe.trim() === "") {
+        return { ok: false, error: "缺做法的名字" };
+      }
+      const params: Record<string, string> = {};
+      if (typeof rawParams === "object" && rawParams !== null && !Array.isArray(rawParams)) {
+        for (const [key, value] of Object.entries(rawParams).slice(0, 40)) {
+          if (
+            typeof value === "string" &&
+            value.length <= 2000 &&
+            /^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(key)
+          ) {
+            params[key] = value;
+          } else {
+            return {
+              ok: false,
+              error: `参数 ${key.slice(0, 40)} 不对（名字是字母、数字、下划线，值是字符串）`,
+            };
+          }
+        }
+      }
+      return {
+        ok: true,
+        request: { op, projectId, recipe, params, waitSec: waitSec(raw), caller, ...msgIdOf(raw) },
+      };
+    }
+    case "recipe.status":
+    case "recipe.stop": {
+      const runId = str(raw, "runId", 80);
+      if (runId === undefined || !/^run-[a-z0-9-]{3,60}$/.test(runId)) {
+        return { ok: false, error: "缺做法的运行编号" };
+      }
+      return op === "recipe.status"
+        ? { ok: true, request: { op, projectId, runId, waitSec: waitSec(raw), caller } }
+        : { ok: true, request: { op, projectId, runId, caller, ...msgIdOf(raw) } };
     }
     case "switch.request": {
       const name = raw["name"];

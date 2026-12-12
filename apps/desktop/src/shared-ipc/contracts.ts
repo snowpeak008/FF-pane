@@ -651,6 +651,9 @@ export interface RemoteShareView {
   readonly shell: RemoteShellKind;
   /** 这个项目给了哪台电脑（项目对项目一对一，最多一台）。 */
   readonly givenTo?: { readonly deviceId: string; readonly name: string };
+  /** 登记了几个做法（§9.2）、几个碰了保护的目录等 B 的主人看。 */
+  readonly recipeCount: number;
+  readonly recipesNeedReview: number;
 }
 
 /** B 端：一台已配对的电脑。 */
@@ -711,6 +714,58 @@ export interface RemoteTransferView {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly placedTo?: string;
+}
+
+/** B 端：做法里 AI 能填的一个参数（§9.2）。 */
+export interface RemoteRecipeParamView {
+  readonly name: string;
+  readonly flag: string;
+  readonly pattern: string;
+  readonly required?: boolean;
+  readonly description?: string;
+}
+
+/** B 端：B 的主人给一个开放项目登记的做法（§9.2）。 */
+export interface RemoteRecipeView {
+  readonly id: string;
+  readonly name: string;
+  readonly program: string;
+  readonly args: readonly string[];
+  readonly params: readonly RemoteRecipeParamView[];
+  readonly lock?: string;
+  readonly minFreeMemoryGb?: number;
+  readonly maxMinutes: number;
+  readonly protectedDirs: readonly string[];
+  /** 上次碰了保护的目录，等 B 的主人点「我看过了」。 */
+  readonly needsReview?: {
+    readonly at: number;
+    readonly runId: string;
+    readonly changed: readonly string[];
+  };
+}
+
+export type RemoteRecipeRunStatus =
+  | "running"
+  | "exited"
+  | "failed-to-start"
+  | "timeout"
+  | "stopped"
+  | "touched-protected";
+
+/** B 端：按做法跑过的一次。 */
+export interface RemoteRecipeRunView {
+  readonly runId: string;
+  readonly projectId: string;
+  readonly recipeName: string;
+  readonly deviceName: string;
+  readonly by: string;
+  readonly startedAt: number;
+  readonly finishedAt?: number;
+  readonly status: RemoteRecipeRunStatus;
+  readonly exitCode?: number;
+  readonly error?: string;
+  readonly taskDir: string;
+  readonly changed?: readonly string[];
 }
 
 /** B 端：本机收件区里的一次传输（别的电脑传过来的）。 */
@@ -2668,6 +2723,32 @@ export interface IpcInvokeContracts {
     request: { readonly id: string };
     response: { readonly ok: boolean; readonly error?: string };
   };
+  /** 七-2 §9.2：B 的主人给开放项目登记做法。templates 是现成的模板。 */
+  "remote:recipes": {
+    request: { readonly projectId: string };
+    response: {
+      readonly recipes: readonly RemoteRecipeView[];
+      readonly runs: readonly RemoteRecipeRunView[];
+      readonly templates: readonly (Omit<RemoteRecipeView, "id"> & { readonly template: string })[];
+    };
+  };
+  "remote:recipe-save": {
+    request: { readonly projectId: string; readonly recipe: RemoteRecipeView };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
+  "remote:recipe-delete": {
+    request: { readonly projectId: string; readonly id: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
+  /** 碰了保护的目录以后，B 的主人看过了：这个做法能再用。 */
+  "remote:recipe-reviewed": {
+    request: { readonly projectId: string; readonly id: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
+  "remote:recipe-stop": {
+    request: { readonly runId: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
   /** B 端：取消（清掉）收件区里的一次传输。 */
   "remote:inbox-cancel": {
     request: { readonly projectId: string; readonly id: string };
@@ -3012,6 +3093,11 @@ export const INVOKE_CHANNELS = [
   "remote:transfer-cancel",
   "remote:transfer-retry",
   "remote:inbox-cancel",
+  "remote:recipes",
+  "remote:recipe-save",
+  "remote:recipe-delete",
+  "remote:recipe-reviewed",
+  "remote:recipe-stop",
   "runtimes:reasoning-effort-levels",
   "secrets:masked-tail",
   "config:get",

@@ -34,6 +34,8 @@ const OP_KEYS: Readonly<Record<string, string>> = {
   "transfer.pull": "transferOut",
   "transfer.cancel": "transferCancel",
   "switch.request": "switchRequest",
+  "recipe.run": "recipeRun",
+  "recipe.stop": "recipeStop",
 };
 const THREAD_STATUS = ["done", "blocked", "failed", "progress"];
 

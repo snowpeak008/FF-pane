@@ -62,6 +62,10 @@ const ACTION_OP: Readonly<Record<string, RemoteOp>> = {
   fetch: "transfer.pull",
   place: "transfer.place",
   transfers: "transfer.state",
+  recipe: "recipe.run",
+  recipe_stop: "recipe.stop",
+  recipes: "recipe.list",
+  recipe_status: "recipe.status",
 };
 
 /** 这个工作区能用的 action；ops 不知道时当都能用（真发出去时还会再查）。 */
@@ -234,8 +238,27 @@ async function runRemoteTool(
   deps: RemoteToolDeps,
 ): Promise<RemoteToolResult> {
   const action = str(args, "action") ?? "";
-  const viewActions = ["workspaces", "read", "list", "log", "status", "transfers"];
-  const doActions = ["shell", "poll", "interrupt", "write", "send", "fetch", "place"];
+  const viewActions = [
+    "workspaces",
+    "read",
+    "list",
+    "log",
+    "status",
+    "transfers",
+    "recipes",
+    "recipe_status",
+  ];
+  const doActions = [
+    "shell",
+    "poll",
+    "interrupt",
+    "write",
+    "send",
+    "fetch",
+    "place",
+    "recipe",
+    "recipe_stop",
+  ];
   if (
     name === REMOTE_VIEW_TOOL_NAME ? !viewActions.includes(action) : !doActions.includes(action)
   ) {
@@ -316,6 +339,16 @@ async function runRemoteTool(
 
   if (action === "send" || action === "fetch" || action === "place" || action === "transfers") {
     return runTransferAction(action, args, caller, workspace, remoteCaller, deps);
+  }
+  if (
+    action === "recipe" ||
+    action === "recipe_stop" ||
+    action === "recipes" ||
+    action === "recipe_status"
+  ) {
+    return runRecipeAction(action, args, caller, workspace, (request, timeoutMs) =>
+      send(request, timeoutMs),
+    );
   }
 
   switch (action) {
@@ -506,6 +539,173 @@ async function runRemoteTool(
   }
 }
 
+const RECIPE_STATUS_TEXT: Readonly<Record<string, string>> = {
+  running: "还在跑",
+  exited: "跑完了",
+  "failed-to-start": "没起来",
+  timeout: "超时，已结束整个进程树",
+  stopped: "被停了",
+  "touched-protected": "碰了保护的目录，已经停了",
+};
+
+/** 做法（§9.2）：列、跑、查、停。只能用对方登记过的做法，参数只能填登记过的、格式对的。 */
+async function runRecipeAction(
+  action: "recipe" | "recipe_stop" | "recipes" | "recipe_status",
+  args: Record<string, unknown>,
+  caller: RemoteToolCaller,
+  workspace: RemoteWorkspaceInfo,
+  send: (request: RemoteRequest, timeoutMs: number) => Promise<RemoteResponse>,
+): Promise<RemoteToolResult> {
+  const projectId = workspace.remoteProjectId;
+  const remoteCaller = {
+    windowId: caller.id,
+    windowTitle: caller.title,
+    permission: caller.permission,
+  };
+  if (action === "recipes") {
+    const response = await send({ op: "recipe.list", projectId, caller: remoteCaller }, 30_000);
+    if (!response.ok) {
+      return fail(errorText(response, workspace));
+    }
+    const list = (Array.isArray(response["recipes"]) ? response["recipes"] : []) as {
+      name: string;
+      params: { name: string; pattern: string; required?: boolean; description?: string }[];
+      lock?: string;
+      maxMinutes: number;
+      minFreeMemoryGb?: number;
+      protectsDirs: number;
+      needsReview?: boolean;
+    }[];
+    if (list.length === 0) {
+      return {
+        text: `[${workspace.label}] 对方没给这个项目登记做法：出沙盒的事（比如跑 Unity）做不了。要的话汇报给管理者，请用户让 B 的主人登记。${notesText(response)}`,
+      };
+    }
+    return {
+      text: `[${workspace.label}] 对方登记的做法（只能用这些；固定参数由对方定好，你只能填下面的参数）：\n${list
+        .map(
+          (r) =>
+            `- ${r.name}：${
+              r.params.length === 0
+                ? "不用填参数"
+                : `参数 ${r.params
+                    .map(
+                      (p) =>
+                        `${p.name}${p.required === true ? "（必填）" : ""} 格式 ${p.pattern}${p.description !== undefined ? `，${p.description}` : ""}`,
+                    )
+                    .join("；")}`
+            }；最长 ${r.maxMinutes} 分钟${r.lock !== undefined ? `，要拿「${r.lock}」锁（同一台电脑一次一个）` : ""}${
+              r.minFreeMemoryGb !== undefined ? `，要 ${r.minFreeMemoryGb} GB 可用内存` : ""
+            }${r.protectsDirs > 0 ? `，有 ${r.protectsDirs} 个保护的目录（碰了会被停）` : ""}${
+              r.needsReview === true ? "。现在用不了：上次碰了保护的目录，等对方的主人看过" : ""
+            }`,
+        )
+        .join("\n")}${notesText(response)}`,
+    };
+  }
+  const runText = (response: Record<string, unknown>): string => {
+    const run = response["run"] as {
+      runId: string;
+      recipeName: string;
+      status: string;
+      exitCode?: number;
+      error?: string;
+      taskDir: string;
+      changed?: string[];
+      startedAt: number;
+      finishedAt?: number;
+    };
+    const files = (Array.isArray(response["files"]) ? response["files"] : []) as {
+      path: string;
+      size: number;
+    }[];
+    const output = typeof response["output"] === "string" ? response["output"] : "";
+    const minutes = Math.max(
+      0,
+      Math.round(((run.finishedAt ?? Date.now()) - run.startedAt) / 60_000),
+    );
+    return [
+      `[${workspace.label}] 做法「${run.recipeName}」（编号 ${run.runId}）：${RECIPE_STATUS_TEXT[run.status] ?? run.status}${
+        run.exitCode !== undefined ? `，退出码 ${run.exitCode}` : ""
+      }，${minutes} 分钟`,
+      ...(run.error !== undefined ? [run.error] : []),
+      ...(run.changed !== undefined
+        ? [
+            `变了的文件：${run.changed.slice(0, 10).join("、")}`,
+            "不要再跑这个做法，先汇报给管理者。",
+          ]
+        : []),
+      `任务目录：${run.taskDir}（日志、结果都在这里；用 ffpane_remote_view 的 read 看，或者 ffpane_remote 的 fetch 取回来）`,
+      ...(files.length > 0
+        ? [`任务目录里的文件：${files.map((f) => `${f.path}（${f.size} 字节）`).join("、")}`]
+        : []),
+      ...(output.trim() !== "" ? ["输出的最后一段：", output] : []),
+      ...(run.status === "running"
+        ? [
+            `还在跑：不用干等，过一会儿用 ffpane_remote_view，action=recipe_status、runId=${run.runId} 查；要停用 ffpane_remote 的 recipe_stop。`,
+          ]
+        : []),
+    ].join("\n");
+  };
+  if (action === "recipe_status") {
+    const runId = str(args, "runId")?.trim() ?? "";
+    if (runId === "") {
+      return fail("recipe_status 要带 runId（跑做法时回的编号）");
+    }
+    const wait = waitSec(args);
+    const response = await send(
+      { op: "recipe.status", projectId, runId, waitSec: wait, caller: remoteCaller },
+      (wait + 20) * 1000,
+    );
+    return response.ok
+      ? { text: runText(response) + notesText(response) }
+      : fail(errorText(response, workspace));
+  }
+  if (WORKBENCH_PERMISSION_RANK[caller.permission] < WORKBENCH_PERMISSION_RANK["edit-exec"]) {
+    return fail(
+      `你的窗口是「${LEVEL_NAME[caller.permission]}」档，不能按做法跑程序（要「可改+跑命令」或以上）。`,
+    );
+  }
+  if (action === "recipe_stop") {
+    const runId = str(args, "runId")?.trim() ?? "";
+    if (runId === "") {
+      return fail("recipe_stop 要带 runId");
+    }
+    const response = await send(
+      { op: "recipe.stop", projectId, runId, caller: remoteCaller },
+      60_000,
+    );
+    return response.ok
+      ? { text: runText(response) + notesText(response) }
+      : fail(errorText(response, workspace));
+  }
+  const name = str(args, "recipe")?.trim() ?? "";
+  if (name === "") {
+    return fail("recipe 要带 recipe（做法的名字，用 ffpane_remote_view 的 recipes 看有哪些）");
+  }
+  const raw = args["params"];
+  const params: Record<string, string> = {};
+  if (raw !== undefined) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      return fail('params 要是一个对象，比如 {"testFilter": "Sea.Tests"}');
+    }
+    for (const [key, value] of Object.entries(raw)) {
+      if (typeof value !== "string") {
+        return fail(`参数 ${key} 的值要是字符串`);
+      }
+      params[key] = value;
+    }
+  }
+  const wait = waitSec(args);
+  const response = await send(
+    { op: "recipe.run", projectId, recipe: name, params, waitSec: wait, caller: remoteCaller },
+    (wait + 30) * 1000,
+  );
+  return response.ok
+    ? { text: runText(response) + notesText(response) }
+    : fail(errorText(response, workspace));
+}
+
 /** 传文件（§8）：发、取、放进项目、查。大文件不让 AI 干等：发起后马上回编号。 */
 async function runTransferAction(
   action: "send" | "fetch" | "place" | "transfers",
@@ -641,6 +841,7 @@ export function remoteRoleNote(list: readonly RemoteWorkspaceInfo[]): string | u
     "- 在对方那里能做什么，取你窗口的档和对方给这个项目的上限里低的那个。被拒、对方暂停了，照结果里说的办，不要换着法子绕过。",
     "- 对方的主人可能手动操作过（结果里的【对方的提示】会写），动手前先看一眼现状。",
     "- 管理者派活时在任务里写明在哪个工作区做；汇报时写明在哪个工作区改了什么。",
+    `- 必须出沙盒的事（比如跑 Unity）只能用对方登记的「做法」：${REMOTE_VIEW_TOOL_NAME} 的 recipes 看有哪些，${REMOTE_TOOL_NAME} 的 recipe 跑（只能填登记过的参数），recipe_status 查。不要用 shell 自己去跑这些程序。碰了保护的目录会被停，停了就汇报，不要再跑。`,
     `- 大文件、二进制文件、整个目录用传文件：${REMOTE_TOOL_NAME} 的 send（本机 → 对方）、fetch（对方 → 本机），后台传、马上回编号；先进收件区，用 ${REMOTE_VIEW_TOOL_NAME} 的 transfers 查，到了再用 place 放进项目。要对方的主人开了「传文件」才能传；可执行文件（.exe、.dll、.bat、.ps1、.sh 这类）不收。`,
   ].join("\n");
 }

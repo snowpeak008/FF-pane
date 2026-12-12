@@ -28,6 +28,7 @@ import {
   REMOTE_BASELINE_FEATURES,
   REMOTE_FEATURE_VERSIONS,
 } from "./protocol";
+import { coerceRecipe } from "./recipes";
 import { isRelayUser } from "./relay";
 import { RemoteService } from "./remote-service";
 import { installSandbox, readSandboxStatus } from "./sandbox-admin";
@@ -141,6 +142,25 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
     "remote:transfer-retry": ({ id }) => simple(() => service.transfers.retry(String(id))),
     "remote:inbox-cancel": ({ projectId, id }) =>
       simple(() => service.cancelInbox(String(projectId), String(id))),
+    "remote:recipes": ({ projectId }) => service.recipesView(String(projectId)),
+    "remote:recipe-save": ({ projectId, recipe }) =>
+      simple(() => {
+        const coerced = coerceRecipe(recipe);
+        if (coerced === undefined) {
+          throw new Error("做法不对");
+        }
+        return service.saveRecipe(String(projectId), coerced);
+      }),
+    "remote:recipe-delete": ({ projectId, id }) =>
+      simple(() => service.deleteRecipe(String(projectId), String(id))),
+    "remote:recipe-reviewed": ({ projectId, id }) =>
+      simple(() => service.recipeReviewed(String(projectId), String(id))),
+    "remote:recipe-stop": ({ runId }) =>
+      simple(() => {
+        if (service.recipeRunner.stop(String(runId), "B 的主人停了") === undefined) {
+          throw new Error("没有这次运行");
+        }
+      }),
     "remote:client-view": () => service.clientView(),
     "remote:refresh": async () => {
       await service.refresh();

@@ -38,6 +38,7 @@ import { inputVariants } from "../../components/ui/input.variants";
 import { invokeQuery } from "../../ipc/query";
 import { cn } from "../../lib/cn";
 import { RemoteSessionsDialog } from "../remote/RemoteSessionsDialog";
+import { RemoteRecipesButton } from "./RemoteRecipesDialog";
 
 const selectClass = cn(inputVariants({}), "w-40 cursor-pointer");
 const SHELLS: readonly RemoteShellKind[] = ["powershell", "cmd"];
@@ -394,6 +395,12 @@ function ThisDevicePanel(): ReactElement {
                 </option>
               ))}
             </select>
+            <RemoteRecipesButton
+              projectId={share.projectId}
+              projectName={share.projectName}
+              count={share.recipeCount}
+              needReview={share.recipesNeedReview}
+            />
             <Button
               size="sm"
               variant="ghost"

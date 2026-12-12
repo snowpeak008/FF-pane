@@ -260,6 +260,31 @@ async function main() {
     keepAlive();
     return;
   }
+  if (script === "remote-recipe") {
+    // 七-2 第 2 步：做法。先看对方登记了什么，再按做法跑、查结果；没登记的跑不了。
+    let listed = await tool("ffpane_remote_view", { action: "recipes" });
+    for (let attempt = 0; attempt < 120 && !listed.text.includes("E2E Tests"); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      listed = await tool("ffpane_remote_view", { action: "recipes" });
+    }
+    process.stdout.write(
+      `FFPANE_RECIPE_LIST=${listed.text.includes("testFilter") ? "ok" : "bad"}\n`,
+    );
+    const missing = await tool("ffpane_remote", { action: "recipe", recipe: "rm -rf" });
+    process.stdout.write(`FFPANE_RECIPE_MISSING=${missing.isError ? "denied" : "allowed"}\n`);
+    const ran = await tool("ffpane_remote", {
+      action: "recipe",
+      recipe: "E2E Tests",
+      params: { testFilter: "Sea.Tests" },
+      waitSec: 60,
+    });
+    process.stdout.write(
+      `FFPANE_RECIPE_RUN=${ran.text.includes("RECIPE_RAN Sea.Tests") ? "ok" : `bad:${ran.text.slice(0, 300)}`}\n`,
+    );
+    process.stdout.write("FFPANE_RECIPE_DONE=1\n");
+    keepAlive();
+    return;
+  }
   if (script === "remote-transfer") {
     // 七-2 第 1 步：传文件。开关关着先被拒；等 B 的主人打开（测试在界面上点），再发一个目录、查进度、放进项目。
     const off = await tool("ffpane_remote", { action: "send", path: "art" });

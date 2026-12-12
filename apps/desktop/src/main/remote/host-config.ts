@@ -23,6 +23,7 @@ import {
   parseFeatureVersions,
   type RemoteSwitchName,
 } from "./protocol";
+import { parseRecipes, type Recipe } from "./recipes";
 
 export const DEFAULT_REMOTE_PORT = 47210;
 export const REMOTE_SHELLS = ["powershell", "cmd"] as const;
@@ -32,6 +33,8 @@ export interface RemoteShare {
   readonly projectId: string;
   readonly maxPermission: WorkbenchPermissionLevel;
   readonly shell: RemoteShell;
+  /** B 的主人给这个项目登记的做法（§9.2）。 */
+  readonly recipes?: readonly Recipe[];
 }
 
 export interface PairedPeer {
@@ -112,6 +115,9 @@ function parseShare(raw: unknown): RemoteShare | undefined {
       ? r["maxPermission"]
       : "read-only",
     shell: isRemoteShell(r["shell"]) ? r["shell"] : "powershell",
+    ...(Array.isArray(r["recipes"]) && r["recipes"].length > 0
+      ? { recipes: parseRecipes(r["recipes"]) }
+      : {}),
   };
 }
 
@@ -340,13 +346,39 @@ export function withPort(config: HostConfig, port: number): HostConfig {
   return { ...config, port };
 }
 
-/** 新增或改一个开放项目。 */
+/** 新增或改一个开放项目（没带做法时留着原来的做法）。 */
 export function withShare(config: HostConfig, share: RemoteShare): HostConfig {
   const others = config.shares.filter((s) => s.projectId !== share.projectId);
   const index = config.shares.findIndex((s) => s.projectId === share.projectId);
+  const before = config.shares[index];
   const shares = [...others];
-  shares.splice(index < 0 ? shares.length : index, 0, share);
+  shares.splice(
+    index < 0 ? shares.length : index,
+    0,
+    share.recipes === undefined && before?.recipes !== undefined
+      ? { ...share, recipes: before.recipes }
+      : share,
+  );
   return { ...config, shares };
+}
+
+/** 改一个开放项目的做法（fn 拿到原来的，回新的）。 */
+export function withRecipes(
+  config: HostConfig,
+  projectId: string,
+  fn: (recipes: readonly Recipe[]) => readonly Recipe[],
+): HostConfig {
+  return {
+    ...config,
+    shares: config.shares.map((s) => {
+      if (s.projectId !== projectId) {
+        return s;
+      }
+      const { recipes: old, ...rest } = s;
+      const next = fn(old ?? []);
+      return next.length > 0 ? { ...rest, recipes: next } : rest;
+    }),
+  };
 }
 
 /** 收回一个开放项目：所有已配对电脑都不能再用它。 */
