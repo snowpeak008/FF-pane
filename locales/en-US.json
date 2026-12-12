@@ -1828,7 +1828,7 @@
       "projects": "Can use:",
       "removeTitle": "Remove this computer?",
       "removeBody": "It is disconnected at once and cannot connect again unless it pairs again.",
-      "missingRequired": "This computer's FF-pane is missing features this computer requires ({{features}}). Update FF-pane on that computer; until then it can't work here."
+      "missingRequired": "The remote features on the two computers differ too much ({{features}} missing or version mismatch). Update FF-pane on that computer; until then it can't operate on this one."
     },
     "devices": {
       "title": "My devices",
@@ -1839,8 +1839,8 @@
       "noShares": "The other side has not opened any project to this computer.",
       "removeTitle": "Remove this device?",
       "removeBody": "Remote workspaces on it are removed too. The pairing record on the other side has to be removed there.",
-      "missingPeer": "The other FF-pane is missing features this computer requires ({{features}}). Update FF-pane on that computer; until then it can't be used.",
-      "missingSelf": "This FF-pane is missing features the other computer requires ({{features}}). Update FF-pane here; until then it can't be used.",
+      "missingPeer": "The remote features on the two computers differ too much ({{features}} missing or version mismatch). Update FF-pane on the other computer; unavailable until then.",
+      "missingSelf": "The remote features on the two computers differ too much ({{features}} missing or version mismatch). Update FF-pane on this computer; unavailable until then.",
       "route": {
         "lan": "LAN",
         "relay": "Via relay"

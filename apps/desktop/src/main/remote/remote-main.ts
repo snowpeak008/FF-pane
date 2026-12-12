@@ -21,9 +21,11 @@ import { HostSessions } from "./host-sessions";
 import type { KeyVault } from "./identity";
 import {
   DEFAULT_LOCAL_FEATURES,
+  type FeatureRange,
   type LocalFeatures,
   parseFeatureList,
   REMOTE_BASELINE_FEATURES,
+  REMOTE_FEATURE_VERSIONS,
 } from "./protocol";
 import { isRelayUser } from "./relay";
 import { RemoteService } from "./remote-service";
@@ -286,31 +288,63 @@ export function resolveSrtWinPath(): string {
 }
 
 /**
- * 只在 e2e 里认（FF_PANE_E2E=1）：让这个 FF-pane 假装会的功能不一样（设计 §5.10 的测试）。
+ * 只在 e2e 里认（FF_PANE_E2E=1）：让这个 FF-pane 假装会的功能不一样（设计 §5.10、§11 的测试）。
  * - FF_PANE_REMOTE_FEATURES=baseline：像 2.1.x 一样打招呼时不报功能；
- * - FF_PANE_REMOTE_FEATURES=shell,fs,…：只报这些（可以带假的新功能名）；
- * - FF_PANE_REMOTE_REQUIRED_FEATURES=a,b：要求对方必须会这些。
+ * - FF_PANE_REMOTE_FEATURES=names-only：像 2.2.x 一样只报名字、不报版本，也不要求核心功能；
+ * - FF_PANE_REMOTE_FEATURES=shell,fs@2-2,…：只报这些（可以带假的新功能名）；
+ *   `名字@版本` 或 `名字@版本-最低版本` 改这个功能的版本，没写的按本机功能表；
+ * - FF_PANE_REMOTE_REQUIRED_FEATURES=a,b：要求对方必须会这些（核心功能）。
  */
 export function e2eLocalFeatures(env: NodeJS.ProcessEnv): LocalFeatures | undefined {
   if (env["FF_PANE_E2E"] !== "1") {
     return undefined;
   }
-  const list = (value: string | undefined): readonly string[] | undefined =>
+  const entries = (value: string | undefined): readonly string[] | undefined =>
     value === undefined || value.trim() === ""
       ? undefined
-      : parseFeatureList(value.split(",").map((f) => f.trim()));
-  const features = env["FF_PANE_REMOTE_FEATURES"];
-  const required = list(env["FF_PANE_REMOTE_REQUIRED_FEATURES"]);
-  if (features === undefined && required === undefined) {
+      : value
+          .split(",")
+          .map((entry) => entry.trim())
+          .filter((entry) => entry !== "");
+  const features = env["FF_PANE_REMOTE_FEATURES"]?.trim();
+  const required = parseFeatureList(entries(env["FF_PANE_REMOTE_REQUIRED_FEATURES"]) ?? []);
+  const requiredSet = env["FF_PANE_REMOTE_REQUIRED_FEATURES"] !== undefined;
+  if (features === undefined && !requiredSet) {
     return undefined;
   }
-  const baseline = features?.trim() === "baseline";
+  if (features === "baseline") {
+    return {
+      features: REMOTE_BASELINE_FEATURES,
+      required: requiredSet ? (required ?? []) : [],
+      report: false,
+    };
+  }
+  if (features === "names-only") {
+    return {
+      features: DEFAULT_LOCAL_FEATURES.features,
+      required: requiredSet ? (required ?? []) : [],
+      report: true,
+    };
+  }
+  const versions: Record<string, FeatureRange> = { ...REMOTE_FEATURE_VERSIONS };
+  const names: string[] = [];
+  for (const entry of entries(features) ?? DEFAULT_LOCAL_FEATURES.features) {
+    const match = /^([^@]+)(?:@(\d+)(?:-(\d+))?)?$/.exec(entry);
+    const name = match?.[1];
+    if (name === undefined || parseFeatureList([name])?.length !== 1) {
+      continue;
+    }
+    names.push(name);
+    if (match?.[2] !== undefined) {
+      const version = Number(match[2]);
+      versions[name] = { version, min: match[3] !== undefined ? Number(match[3]) : version };
+    }
+  }
   return {
-    features: baseline
-      ? REMOTE_BASELINE_FEATURES
-      : (list(features) ?? DEFAULT_LOCAL_FEATURES.features),
-    required: required ?? DEFAULT_LOCAL_FEATURES.required,
-    report: !baseline,
+    features: names,
+    required: requiredSet ? (required ?? []) : DEFAULT_LOCAL_FEATURES.required,
+    versions,
+    report: true,
   };
 }
 

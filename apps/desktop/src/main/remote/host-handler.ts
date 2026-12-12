@@ -6,15 +6,17 @@
 import { minPermissionLevel, type WorkbenchPermissionLevel } from "@ff-pane/shared";
 import type { AuditLogger } from "./audit";
 import type { HostConfig, PairedPeer, RemoteShare } from "./host-config";
-import { peerShares, sameFeatures } from "./host-config";
+import { peerShares, sameFeatures, sameFeatureVersions } from "./host-config";
 import type { ConnectionOrigin } from "./host-server";
 import {
   agreeFeatures,
   DEFAULT_LOCAL_FEATURES,
+  type FeatureVersionsWire,
   featureFields,
   type LocalFeatures,
   missingRequiredMessage,
   OP_FEATURE,
+  parseFeatureVersions,
   type RemoteRequest,
   type RemoteResponse,
   remoteError,
@@ -62,6 +64,7 @@ export interface HostHandlerDeps {
   readonly updatePeerFeatures?: (
     deviceId: string,
     features: readonly string[] | undefined,
+    featureVersions?: FeatureVersionsWire,
   ) => Promise<void>;
 }
 
@@ -88,8 +91,11 @@ export function createHostHandler(deps: HostHandlerDeps) {
       if (request.name.trim() !== "" && request.name !== peer.name) {
         await deps.updatePeerName(peer.deviceId, request.name);
       }
-      if (!sameFeatures(request.features, peer.features)) {
-        await deps.updatePeerFeatures?.(peer.deviceId, request.features);
+      if (
+        !sameFeatures(request.features, peer.features) ||
+        !sameFeatureVersions(request.featureVersions, peer.featureVersions)
+      ) {
+        await deps.updatePeerFeatures?.(peer.deviceId, request.features, request.featureVersions);
       }
       const projects = await deps.listProjects();
       const names = new Map(projects.map((p) => [p.id, p.name]));
@@ -132,9 +138,14 @@ export function createHostHandler(deps: HostHandlerDeps) {
     };
     // 功能兼容：只做两边都会的（这台电脑上次报的功能，没报过当 2.1.x）；缺必需功能就不做。
     // 回复是给 A 看的，所以缺的说成「本机（A）缺少对方（B）要求的功能」。
-    const agreement = agreeFeatures(local, peer.features, undefined);
+    const agreement = agreeFeatures(
+      local,
+      peer.features,
+      undefined,
+      parseFeatureVersions(peer.featureVersions),
+    );
     const missing = missingRequiredMessage({
-      shared: agreement.shared,
+      ...agreement,
       peerMissing: [],
       selfMissing: agreement.peerMissing,
     });

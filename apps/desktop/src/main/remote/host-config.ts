@@ -13,7 +13,12 @@ import { dirname, join } from "node:path";
 import { isWorkbenchPermissionLevel, type WorkbenchPermissionLevel } from "@ff-pane/shared";
 import { writeTextAtomic } from "@ff-pane/storage";
 import { cleanDeviceName, fingerprintOf, remoteDir } from "./identity";
-import { parseFeatureList } from "./protocol";
+import {
+  encodeFeatureVersions,
+  type FeatureVersionsWire,
+  parseFeatureList,
+  parseFeatureVersions,
+} from "./protocol";
 
 export const DEFAULT_REMOTE_PORT = 47210;
 export const REMOTE_SHELLS = ["powershell", "cmd"] as const;
@@ -35,6 +40,8 @@ export interface PairedPeer {
   readonly projectIds: readonly string[];
   /** 这台电脑上次打招呼报的功能（设计 §5.10）；没有就是没报过，当 2.1.x。B 重启后靠它查必需功能。 */
   readonly features?: readonly string[];
+  /** 这台电脑上次打招呼报的功能版本（§11）；没有就是没报过，当 2.2.x 及以前（全是版本 1）。 */
+  readonly featureVersions?: FeatureVersionsWire;
 }
 
 export interface HostConfig {
@@ -98,6 +105,7 @@ function parsePeer(raw: unknown): PairedPeer | undefined {
     return undefined;
   }
   const features = parseFeatureList(r["features"]);
+  const versions = parseFeatureVersions(r["featureVersions"]);
   return {
     deviceId: r["deviceId"],
     name: cleanDeviceName(typeof r["name"] === "string" ? r["name"] : "", "?"),
@@ -108,6 +116,7 @@ function parsePeer(raw: unknown): PairedPeer | undefined {
       ? r["projectIds"].filter((id): id is string => typeof id === "string")
       : [],
     ...(features !== undefined ? { features } : {}),
+    ...(versions !== undefined ? { featureVersions: encodeFeatureVersions(versions) } : {}),
   };
 }
 
@@ -222,11 +231,12 @@ export function withPeerName(config: HostConfig, deviceId: string, name: string)
   };
 }
 
-/** 记下这台电脑这次打招呼报的功能（undefined = 没报，当 2.1.x）。 */
+/** 记下这台电脑这次打招呼报的功能和版本（undefined = 没报：名字没报当 2.1.x，版本没报当 2.2.x）。 */
 export function withPeerFeatures(
   config: HostConfig,
   deviceId: string,
   features: readonly string[] | undefined,
+  featureVersions?: FeatureVersionsWire,
 ): HostConfig {
   return {
     ...config,
@@ -234,10 +244,29 @@ export function withPeerFeatures(
       if (p.deviceId !== deviceId) {
         return p;
       }
-      const { features: _old, ...rest } = p;
-      return features !== undefined ? { ...rest, features } : rest;
+      const { features: _old, featureVersions: _oldVersions, ...rest } = p;
+      return {
+        ...rest,
+        ...(features !== undefined ? { features } : {}),
+        ...(featureVersions !== undefined ? { featureVersions } : {}),
+      };
     }),
   };
+}
+
+/** 两份功能版本是不是一样（undefined 只和 undefined 一样）。 */
+export function sameFeatureVersions(
+  a: FeatureVersionsWire | undefined,
+  b: FeatureVersionsWire | undefined,
+): boolean {
+  if (a === undefined || b === undefined) {
+    return a === b;
+  }
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => a[key]?.[0] === b[key]?.[0] && a[key]?.[1] === b[key]?.[1])
+  );
 }
 
 /** 两份功能名单是不是一样（undefined 只和 undefined 一样）。 */

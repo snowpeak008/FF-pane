@@ -83,6 +83,7 @@ import {
   OP_FEATURE,
   opsForFeatures,
   parseFeatureList,
+  parseFeatureVersions,
   type RemoteRequest,
   type RemoteResponse,
 } from "./protocol";
@@ -463,8 +464,10 @@ export class RemoteService {
       now: this.now,
       relayPort: () => (this.publisher.state === "online" ? this.publishedPort : undefined),
       features: () => this.features,
-      updatePeerFeatures: (deviceId, features) =>
-        this.updateHost((c) => withPeerFeatures(c, deviceId, features)).then(() => undefined),
+      updatePeerFeatures: (deviceId, features, featureVersions) =>
+        this.updateHost((c) => withPeerFeatures(c, deviceId, features, featureVersions)).then(
+          () => undefined,
+        ),
     });
     this.publishedPort = (await this.readRelay()).listenPort;
     try {
@@ -703,7 +706,12 @@ export class RemoteService {
 
   /** B 端：这台电脑缺不缺本机要求的必需功能（按它上次报的功能）。 */
   private peerMissing(peer: PairedPeer): { missingRequired?: readonly string[] } {
-    const missing = agreeFeatures(this.features, peer.features, undefined).peerMissing;
+    const missing = agreeFeatures(
+      this.features,
+      peer.features,
+      undefined,
+      parseFeatureVersions(peer.featureVersions),
+    ).peerMissing;
     return missing.length > 0 ? { missingRequired: missing } : {};
   }
 
@@ -713,6 +721,7 @@ export class RemoteService {
       this.features,
       parseFeatureList(response["features"]),
       parseFeatureList(response["required"]),
+      parseFeatureVersions(response["featureVersions"]),
     );
   }
 

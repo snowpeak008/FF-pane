@@ -29,10 +29,10 @@ test("B 像 2.1.x 一样不报功能：照常配对、跑命令，两边都没�
   }
 });
 
-test("B 只会跑命令：A 的会话窗口只有输入框、没有会话记录，也不提示为什么；命令照样在 B 上跑", async () => {
+test("B 没有会话记录这项附加功能：A 的会话窗口只有输入框、没有会话记录，也不提示为什么；命令照样在 B 上跑", async () => {
   test.setTimeout(150_000);
   const { a, b, cleanup } = await pairedPair({
-    host: { extraEnv: { FF_PANE_REMOTE_FEATURES: "shell,relay" } },
+    host: { extraEnv: { FF_PANE_REMOTE_FEATURES: "shell,fs,relay" } },
   });
   try {
     await a.getByTestId("remote-open-sessions").click();
@@ -66,11 +66,11 @@ test("B 要求 A 必须会一项 A 没有的功能：两边都写清楚缺哪项
   });
   try {
     await expect(a.locator('[data-testid^="remote-device-"][data-testid$="-missing"]')).toHaveText(
-      "This FF-pane is missing features the other computer requires (x-new). Update FF-pane here; until then it can't be used.",
+      "The remote features on the two computers differ too much (x-new missing or version mismatch). Update FF-pane on this computer; unavailable until then.",
     );
     await gotoRoute(b, "/settings?group=remote");
     await expect(b.locator('[data-testid^="remote-peer-"][data-testid$="-missing"]')).toContainText(
-      "(x-new)",
+      "(x-new missing or version mismatch)",
     );
     await a.getByTestId("remote-open-sessions").click();
     await a.getByTestId("remote-tab-outgoing").click();
@@ -78,13 +78,36 @@ test("B 要求 A 必须会一项 A 没有的功能：两边都写清楚缺哪项
     await a.getByTestId("remote-client-send").click();
     // 发送失败的提示和会话窗口里都写着主进程回的说明（设置页是英文，这句只在这两处）
     await expect(
-      a.getByText("本机的 FF-pane 缺少对方要求的功能（x-new），需要更新本机").first(),
+      a.getByText("两台的远程功能差太多（缺 x-new），要更新本机的 FF-pane").first(),
     ).toBeVisible({
       timeout: 10_000,
     });
     await a.keyboard.press("Escape");
     await b.getByTestId("remote-open-sessions").click();
     await expect(b.getByText("SHOULD_NOT_RUN")).toHaveCount(0);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("核心功能版本对不上（§11）：两边都写落后的 A 要更新，命令发不出去", async () => {
+  test.setTimeout(150_000);
+  const { a, b, cleanup } = await pairedPair({
+    host: { extraEnv: { FF_PANE_REMOTE_FEATURES: "shell@2-2,fs,session.read,relay" } },
+  });
+  try {
+    await expect(
+      a.locator('[data-testid^="remote-device-"][data-testid$="-missing"]'),
+    ).toContainText("(shell missing or version mismatch). Update FF-pane on this computer");
+    await gotoRoute(b, "/settings?group=remote");
+    await expect(b.locator('[data-testid^="remote-peer-"][data-testid$="-missing"]')).toContainText(
+      "(shell missing or version mismatch)",
+    );
+    await a.getByTestId("remote-open-sessions").click();
+    await a.getByTestId("remote-tab-outgoing").click();
+    // shell 用不了：会话窗口连输入框都没有（主进程那边也拒，单测钉住）
+    await expect(a.getByTestId("remote-client-input")).toHaveCount(0);
+    await a.keyboard.press("Escape");
   } finally {
     await cleanup();
   }

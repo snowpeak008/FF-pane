@@ -29,16 +29,60 @@ export interface RemoteCaller {
 }
 
 /**
- * 功能兼容（设计 §5.10，Tony 2026-12-11）：只看功能，不看版本。
- * 两边打招呼时各报会的功能，只用两边都会的（交集），交集外的两边都不用、不显示、不提示。
- * 唯一的例外是「必需功能」：一边要求、另一边没有，就不连，并说缺哪项功能。
+ * 功能兼容：2.2.0 起只看功能名（设计 §5.10）；七-1 起每个功能带自己的小版本
+ * （docs/远程多平台与联机方式计划.md §11，Tony 2026-12-12）。
+ *
+ * - 每个功能有「现在的版本」和「还能配合的最低版本」。打招呼时两边互报，
+ *   两边范围有重叠就用重叠里最高的版本；没重叠或对方没有，这个功能不用。
+ * - 功能分核心和附加。核心功能对不上（缺，或版本没重叠）就不连，两边都写要更新；
+ *   附加功能对不上只是不用，照常连。哪些算核心写在下面的表里，往核心里加要 Tony 同意。
+ * - 2.1.x 不报功能，当它会 REMOTE_BASELINE_FEATURES；2.2.x 只报名字不报版本，当成这些功能的版本 1。
+ * - 改一个功能的做法就升它的版本；新做法还能和旧的配合，最低版本不动，不能就把最低版本升上去。
  */
+
 /** 2.1.0、2.1.1 会的功能。它们打招呼时不报清单，没报的就当会这些。 */
 export const REMOTE_BASELINE_FEATURES: readonly string[] = ["shell", "session.read", "fs", "relay"];
-/** 本机会的功能。以后每加一个功能，在这里加一个名字。 */
-export const REMOTE_FEATURES: readonly string[] = [...REMOTE_BASELINE_FEATURES];
-/** 本机要求对方必须会的功能。平时是空的；往里加东西要 Tony 同意（安全漏洞、非改不可时）。 */
-export const REMOTE_REQUIRED_FEATURES: readonly string[] = [];
+
+export interface RemoteFeatureSpec {
+  readonly name: string;
+  /** 现在的版本。 */
+  readonly version: number;
+  /** 还能配合的最低版本。 */
+  readonly min: number;
+  /** 核心功能：对不上就会把命令、传过去的内容处理错，所以不连、要更新。 */
+  readonly core: boolean;
+}
+
+/** 本机的功能表（§11.3）。以后每加一个功能，在这里加一行。 */
+export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
+  { name: "shell", version: 1, min: 1, core: true },
+  { name: "fs", version: 1, min: 1, core: true },
+  { name: "session.read", version: 1, min: 1, core: false },
+  { name: "relay", version: 1, min: 1, core: false },
+];
+
+/** 一个功能的版本范围。 */
+export interface FeatureRange {
+  readonly version: number;
+  readonly min: number;
+}
+export type FeatureVersions = Readonly<Record<string, FeatureRange>>;
+/** 线上（和存盘）的样子：`{ 名字: [现在的版本, 最低版本] }`。 */
+export type FeatureVersionsWire = Readonly<Record<string, readonly [number, number]>>;
+
+/** 只报名字（2.2.x）或没报的功能，当成版本 1。 */
+const LEGACY_RANGE: FeatureRange = { version: 1, min: 1 };
+const FEATURE_VERSION_MAX = 10_000;
+
+/** 本机会的功能。 */
+export const REMOTE_FEATURES: readonly string[] = REMOTE_FEATURE_TABLE.map((f) => f.name);
+/** 本机的核心功能：对方必须会，而且版本要能配上。 */
+export const REMOTE_REQUIRED_FEATURES: readonly string[] = REMOTE_FEATURE_TABLE.filter(
+  (f) => f.core,
+).map((f) => f.name);
+export const REMOTE_FEATURE_VERSIONS: FeatureVersions = Object.fromEntries(
+  REMOTE_FEATURE_TABLE.map((f) => [f.name, { version: f.version, min: f.min }]),
+);
 const FEATURE_NAME = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 const FEATURE_LIST_MAX = 200;
 
@@ -46,12 +90,15 @@ const FEATURE_LIST_MAX = 200;
 export interface LocalFeatures {
   readonly features: readonly string[];
   readonly required: readonly string[];
+  /** 每个功能的版本范围；没写的当版本 1。为 undefined 时像 2.2.x 一样只报名字。 */
+  readonly versions?: FeatureVersions;
   readonly report: boolean;
 }
 
 export const DEFAULT_LOCAL_FEATURES: LocalFeatures = {
   features: REMOTE_FEATURES,
   required: REMOTE_REQUIRED_FEATURES,
+  versions: REMOTE_FEATURE_VERSIONS,
   report: true,
 };
 
@@ -66,46 +113,142 @@ export function parseFeatureList(raw: unknown): readonly string[] | undefined {
   return [...new Set(names)];
 }
 
-/** 打招呼时带上的功能字段。 */
+function isVersionNumber(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= FEATURE_VERSION_MAX
+  );
+}
+
+/**
+ * 读对方报的功能版本：`{ 名字: [现在的版本, 最低版本] }`。不是对象（包括没报）回 undefined；
+ * 名字不合格、版本不是正整数、最低版本比现在的还高的条目跳过。
+ */
+export function parseFeatureVersions(raw: unknown): FeatureVersions | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const out: Record<string, FeatureRange> = {};
+  for (const [name, value] of Object.entries(raw).slice(0, FEATURE_LIST_MAX)) {
+    if (!FEATURE_NAME.test(name) || !Array.isArray(value)) {
+      continue;
+    }
+    const [version, min] = value as unknown[];
+    if (isVersionNumber(version) && isVersionNumber(min) && min <= version) {
+      out[name] = { version, min };
+    }
+  }
+  return out;
+}
+
+/** 编成线上的样子：`{ 名字: [现在的版本, 最低版本] }`。 */
+export function encodeFeatureVersions(versions: FeatureVersions): FeatureVersionsWire {
+  return Object.fromEntries(
+    Object.entries(versions).map(([name, range]) => [name, [range.version, range.min] as const]),
+  );
+}
+
+/** 打招呼时带上的功能字段（已经是线上的样子）。 */
 export function featureFields(local: LocalFeatures): {
   readonly features?: readonly string[];
   readonly required?: readonly string[];
+  readonly featureVersions?: FeatureVersionsWire;
 } {
-  return local.report ? { features: local.features, required: local.required } : {};
+  if (!local.report) {
+    return {};
+  }
+  return {
+    features: local.features,
+    required: local.required,
+    ...(local.versions !== undefined
+      ? { featureVersions: encodeFeatureVersions(local.versions) }
+      : {}),
+  };
 }
 
 /** 两边商量好的功能。 */
 export interface FeatureAgreement {
-  /** 两边都会的，只用这些。 */
+  /** 两边都会、版本也配得上的，只用这些。 */
   readonly shared: readonly string[];
-  /** 本机要求、对方没有的必需功能（对方要更新）。 */
+  /** shared 里每个功能用哪个版本（两边范围重叠里最高的）。 */
+  readonly versions: Readonly<Record<string, number>>;
+  /** 本机要求、对方没有（或版本配不上）的核心功能（对方要更新）。 */
   readonly peerMissing: readonly string[];
-  /** 对方要求、本机没有的必需功能（本机要更新）。 */
+  /** 对方要求、本机没有（或版本配不上）的核心功能（本机要更新）。 */
   readonly selfMissing: readonly string[];
+  /** 两边都有、但版本范围没重叠的功能（说明里写「版本对不上」用）。 */
+  readonly mismatched: readonly string[];
 }
 
-/** 对方没报清单就当它是 2.1.x。 */
+/** 商量功能。对方没报清单就当它是 2.1.x；报了名字没报版本就当 2.2.x（全是版本 1）。 */
 export function agreeFeatures(
   local: LocalFeatures,
   theirFeatures: readonly string[] | undefined,
   theirRequired: readonly string[] | undefined,
+  theirVersions?: FeatureVersions,
 ): FeatureAgreement {
   const theirs = new Set(theirFeatures ?? REMOTE_BASELINE_FEATURES);
-  const mine = new Set(local.features);
-  return {
-    shared: local.features.filter((f) => theirs.has(f)),
-    peerMissing: local.required.filter((f) => !theirs.has(f)),
-    selfMissing: (theirRequired ?? []).filter((f) => !mine.has(f)),
-  };
+  const shared: string[] = [];
+  const versions: Record<string, number> = {};
+  const mismatched: string[] = [];
+  /** 版本对不上的功能里，落后的是哪一边（落后的那边要更新）。 */
+  const behind = new Map<string, "peer" | "self">();
+  for (const name of local.features) {
+    if (!theirs.has(name)) {
+      continue;
+    }
+    const mine = local.versions?.[name] ?? LEGACY_RANGE;
+    const other = theirVersions?.[name] ?? LEGACY_RANGE;
+    const low = Math.max(mine.min, other.min);
+    const high = Math.min(mine.version, other.version);
+    if (low <= high) {
+      shared.push(name);
+      versions[name] = high;
+    } else {
+      mismatched.push(name);
+      behind.set(name, other.version < mine.min ? "peer" : "self");
+    }
+  }
+  const usable = new Set(shared);
+  const mineCore = new Set(local.required);
+  const theirCore = new Set(theirRequired ?? []);
+  const peerMissing: string[] = [];
+  const selfMissing: string[] = [];
+  // 任何一边当核心的功能对不上都不连：对方没有的、对方版本落后的，对方要更新；反过来本机要更新。
+  for (const name of new Set([...local.required, ...(theirRequired ?? [])])) {
+    if (usable.has(name)) {
+      continue;
+    }
+    const side = behind.get(name);
+    if (side === "peer" || (side === undefined && !theirs.has(name) && mineCore.has(name))) {
+      peerMissing.push(name);
+    } else if (side === "self" || theirCore.has(name)) {
+      selfMissing.push(name);
+    }
+  }
+  return { shared, versions, peerMissing, selfMissing, mismatched };
 }
 
-/** 必需功能缺了：给人和 AI 看的说明（只说缺哪项功能，不说版本）。没缺回 undefined。 */
+/** 「缺 a、b；c 版本对不上」。 */
+function describeMissing(names: readonly string[], mismatched: ReadonlySet<string>): string {
+  const missing = names.filter((name) => !mismatched.has(name));
+  const off = names.filter((name) => mismatched.has(name));
+  return [
+    ...(missing.length > 0 ? [`缺 ${missing.join("、")}`] : []),
+    ...(off.length > 0 ? [`${off.join("、")} 版本对不上`] : []),
+  ].join("；");
+}
+
+/** 核心功能对不上：给人和 AI 看的说明（§11.2）。都对得上回 undefined。 */
 export function missingRequiredMessage(agreement: FeatureAgreement): string | undefined {
+  const mismatched = new Set(agreement.mismatched);
   if (agreement.peerMissing.length > 0) {
-    return `对方的 FF-pane 缺少必需的功能（${agreement.peerMissing.join("、")}），需要在那台电脑上更新`;
+    return `两台的远程功能差太多（${describeMissing(agreement.peerMissing, mismatched)}），要在对方那台电脑上更新 FF-pane`;
   }
   if (agreement.selfMissing.length > 0) {
-    return `本机的 FF-pane 缺少对方要求的功能（${agreement.selfMissing.join("、")}），需要更新本机`;
+    return `两台的远程功能差太多（${describeMissing(agreement.selfMissing, mismatched)}），要更新本机的 FF-pane`;
   }
   return undefined;
 }
@@ -116,8 +259,10 @@ export type RemoteRequest =
       readonly name: string;
       /** 会的功能；2.1.x 不报。 */
       readonly features?: readonly string[];
-      /** 要求对方必须会的功能；2.1.x 不报。 */
+      /** 要求对方必须会的功能（核心功能）；2.1.x 不报。 */
       readonly required?: readonly string[];
+      /** 每个功能的版本范围，线上的样子 `{ 名字: [现在的版本, 最低版本] }`；2.2.x 及以前不报。 */
+      readonly featureVersions?: FeatureVersionsWire;
     }
   | {
       readonly op: "shell.exec";
@@ -267,6 +412,7 @@ export function parseRemoteRequest(text: string): ParseResult {
   if (op === "hello") {
     const features = parseFeatureList(raw["features"]);
     const required = parseFeatureList(raw["required"]);
+    const versions = parseFeatureVersions(raw["featureVersions"]);
     return {
       ok: true,
       request: {
@@ -274,6 +420,7 @@ export function parseRemoteRequest(text: string): ParseResult {
         name: str(raw, "name", 200) ?? "",
         ...(features !== undefined ? { features } : {}),
         ...(required !== undefined ? { required } : {}),
+        ...(versions !== undefined ? { featureVersions: encodeFeatureVersions(versions) } : {}),
       },
     };
   }
