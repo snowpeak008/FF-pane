@@ -63,6 +63,15 @@ export interface HostHandlerDeps {
   /** 本机会的功能（设计 §5.10）；缺省是这个版本的全部功能。 */
   readonly features?: () => LocalFeatures;
   /** 记下这台电脑打招呼报的功能（undefined = 没报，当 2.1.x）。 */
+  /** 管理记录同步（§6）：A 同步过来的任务账本、线程、说明存到本机项目的 .ffpane/remote/ 下。 */
+  readonly records?: (
+    peer: PairedPeer,
+    project: SharedProject,
+    request: Extract<
+      RemoteRequest,
+      { op: "records.put" | "records.append" | "records.state" | "records.done" }
+    >,
+  ) => Promise<RemoteResponse>;
   /** A 那边的人点了「重新连接」：清掉「主人断开了」（§4.4）。 */
   readonly clearDisconnected?: (deviceId: string) => Promise<void>;
   /** 消息账（§7）：带编号的消息只执行一次、能按编号查。 */
@@ -184,6 +193,22 @@ export function createHostHandler(deps: HostHandlerDeps) {
     if (share === undefined || project === undefined) {
       audit(false, "没开放这个项目");
       return remoteError("no-project", "对方没给这台电脑开放这个项目（或者已经收回）");
+    }
+    // 管理记录同步（§6）：不是执行者的操作，不受档位和暂停管；带编号的只执行一次。
+    if (
+      request.op === "records.put" ||
+      request.op === "records.append" ||
+      request.op === "records.state" ||
+      request.op === "records.done"
+    ) {
+      const records = deps.records;
+      if (records === undefined) {
+        return remoteError("unsupported", "对方的 FF-pane 不收管理记录");
+      }
+      const msgId = "msgId" in request ? request.msgId : undefined;
+      return msgId !== undefined && deps.ledger !== undefined
+        ? deps.ledger.run(msgId, () => records(peer, project, request))
+        : records(peer, project, request);
     }
     // 按编号查（§7.2）：只读，由消息账回。
     if (request.op === "msg.status") {

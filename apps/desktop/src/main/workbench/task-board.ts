@@ -19,7 +19,7 @@ import { onLedgerWrite, readOpenLedger, tasksDir } from "./task-ledger-store";
 /** 已完成那组最多显示几条（默认折起来，只看最近的）。 */
 export const TASK_BOARD_DONE_LIMIT = 50;
 
-function toItem(task: LedgerTask): TaskBoardItem {
+export function toItem(task: LedgerTask): TaskBoardItem {
   return {
     id: task.id,
     title: task.title,
@@ -96,12 +96,20 @@ async function readArchiveFile(path: string): Promise<readonly TaskBoardItem[]> 
 }
 
 /** 最近结束的任务（新的在前），跳过 skip 里的编号（还在未完成里的）。 */
-export async function readRecentClosed(
+export function readRecentClosed(
   projectRoot: string,
   limit: number,
   skip: ReadonlySet<string> = new Set(),
 ): Promise<TaskBoardItem[]> {
-  const dir = join(tasksDir(projectRoot), "archive");
+  return readRecentClosedIn(join(tasksDir(projectRoot), "archive"), limit, skip);
+}
+
+/** 同上，直接给归档目录（远程开发记录的副本也用它，七-1 §6.2）。 */
+export async function readRecentClosedIn(
+  dir: string,
+  limit: number,
+  skip: ReadonlySet<string> = new Set(),
+): Promise<TaskBoardItem[]> {
   let names: string[];
   try {
     names = (await readdir(dir))

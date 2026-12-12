@@ -62,6 +62,8 @@ export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "pair.rolling", version: 1, min: 1, core: true },
   /** 消息编号、只执行一次、按编号查、输出按行号取（七-1 第 5 步，§7）。 */
   { name: "msg.ack", version: 1, min: 1, core: true },
+  /** 管理记录同步到 B（七-1 第 7 步，§6）。附加功能：对方没有就不同步。 */
+  { name: "records.sync", version: 1, min: 1, core: false },
   { name: "session.read", version: 1, min: 1, core: false },
   { name: "relay", version: 1, min: 1, core: false },
 ];
@@ -295,6 +297,41 @@ export type RemoteRequest =
       readonly msgId?: string;
     }
   | {
+      /** 管理记录：整个文件的一块（§6）。 */
+      readonly op: "records.put";
+      readonly projectId: string;
+      readonly path: string;
+      readonly offset: number;
+      readonly dataBase64: string;
+      /** 整个文件的大小和 SHA-256（最后一块到了 B 核对）。 */
+      readonly size: number;
+      readonly sha256: string;
+      readonly caller: RemoteCaller;
+      readonly msgId?: string;
+    }
+  | {
+      /** 管理记录：只在末尾追加（B 上的文件必须正好 offset 字节）。 */
+      readonly op: "records.append";
+      readonly projectId: string;
+      readonly path: string;
+      readonly offset: number;
+      readonly dataBase64: string;
+      readonly caller: RemoteCaller;
+      readonly msgId?: string;
+    }
+  | {
+      /** 管理记录：B 上已有哪些、各多大（A 重连后先问一次）。 */
+      readonly op: "records.state";
+      readonly projectId: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** 管理记录：这一轮同步完了（B 记下最后同步时间）。 */
+      readonly op: "records.done";
+      readonly projectId: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
       /** 按编号查一条消息执行了没有（§7.2）。 */
       readonly op: "msg.status";
       readonly projectId: string;
@@ -336,6 +373,10 @@ export const OP_FEATURE: Readonly<Record<Exclude<RemoteOp, "hello">, string>> = 
   "shell.poll": "shell",
   "shell.interrupt": "shell",
   "msg.status": "msg.ack",
+  "records.put": "records.sync",
+  "records.append": "records.sync",
+  "records.state": "records.sync",
+  "records.done": "records.sync",
   "session.read": "session.read",
   "fs.read": "fs",
   "fs.write": "fs",
@@ -367,6 +408,8 @@ export type RemoteErrorCode =
   | "clock"
   /** B 的主人点了断开（§4.4）：A 不自动连回，要 A 这边的人点「重新连接」。 */
   | "disconnected"
+  /** 管理记录：B 上的文件和 A 以为的不一样（A 整个重送）。 */
+  | "mismatch"
   /** A 本机用：发出去了，但连接断了、回复丢了（不是 B 回的），可以用同一个编号重发。 */
   | "transport"
   /** A 本机用：一开始就连不上（对方离线）。 */
@@ -435,7 +478,14 @@ export const MUTATING_OPS: ReadonlySet<RemoteOp> = new Set([
   "shell.exec",
   "shell.interrupt",
   "fs.write",
+  "records.put",
+  "records.append",
 ]);
+
+/** 管理记录同步的操作（不是执行者的操作，不受档位和暂停管）。 */
+export function isRecordsOp(op: RemoteOp): boolean {
+  return op.startsWith("records.");
+}
 
 export type ParseResult =
   | {
@@ -531,6 +581,46 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
     }
     case "shell.interrupt":
       return { ok: true, request: { op, projectId, caller, ...msgIdOf(raw) } };
+    case "records.put":
+    case "records.append": {
+      const path = str(raw, "path", REMOTE_PATH_MAX_CHARS);
+      const offset = raw["offset"];
+      const dataBase64 = str(raw, "dataBase64", REMOTE_REQUEST_MAX_BYTES);
+      if (
+        path === undefined ||
+        path === "" ||
+        dataBase64 === undefined ||
+        typeof offset !== "number" ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0
+      ) {
+        return { ok: false, error: "缺路径、位置或内容" };
+      }
+      if (op === "records.append") {
+        return {
+          ok: true,
+          request: { op, projectId, path, offset, dataBase64, caller, ...msgIdOf(raw) },
+        };
+      }
+      const size = raw["size"];
+      const sha256 = str(raw, "sha256", 64);
+      if (
+        typeof size !== "number" ||
+        !Number.isSafeInteger(size) ||
+        size < 0 ||
+        sha256 === undefined ||
+        !/^[0-9a-f]{64}$/.test(sha256)
+      ) {
+        return { ok: false, error: "缺文件大小或校验" };
+      }
+      return {
+        ok: true,
+        request: { op, projectId, path, offset, dataBase64, size, sha256, caller, ...msgIdOf(raw) },
+      };
+    }
+    case "records.state":
+    case "records.done":
+      return { ok: true, request: { op, projectId, caller } };
     case "msg.status": {
       const id = msgIdOf(raw).msgId;
       if (id === undefined) {

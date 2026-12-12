@@ -1963,6 +1963,21 @@
         "online": "Connected to server",
         "error": "Cannot reach server"
       }
+    },
+    "records": {
+      "open": "Remote dev records",
+      "title": "Remote development records",
+      "intro": "Management records synced here while another computer develops this project remotely: tasks, messages between the manager and executors, and commands run on this computer. The originals live on that computer; this is read-only.",
+      "lastSync": "From {{device}} · last synced {{age}}",
+      "neverSynced": "From {{device}} · first sync not finished yet",
+      "tab": {
+        "tasks": "Tasks",
+        "threads": "Messages & reports",
+        "ops": "Actions here"
+      },
+      "noTasks": "No tasks yet.",
+      "noThreads": "No messages yet.",
+      "noOps": "That computer hasn't done anything in this project here yet."
     }
   }
 }

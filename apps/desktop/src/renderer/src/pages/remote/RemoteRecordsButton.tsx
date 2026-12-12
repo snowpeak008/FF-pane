@@ -1,0 +1,215 @@
+/**
+ * B 端「远程开发记录」（七-1 第 7 步，docs/远程多平台与联机方式计划.md §6.2）。
+ *
+ * 别的电脑（A）在本机这个项目上做远程开发时，A 会把管理记录同步一份过来。B 的主人不连远程也能看：
+ * 任务账本（哪些做完、在做、卡住，谁在做）、管理者和执行者的消息和汇报、A 在本机跑过的命令和改过的文件。
+ * 只读：原件在 A。顶上写「最后同步：几分钟前」。没有同步过来的记录时不显示按钮。
+ */
+
+import type { ProjectId } from "@ff-pane/shared";
+import { type ReactElement, useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { groupTaskBoard, type TaskAge, taskAgeOf } from "../../../../shared/workbench/task-board";
+import type { RemoteRecordsView } from "../../../../shared-ipc/contracts";
+import { Button } from "../../components/ui/Button";
+import { Dialog, DialogBody, DialogContent, DialogHeader } from "../../components/ui/Dialog";
+import { invokeQuery } from "../../ipc/query";
+import { cn } from "../../lib/cn";
+
+const POLL_MS = 15_000;
+
+type Tab = "tasks" | "threads" | "ops";
+
+export function RemoteRecordsButton({
+  projectId,
+}: {
+  readonly projectId: ProjectId;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  const [view, setView] = useState<RemoteRecordsView | undefined>();
+  const [open, setOpen] = useState(false);
+  const [folderIndex, setFolderIndex] = useState(0);
+  const [tab, setTab] = useState<Tab>("tasks");
+  const [now, setNow] = useState(() => Date.now());
+
+  const load = useCallback(async () => {
+    const settled = await invokeQuery("remote:records-view", { projectId });
+    if (settled.status === "success") {
+      setView(settled.data);
+      setNow(Date.now());
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const folders = view?.folders ?? [];
+  if (folders.length === 0) {
+    return null;
+  }
+  const folder = folders[Math.min(folderIndex, folders.length - 1)];
+  const ageText = (age: TaskAge): string =>
+    age.unit === "now"
+      ? t("workbench.canvas.tasks.age.now")
+      : t(`workbench.canvas.tasks.age.${age.unit}`, { count: age.count });
+
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        data-testid="remote-records-open"
+        onClick={() => {
+          setOpen(true);
+          void load();
+        }}
+      >
+        {t("remote.records.open")}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent size="diff" data-testid="remote-records">
+          <DialogHeader title={t("remote.records.title")} description={t("remote.records.intro")} />
+          <DialogBody className="flex flex-col gap-2">
+            {folders.length > 1 ? (
+              <div className="flex flex-wrap gap-2">
+                {folders.map((f, index) => (
+                  <Button
+                    key={f.folder}
+                    type="button"
+                    size="sm"
+                    variant={index === folderIndex ? "primary" : "secondary"}
+                    onClick={() => setFolderIndex(index)}
+                  >
+                    {f.deviceName}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+            {folder !== undefined ? (
+              <>
+                <p className="text-xs text-fg" data-testid="remote-records-synced">
+                  {folder.lastSyncAt !== undefined
+                    ? t("remote.records.lastSync", {
+                        device: folder.deviceName,
+                        age: ageText(taskAgeOf(folder.lastSyncAt, now)),
+                      })
+                    : t("remote.records.neverSynced", { device: folder.deviceName })}
+                </p>
+                <div className="flex gap-2">
+                  {(["tasks", "threads", "ops"] as const).map((key) => (
+                    <Button
+                      key={key}
+                      type="button"
+                      size="sm"
+                      variant={tab === key ? "primary" : "ghost"}
+                      data-testid={`remote-records-tab-${key}`}
+                      onClick={() => setTab(key)}
+                    >
+                      {t(`remote.records.tab.${key}`)}
+                    </Button>
+                  ))}
+                </div>
+                <div className="max-h-[60vh] overflow-y-auto text-xs">
+                  {tab === "tasks" ? (
+                    folder.tasks.length === 0 ? (
+                      <p className="text-fg-muted">{t("remote.records.noTasks")}</p>
+                    ) : (
+                      groupTaskBoard(folder.tasks).map((group) =>
+                        group.items.length === 0 ? null : (
+                          <section
+                            key={group.key}
+                            className="mb-2"
+                            data-testid={`remote-records-group-${group.key}`}
+                          >
+                            <h4 className="mb-1 font-medium text-fg-muted">
+                              {t(`workbench.canvas.tasks.group.${group.key}`, {
+                                count: group.items.length,
+                              })}
+                            </h4>
+                            <ul className="flex flex-col gap-1">
+                              {group.items.map((item) => (
+                                <li
+                                  key={item.id}
+                                  className="rounded-sm border border-border px-2 py-1"
+                                  data-testid="remote-records-task"
+                                >
+                                  <span className="text-fg">{item.title}</span>
+                                  <span className="ml-2 text-fg-muted">
+                                    {item.assignee ?? t("workbench.canvas.tasks.unassigned")} ·{" "}
+                                    {ageText(taskAgeOf(item.updatedAt, now))}
+                                  </span>
+                                  {item.progress !== undefined ? (
+                                    <p className="line-clamp-2 text-fg-muted">{item.progress}</p>
+                                  ) : null}
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        ),
+                      )
+                    )
+                  ) : null}
+                  {tab === "threads" ? (
+                    folder.threads.length === 0 ? (
+                      <p className="text-fg-muted">{t("remote.records.noThreads")}</p>
+                    ) : (
+                      <ul className="flex flex-col gap-1">
+                        {folder.threads.map((m) => (
+                          <li
+                            key={m.id}
+                            className="rounded-sm border border-border px-2 py-1"
+                            data-testid="remote-records-thread"
+                          >
+                            <p className="text-fg-muted">
+                              {new Date(m.ts).toLocaleString()} · {m.from} → {m.to}
+                              {m.status !== undefined ? ` · ${m.status}` : ""}
+                            </p>
+                            <p className="whitespace-pre-wrap break-words text-fg">{m.text}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    )
+                  ) : null}
+                  {tab === "ops" ? (
+                    folder.ops.length === 0 ? (
+                      <p className="text-fg-muted">{t("remote.records.noOps")}</p>
+                    ) : (
+                      <ul className="flex flex-col gap-1">
+                        {folder.ops.map((op, index) => (
+                          <li
+                            // biome-ignore lint/suspicious/noArrayIndexKey: 只读列表，操作记录没有编号，同一毫秒可能有两条
+                            key={`${op.at}-${index}`}
+                            className={cn(
+                              "rounded-sm border px-2 py-1",
+                              op.ok ? "border-border" : "border-danger",
+                            )}
+                            data-testid="remote-records-op"
+                          >
+                            <span className="text-fg-muted">
+                              {new Date(op.at).toLocaleString()} · {op.windowTitle ?? op.op}
+                            </span>
+                            <p className="break-all font-mono text-fg">
+                              {op.command ?? op.path ?? op.op}
+                              {op.exitCode !== undefined ? ` → ${op.exitCode}` : ""}
+                            </p>
+                            {op.error !== undefined ? (
+                              <p className="text-danger-text">{op.error}</p>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    )
+                  ) : null}
+                </div>
+              </>
+            ) : null}
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

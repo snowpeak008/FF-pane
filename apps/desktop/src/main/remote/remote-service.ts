@@ -13,9 +13,10 @@ import type {
   RemoteHostView,
   RemoteMissingRequiredView,
   RemotePeerShareView,
+  RemoteRecordsView,
   RemoteRelayView,
 } from "../../shared-ipc/contracts";
-import { type AuditLogger, auditFile, createAuditLogger } from "./audit";
+import { type AuditLogger, auditFile, createAuditLogger, readAuditEntries } from "./audit";
 import {
   type ConnectTarget,
   type LocalIdentity,
@@ -91,6 +92,17 @@ import {
   type RemoteRequest,
   type RemoteResponse,
 } from "./protocol";
+import {
+  appendRecords,
+  markRecordsSynced,
+  putRecordsChunk,
+  type RecordsResult,
+  recordsFolderName,
+  recordsRoot,
+  recordsSizes,
+} from "./records-store";
+import { RecordsSyncer } from "./records-sync";
+import { readRemoteRecords } from "./records-view";
 import {
   openRelayTunnel,
   probeRelayHostKey,
@@ -209,6 +221,9 @@ export class RemoteService {
   private readonly pollFrom = new Map<string, number>();
   private readonly lastOnline = new Map<string, number>();
   private readonly lastState = new Map<string, string>();
+  /** A 端：把管理记录同步到 B（§6），每 5 秒一轮。 */
+  private readonly recordsSyncer: RecordsSyncer;
+  private recordsTimer: NodeJS.Timeout | undefined;
   /** A 端：对方的主人断开了的设备（§4.4）。在这边的人点「重新连接」之前不再连。 */
   private readonly peerDisconnected = new Set<string>();
   private readonly features: LocalFeatures;
@@ -228,6 +243,17 @@ export class RemoteService {
     this.log = options.log ?? ((message) => console.log(`[remote] ${message}`));
     this.pairing = new PairingCodes(this.now);
     this.audit = createAuditLogger(auditFile(options.globalRoot));
+    this.recordsSyncer = new RecordsSyncer({
+      targets: () => this.recordsTargets(),
+      canSync: (deviceId) =>
+        !this.peerDisconnected.has(deviceId) &&
+        // 还没打过招呼的先让它试（request 里会先打招呼）；打过招呼的要两边都会 records.sync
+        (this.hellos.get(deviceId)?.agreement.shared.includes("records.sync") ?? true),
+      request: (deviceId, request) => this.request(deviceId, request),
+      manifestDir: join(options.globalRoot, "remote", "records-sync"),
+      now: this.now,
+      log: this.log,
+    });
     this.pool = new RemoteDevicePool({
       identity: () => {
         const me = this.me();
@@ -245,6 +271,7 @@ export class RemoteService {
         // 断过的连接，对方可能换了版本：下次用之前重新打招呼，重新商量功能。
         if (status.state !== "online") {
           this.staleHellos.add(deviceId);
+          this.recordsSyncer?.invalidate(deviceId);
         }
         this.options.onChanged?.();
       },
@@ -460,6 +487,95 @@ export class RemoteService {
     return this.sessions;
   }
 
+  /** A 端：有远程工作区的项目，要同步管理记录的目标。 */
+  private async recordsTargets() {
+    const config = await readClientConfig(this.clientFile);
+    if (config.workspaces.length === 0) {
+      return [];
+    }
+    const roots = new Map((await this.options.listProjects()).map((p) => [p.id, p.rootPath]));
+    return config.workspaces.flatMap((w) => {
+      const projectRoot = roots.get(w.projectId);
+      return projectRoot === undefined
+        ? []
+        : [
+            {
+              deviceId: w.deviceId,
+              projectId: w.projectId,
+              projectRoot,
+              remoteProjectId: w.remoteProjectId,
+            },
+          ];
+    });
+  }
+
+  /** B 端：本机项目的「远程开发记录」（A 同步来的管理记录 + 这台 A 在本机的操作，§6.2）。 */
+  async recordsView(projectId: string): Promise<RemoteRecordsView> {
+    const project = (await this.options.listProjects()).find((p) => p.id === projectId);
+    if (project === undefined) {
+      return { folders: [] };
+    }
+    const audit = await readAuditEntries(this.auditLogFile, 2000).catch(() => []);
+    return readRemoteRecords(project.rootPath, projectId, audit);
+  }
+
+  /** B 端：收 A 同步来的管理记录（§6）。 */
+  private async receiveRecords(
+    peer: PairedPeer,
+    project: { readonly rootPath: string },
+    request: Extract<
+      RemoteRequest,
+      { op: "records.put" | "records.append" | "records.state" | "records.done" }
+    >,
+  ): Promise<RemoteResponse> {
+    const root = recordsRoot(project.rootPath, recordsFolderName(peer.name, peer.deviceId));
+    const answer = (result: RecordsResult): RemoteResponse =>
+      result.ok
+        ? { ok: true, size: result.size }
+        : {
+            ok: false,
+            code:
+              result.reason === "mismatch"
+                ? "mismatch"
+                : result.reason === "too-large"
+                  ? "too-large"
+                  : result.reason === "bad"
+                    ? "bad-request"
+                    : "failed",
+            error: result.error,
+          };
+    switch (request.op) {
+      case "records.state":
+        return { ok: true, sizes: await recordsSizes(root) };
+      case "records.done":
+        await markRecordsSynced(root, {
+          lastSyncAt: this.now(),
+          deviceName: peer.name,
+          deviceId: peer.deviceId,
+        });
+        this.options.onChanged?.();
+        return { ok: true };
+      case "records.put":
+        return answer(
+          await putRecordsChunk(root, {
+            path: request.path,
+            offset: request.offset,
+            data: Buffer.from(request.dataBase64, "base64"),
+            size: request.size,
+            sha256: request.sha256,
+          }),
+        );
+      case "records.append":
+        return answer(
+          await appendRecords(root, {
+            path: request.path,
+            offset: request.offset,
+            data: Buffer.from(request.dataBase64, "base64"),
+          }),
+        );
+    }
+  }
+
   async start(): Promise<void> {
     this.identity = await loadOrCreateIdentity({
       file: identityFile(this.options.globalRoot),
@@ -477,6 +593,10 @@ export class RemoteService {
     if (config.enabled) {
       await this.startServer(config);
     }
+    this.recordsTimer = setInterval(() => {
+      void this.recordsSyncer.tick();
+    }, 5000);
+    this.recordsTimer.unref?.();
   }
 
   private async startServer(config: HostConfig): Promise<void> {
@@ -484,6 +604,7 @@ export class RemoteService {
     const identity = this.me();
     const handle = createHostHandler({
       ...(this.ledger !== undefined ? { ledger: this.ledger } : {}),
+      records: (peer, project, request) => this.receiveRecords(peer, project, request),
       clearDisconnected: async (deviceId) => {
         await this.updateHost((c) => withPeerDisconnected(c, deviceId, undefined));
         this.options.onChanged?.();
@@ -1297,6 +1418,9 @@ export class RemoteService {
   }
 
   async close(): Promise<void> {
+    if (this.recordsTimer !== undefined) {
+      clearInterval(this.recordsTimer);
+    }
     this.publisher.stop();
     await this.sessions?.close();
     this.pool.close();

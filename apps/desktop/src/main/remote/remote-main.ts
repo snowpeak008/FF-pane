@@ -143,6 +143,7 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
       }),
     "remote:device-remove": ({ deviceId }) => client(() => service.removeDevice(String(deviceId))),
     "remote:device-reconnect": ({ deviceId }) => client(() => service.reconnect(String(deviceId))),
+    "remote:records-view": ({ projectId }) => service.recordsView(String(projectId)),
     "remote:workspace-add": ({ projectId, deviceId, remoteProjectId, label }) =>
       client(() =>
         service.addWorkspace({

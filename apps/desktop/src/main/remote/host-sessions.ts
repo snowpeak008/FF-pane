@@ -11,7 +11,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { WORKBENCH_PERMISSION_RANK, type WorkbenchPermissionLevel } from "@ff-pane/shared";
 import type { AuditLogger } from "./audit";
 import {
@@ -313,6 +313,14 @@ export class HostSessions {
             request.path,
             level >= rank("yolo"),
           );
+          // §6：.ffpane/remote/ 下是 A 同步来的管理记录副本，远程写文件不能改它。
+          const inProject = relative(resolve(approved.project.rootPath), resolve(path))
+            .split(/[\\/]/)
+            .map((part) => part.toLowerCase());
+          if (inProject[0] === ".ffpane" && inProject[1] === "remote") {
+            audit(false, { error: "管理记录副本只读" });
+            return remoteError("denied", "这里是管理记录的副本（.ffpane/remote/），只读，不能写");
+          }
           const written = await writeRemoteFile(path, Buffer.from(request.contentBase64, "base64"));
           audit(true, { bytes: written.bytes });
           return { ok: true, path, bytes: written.bytes };

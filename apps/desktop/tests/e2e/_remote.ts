@@ -32,6 +32,9 @@ export interface PairedApps {
   readonly a: Page;
   readonly b: Page;
   readonly cleanup: () => Promise<void>;
+  /** A、B 各自项目的目录。 */
+  readonly aDir: string;
+  readonly bDir: string;
 }
 
 export async function pairedPair(
@@ -51,8 +54,10 @@ export async function pairedPair(
   try {
     const b = hostApp.page;
     const a = clientApp.page;
-    await createProject(hostApp, e2eTempDir("ffpane-e2e-pair-b-"), "B Feat");
-    await createProject(clientApp, e2eTempDir("ffpane-e2e-pair-a-"), "A Feat");
+    const bDir = e2eTempDir("ffpane-e2e-pair-b-");
+    const aDir = e2eTempDir("ffpane-e2e-pair-a-");
+    await createProject(hostApp, bDir, "B Feat");
+    await createProject(clientApp, aDir, "A Feat");
 
     await gotoRoute(b, "/settings?group=remote");
     const sshPort = String(await freePort());
@@ -83,7 +88,7 @@ export async function pairedPair(
     await a.locator('[data-testid^="remote-mount-label-"]').fill("feat");
     await a.locator('[data-testid^="remote-mount-add-"]').click();
     await expect(a.getByTestId("remote-workspace-feat")).toBeVisible();
-    return { hostApp, clientApp, a, b, cleanup };
+    return { hostApp, clientApp, a, b, cleanup, aDir, bDir };
   } catch (error) {
     await cleanup();
     throw error;

@@ -297,6 +297,18 @@ describe.skipIf(!onWindows)("B 端按有效档执行", () => {
         caller,
       }),
     ).toMatchObject({ ok: false, code: "denied" });
+    // §6：.ffpane/remote/ 下是 A 同步来的管理记录副本，远程写文件不能改（大小写也拦）
+    for (const path of [".ffpane/remote/A-1/tasks/active.json", ".FFPANE/Remote/x.txt"]) {
+      expect(
+        await sessions.execute(approved("yolo"), {
+          op: "fs.write",
+          projectId: "p1",
+          path,
+          contentBase64: content,
+          caller,
+        }),
+      ).toMatchObject({ ok: false, code: "denied" });
+    }
     expect(
       await sessions.execute(approved("edit"), {
         op: "shell.exec",

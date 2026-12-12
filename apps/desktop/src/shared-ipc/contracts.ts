@@ -734,6 +734,42 @@ export interface RemoteDeviceView {
   readonly peerDisconnected?: boolean;
 }
 
+/** B 端「远程开发记录」：一台 A 同步过来的管理记录（七-1 §6.2），只读。 */
+export interface RemoteRecordsFolderView {
+  readonly folder: string;
+  readonly deviceName: string;
+  readonly deviceId?: string;
+  /** 最后一次同步（B 的时间）；还没同步完过一轮就没有。 */
+  readonly lastSyncAt?: number;
+  readonly tasks: readonly TaskBoardItem[];
+  /** 管理者和执行者的消息、汇报，新的在前。 */
+  readonly threads: readonly {
+    readonly id: string;
+    readonly ts: string;
+    readonly from: string;
+    readonly to: string;
+    readonly kind: string;
+    readonly status?: string;
+    readonly text: string;
+  }[];
+  /** 这台 A 在本机这个项目上跑过的命令、写过的文件，新的在前。 */
+  readonly ops: readonly {
+    readonly at: number;
+    readonly op: string;
+    readonly ok: boolean;
+    readonly command?: string;
+    readonly path?: string;
+    readonly exitCode?: number;
+    readonly error?: string;
+    readonly by?: "remote" | "owner";
+    readonly windowTitle?: string;
+  }[];
+}
+
+export interface RemoteRecordsView {
+  readonly folders: readonly RemoteRecordsFolderView[];
+}
+
 /** A 端：一个远程工作区（本机项目挂上对方的开放项目）。 */
 export interface RemoteWorkspaceView {
   readonly id: string;
@@ -2411,6 +2447,11 @@ export interface IpcInvokeContracts {
     response: RemoteClientResult;
   };
   "remote:device-remove": { request: { readonly deviceId: string }; response: RemoteClientResult };
+  /** B 端：本机项目的远程开发记录（A 同步过来的管理记录，§6.2）。 */
+  "remote:records-view": {
+    request: { readonly projectId: string };
+    response: RemoteRecordsView;
+  };
   /** 对方的主人断开后，这边的人点「重新连接」（§4.4，不用码）。 */
   "remote:device-reconnect": {
     request: { readonly deviceId: string };
@@ -2809,6 +2850,7 @@ export const INVOKE_CHANNELS = [
   "remote:pair",
   "remote:device-remove",
   "remote:device-reconnect",
+  "remote:records-view",
   "remote:workspace-add",
   "remote:workspace-remove",
   "remote:audit-list",

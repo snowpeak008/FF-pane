@@ -280,7 +280,11 @@ export const THREAD_INDEX_TAIL_MAX_BYTES = 256 * 1024;
 export const THREAD_INDEX_TAIL_MAX_LINES = 400;
 
 export async function readThreadIndexTail(projectRoot: string): Promise<readonly ThreadRecord[]> {
-  const path = join(threadsDir(projectRoot), "index.jsonl");
+  return readThreadIndexTailAt(join(threadsDir(projectRoot), "index.jsonl"));
+}
+
+/** 读某个 index.jsonl 的最后一段（远程开发记录的副本也用它，七-1 §6.2）。 */
+export async function readThreadIndexTailAt(path: string): Promise<readonly ThreadRecord[]> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(path, "r");
