@@ -42,7 +42,7 @@ test.skip(
   "没有上一个正式版的程序（release/previous/<版本>/FF-pane-old-test.exe）",
 );
 
-// 七-1 起 pair.rolling（滚动密钥）是核心功能（计划 §11.2）：2.2.x 和这一版能配对，
+// 七-1 起 pair.rolling（滚动密钥）、msg.ack（消息确认）是核心功能（计划 §11.2）：2.2.x 和这一版能配对，
 // 但核心功能对不上，两边要写清楚「要更新」，命令发不出去（§12 七-1 的验收）。
 
 test("B 是上一个正式版、A 是这次的：能配对，A 写清楚要更新对方", async () => {
@@ -52,7 +52,7 @@ test("B 是上一个正式版、A 是这次的：能配对，A 写清楚要更�
     await expect(
       a.locator('[data-testid^="remote-device-"][data-testid$="-missing"]'),
     ).toContainText(
-      "(pair.rolling missing or version mismatch). Update FF-pane on the other computer",
+      "(pair.rolling, msg.ack missing or version mismatch). Update FF-pane on the other computer",
     );
   } finally {
     await cleanup();
@@ -69,7 +69,7 @@ test("A 是上一个正式版、B 是这次的：能配对，两边都写要更�
     ).toContainText("pair.rolling");
     await gotoRoute(b, "/settings?group=remote");
     await expect(b.locator('[data-testid^="remote-peer-"][data-testid$="-missing"]')).toContainText(
-      "(pair.rolling missing or version mismatch)",
+      "(pair.rolling, msg.ack missing or version mismatch)",
     );
   } finally {
     await cleanup();

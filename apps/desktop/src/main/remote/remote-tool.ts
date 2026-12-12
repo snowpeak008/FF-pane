@@ -55,6 +55,7 @@ const ACTION_OP: Readonly<Record<string, RemoteOp>> = {
   read: "fs.read",
   list: "fs.list",
   log: "session.read",
+  status: "msg.status",
 };
 
 /** 这个工作区能用的 action；ops 不知道时当都能用（真发出去时还会再查）。 */
@@ -168,7 +169,7 @@ export async function executeRemoteTool(
   deps: RemoteToolDeps,
 ): Promise<RemoteToolResult> {
   const action = str(args, "action") ?? "";
-  const viewActions = ["workspaces", "read", "list", "log"];
+  const viewActions = ["workspaces", "read", "list", "log", "status"];
   const doActions = ["shell", "poll", "interrupt", "write"];
   if (
     name === REMOTE_VIEW_TOOL_NAME ? !viewActions.includes(action) : !doActions.includes(action)
@@ -292,6 +293,37 @@ export async function executeRemoteTool(
           ? `${content.slice(0, READ_TEXT_MAX)}\n…（文件太长，只给了前 ${READ_TEXT_MAX} 字）`
           : content;
       return { text: `[${workspace.label}] ${path}\n${clipped}${notesText(response)}` };
+    }
+    case "status": {
+      // §7.2：没等到确认的消息，按编号查一次执行了没有。
+      const msgId = str(args, "msgId");
+      if (msgId === undefined || msgId.trim() === "") {
+        return fail("status 要带 msgId（没等到确认时结果里给的消息编号）");
+      }
+      const response = await send(
+        { op: "msg.status", projectId, msgId: msgId.trim(), caller: remoteCaller },
+        30_000,
+      );
+      if (!response.ok) {
+        return fail(errorText(response, workspace));
+      }
+      const state = String(response["state"] ?? "unknown");
+      const stateText =
+        state === "done"
+          ? "执行完了"
+          : state === "running" || state === "received"
+            ? "收到了，还在执行"
+            : "B 没收到过（或者超过 24 小时了），可以当它没执行";
+      const result = response["result"] as Record<string, unknown> | undefined;
+      const resultText =
+        result === undefined
+          ? ""
+          : result["ok"] === true
+            ? `\n当时的结果：${typeof result["output"] === "string" ? result["output"] : JSON.stringify(result).slice(0, 2000)}`
+            : `\n当时的结果：没做成：${String(result["error"] ?? "")}`;
+      return {
+        text: `[${workspace.label}] 消息 ${msgId}：${stateText}${resultText}${notesText(response)}`,
+      };
     }
     case "log": {
       const after = typeof args["after"] === "number" ? args["after"] : 0;

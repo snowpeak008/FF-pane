@@ -762,14 +762,15 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_remote_view",
     description:
-      "看本项目挂在别的电脑上的远程工作区（对方也装了 FF-pane、对方主人同意过）。只读：action=workspaces 列出远程工作区；read 读对方项目里的一个文件（path 相对对方项目根）；list 列目录；log 看对方会话的记录（after 只看这之后的）。项目只有一个工作区时 workspace 可不填。你自带的读文件工具读不到对方电脑。",
+      "看本项目挂在别的电脑上的远程工作区（对方也装了 FF-pane、对方主人同意过）。只读：action=workspaces 列出远程工作区；read 读对方项目里的一个文件（path 相对对方项目根）；list 列目录；log 看对方会话的记录（after 只看这之后的）；status 按消息编号（msgId）查一条没等到确认的命令执行了没有——网不好时结果会说「可能执行了也可能没执行」并给编号，先查再决定，不要直接重跑。项目只有一个工作区时 workspace 可不填。你自带的读文件工具读不到对方电脑。",
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["workspaces", "read", "list", "log"] },
+        action: { type: "string", enum: ["workspaces", "read", "list", "log", "status"] },
         workspace: { type: "string", description: "远程工作区的名字（workspaces 列出的）。" },
         path: { type: "string", description: "相对对方项目根目录的路径。" },
         after: { type: "number", description: "log：只看这条之后的记录。" },
+        msgId: { type: "string", description: "status：要查的消息编号。" },
       },
       required: ["action"],
       additionalProperties: false,

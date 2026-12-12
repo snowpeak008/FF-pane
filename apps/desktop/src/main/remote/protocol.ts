@@ -60,6 +60,8 @@ export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "fs", version: 1, min: 1, core: true },
   /** 30 秒滚动密钥和时间戳（七-1 第 3 步，§4.3）。 */
   { name: "pair.rolling", version: 1, min: 1, core: true },
+  /** 消息编号、只执行一次、按编号查、输出按行号取（七-1 第 5 步，§7）。 */
+  { name: "msg.ack", version: 1, min: 1, core: true },
   { name: "session.read", version: 1, min: 1, core: false },
   { name: "relay", version: 1, min: 1, core: false },
 ];
@@ -273,14 +275,30 @@ export type RemoteRequest =
       readonly command: string;
       readonly waitSec: number;
       readonly caller: RemoteCaller;
+      /** 消息编号（§7）：同一个编号只执行一次。2.2.x 不带。 */
+      readonly msgId?: string;
     }
   | {
       readonly op: "shell.poll";
       readonly projectId: string;
       readonly waitSec: number;
       readonly caller: RemoteCaller;
+      /** 从第几行输出开始取（§7：回复丢了可以按同一个行号再取一次）。不带就是「上次给过以后的」。 */
+      readonly from?: number;
     }
-  | { readonly op: "shell.interrupt"; readonly projectId: string; readonly caller: RemoteCaller }
+  | {
+      readonly op: "shell.interrupt";
+      readonly projectId: string;
+      readonly caller: RemoteCaller;
+      readonly msgId?: string;
+    }
+  | {
+      /** 按编号查一条消息执行了没有（§7.2）。 */
+      readonly op: "msg.status";
+      readonly projectId: string;
+      readonly msgId: string;
+      readonly caller: RemoteCaller;
+    }
   | {
       readonly op: "fs.read";
       readonly projectId: string;
@@ -293,6 +311,7 @@ export type RemoteRequest =
       readonly path: string;
       readonly contentBase64: string;
       readonly caller: RemoteCaller;
+      readonly msgId?: string;
     }
   | {
       readonly op: "session.read";
@@ -314,6 +333,7 @@ export const OP_FEATURE: Readonly<Record<Exclude<RemoteOp, "hello">, string>> = 
   "shell.exec": "shell",
   "shell.poll": "shell",
   "shell.interrupt": "shell",
+  "msg.status": "msg.ack",
   "session.read": "session.read",
   "fs.read": "fs",
   "fs.write": "fs",
@@ -343,6 +363,12 @@ export type RemoteErrorCode =
   | "missing-required"
   /** 两台电脑的时间差太多（§4.3）。 */
   | "clock"
+  /** A 本机用：发出去了，但连接断了、回复丢了（不是 B 回的），可以用同一个编号重发。 */
+  | "transport"
+  /** A 本机用：一开始就连不上（对方离线）。 */
+  | "offline"
+  /** A 本机用：重发几次都没等到确认，可能执行了也可能没执行（§7.2）。 */
+  | "unconfirmed"
   | "failed";
 
 export type RemoteResponse =
@@ -387,6 +413,25 @@ function parseCaller(raw: unknown): RemoteCaller | undefined {
     ...(windowTitle !== undefined ? { windowTitle } : {}),
   };
 }
+
+/** 消息编号的样子：A 的设备 ID、通道、序号、随机数拼起来（§7.2）。 */
+const MSG_ID = /^[A-Za-z0-9._:-]{8,160}$/;
+
+export function isMsgId(value: unknown): value is string {
+  return typeof value === "string" && MSG_ID.test(value);
+}
+
+function msgIdOf(raw: Record<string, unknown>): { readonly msgId?: string } {
+  const id = raw["msgId"];
+  return isMsgId(id) ? { msgId: id } : {};
+}
+
+/** 会改东西的操作：要带编号、只执行一次（§7.2）。 */
+export const MUTATING_OPS: ReadonlySet<RemoteOp> = new Set([
+  "shell.exec",
+  "shell.interrupt",
+  "fs.write",
+]);
 
 export type ParseResult =
   | {
@@ -461,12 +506,33 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
       if (command === undefined || command.trim() === "") {
         return { ok: false, error: `命令不能空，最长 ${REMOTE_COMMAND_MAX_CHARS} 个字` };
       }
-      return { ok: true, request: { op, projectId, command, waitSec: waitSec(raw), caller } };
+      return {
+        ok: true,
+        request: { op, projectId, command, waitSec: waitSec(raw), caller, ...msgIdOf(raw) },
+      };
     }
-    case "shell.poll":
-      return { ok: true, request: { op, projectId, waitSec: waitSec(raw), caller } };
+    case "shell.poll": {
+      const from = raw["from"];
+      return {
+        ok: true,
+        request: {
+          op,
+          projectId,
+          waitSec: waitSec(raw),
+          caller,
+          ...(typeof from === "number" && Number.isSafeInteger(from) && from >= 0 ? { from } : {}),
+        },
+      };
+    }
     case "shell.interrupt":
-      return { ok: true, request: { op, projectId, caller } };
+      return { ok: true, request: { op, projectId, caller, ...msgIdOf(raw) } };
+    case "msg.status": {
+      const id = msgIdOf(raw).msgId;
+      if (id === undefined) {
+        return { ok: false, error: "缺消息编号" };
+      }
+      return { ok: true, request: { op, projectId, msgId: id, caller } };
+    }
     case "session.read": {
       const after = raw["after"];
       return {
@@ -496,7 +562,7 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
       if (Buffer.byteLength(contentBase64, "base64") > REMOTE_FILE_MAX_BYTES) {
         return { ok: false, error: `文件太大，最多 ${REMOTE_FILE_MAX_BYTES / 1024 / 1024} MB` };
       }
-      return { ok: true, request: { op, projectId, path, contentBase64, caller } };
+      return { ok: true, request: { op, projectId, path, contentBase64, caller, ...msgIdOf(raw) } };
     }
     default:
       return {

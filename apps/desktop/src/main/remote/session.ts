@@ -34,6 +34,8 @@ export interface ExecResult {
   readonly truncated: boolean;
   readonly exitCode?: number;
   readonly cwd: string;
+  /** 下次从第几行接着取（§7：回复丢了，按同一个行号再取一次，输出不丢）。 */
+  readonly next: number;
 }
 
 /** 怎么起会话进程（沙盒还是直接起，由会话管理决定）。 */
@@ -231,8 +233,10 @@ export class RemoteSession {
     }
   }
 
-  private result(running: Running, sinceGiven: boolean): ExecResult {
-    const lines = sinceGiven ? running.lines.slice(running.given) : running.lines;
+  /** from：从第几行给起（不带就是上次给过以后的）。 */
+  private result(running: Running, from: number | undefined): ExecResult {
+    const start = Math.min(Math.max(0, from ?? running.given), running.lines.length);
+    const lines = running.lines.slice(start);
     running.given = running.lines.length;
     const clipped = clipOutput(lines.join("\n"));
     return {
@@ -241,6 +245,7 @@ export class RemoteSession {
       truncated: clipped.truncated,
       ...(running.exitCode !== undefined ? { exitCode: running.exitCode } : {}),
       cwd: this.cwd,
+      next: running.lines.length,
     };
   }
 
@@ -277,18 +282,18 @@ export class RemoteSession {
     await writeFile(tmp, command, "utf8");
     await rename(tmp, join(this.inbox, `${this.cmdSeq}.cmd`));
     await this.wait(running, waitMs);
-    return this.result(running, false);
+    return this.result(running, 0);
   }
 
-  /** 取正在跑（或刚跑完）的命令后来的输出。 */
-  async poll(waitMs: number): Promise<ExecResult | undefined> {
+  /** 取正在跑（或刚跑完）的命令后来的输出；from 是从第几行取（同一个 from 再取一次结果一样）。 */
+  async poll(waitMs: number, from?: number): Promise<ExecResult | undefined> {
     const running = this.running;
     if (running === undefined) {
       return undefined;
     }
     this.lastActiveAt = this.now();
     await this.wait(running, waitMs);
-    return this.result(running, true);
+    return this.result(running, from);
   }
 
   /** 停掉正在跑的：结束整个会话，再起一个回到原目录。 */

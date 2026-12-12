@@ -8,12 +8,14 @@ import type { AuditLogger } from "./audit";
 import type { HostConfig, PairedPeer, RemoteShare } from "./host-config";
 import { peerShares, sameFeatures, sameFeatureVersions } from "./host-config";
 import type { ConnectionOrigin } from "./host-server";
+import type { MsgLedger } from "./msg-ledger";
 import {
   agreeFeatures,
   DEFAULT_LOCAL_FEATURES,
   type FeatureVersionsWire,
   featureFields,
   type LocalFeatures,
+  MUTATING_OPS,
   missingRequiredMessage,
   OP_FEATURE,
   parseFeatureVersions,
@@ -61,6 +63,8 @@ export interface HostHandlerDeps {
   /** 本机会的功能（设计 §5.10）；缺省是这个版本的全部功能。 */
   readonly features?: () => LocalFeatures;
   /** 记下这台电脑打招呼报的功能（undefined = 没报，当 2.1.x）。 */
+  /** 消息账（§7）：带编号的消息只执行一次、能按编号查。 */
+  readonly ledger?: Pick<MsgLedger, "run" | "status">;
   readonly updatePeerFeatures?: (
     deviceId: string,
     features: readonly string[] | undefined,
@@ -75,7 +79,11 @@ function withNotes(response: RemoteResponse, notes: readonly string[]): RemoteRe
   return { ...response, notes: [...(response.notes ?? []), ...notes] } as RemoteResponse;
 }
 
+/** 多久以内同一条命令再跑算「刚跑过」（只提醒，照样执行）。 */
+const RECENT_COMMAND_MS = 5 * 60 * 1000;
+
 export function createHostHandler(deps: HostHandlerDeps) {
+  const recentCommands = new Map<string, { readonly command: string; readonly at: number }>();
   return async (
     peerAtLogin: PairedPeer,
     request: RemoteRequest,
@@ -163,6 +171,27 @@ export function createHostHandler(deps: HostHandlerDeps) {
       audit(false, "没开放这个项目");
       return remoteError("no-project", "对方没给这台电脑开放这个项目（或者已经收回）");
     }
+    // 按编号查（§7.2）：只读，由消息账回。
+    if (request.op === "msg.status") {
+      if (deps.ledger === undefined) {
+        return remoteError("unsupported", "对方的 FF-pane 没有消息账");
+      }
+      const entry = deps.ledger.status(request.msgId);
+      return entry === undefined
+        ? {
+            ok: true,
+            msgId: request.msgId,
+            state: "unknown",
+            note: "B 没收到过这条消息（或者已经超过 24 小时）：可以当它没执行",
+          }
+        : {
+            ok: true,
+            msgId: request.msgId,
+            state: entry.state,
+            at: entry.at,
+            ...(entry.response !== undefined ? { result: entry.response } : {}),
+          };
+    }
     // 暂停时拦执行和写；看会话记录、读文件、列目录照常。
     const readOnlyOp =
       request.op === "session.read" || request.op === "fs.read" || request.op === "fs.list";
@@ -184,7 +213,34 @@ export function createHostHandler(deps: HostHandlerDeps) {
       permission: minPermissionLevel(request.caller.permission, share.maxPermission),
       origin,
     };
-    const response = await deps.execute(approved, request);
+    const execute = deps.execute;
+    const run = async (): Promise<RemoteResponse> => {
+      const notes: string[] = [];
+      if (request.op === "shell.exec") {
+        // §7.2：AI 自己又调了一次同样的命令，算新编号，照样执行，但提醒它刚跑过。
+        const key = `${peer.deviceId}|${request.projectId}`;
+        const last = recentCommands.get(key);
+        const at = deps.now();
+        if (
+          last !== undefined &&
+          last.command === request.command &&
+          at - last.at < RECENT_COMMAND_MS
+        ) {
+          notes.push(
+            `这条命令 ${Math.max(1, Math.round((at - last.at) / 1000))} 秒前刚在这里跑过（那是另一条消息），这次照样执行了`,
+          );
+        }
+        recentCommands.set(key, { command: request.command, at });
+      }
+      const response = await execute(approved, request);
+      return withNotes(response, notes);
+    };
+    // §7：会改东西、带编号的消息，同一个编号只执行一次。
+    const msgId = "msgId" in request ? request.msgId : undefined;
+    const response =
+      msgId !== undefined && deps.ledger !== undefined && MUTATING_OPS.has(request.op)
+        ? await deps.ledger.run(msgId, run)
+        : await run();
     return withNotes(response, deps.takeNotes?.(peer.deviceId) ?? []);
   };
 }

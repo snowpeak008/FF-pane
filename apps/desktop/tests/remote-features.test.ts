@@ -76,7 +76,7 @@ describe("商量功能", () => {
     // 2.1.x（不报功能）没有七-1 的核心功能 pair.rolling：要更新它
     expect(
       missingRequiredMessage(agreeFeatures(DEFAULT_LOCAL_FEATURES, undefined, undefined)),
-    ).toBe("两台的远程功能差太多（缺 pair.rolling），要在对方那台电脑上更新 FF-pane");
+    ).toBe("两台的远程功能差太多（缺 pair.rolling、msg.ack），要在对方那台电脑上更新 FF-pane");
   });
 
   it("对方报的名单：不是数组当没报，怪名字丢掉，重复的去掉", () => {
@@ -195,7 +195,7 @@ describe("B 端记下每台电脑报的功能", () => {
     expect(await b.run({ op: "fs.list", projectId: "p1", path: ".", caller })).toEqual({
       ok: false,
       code: "missing-required",
-      error: "两台的远程功能差太多（缺 pair.rolling），要更新本机的 FF-pane",
+      error: "两台的远程功能差太多（缺 pair.rolling、msg.ack），要更新本机的 FF-pane",
     });
     expect(b.executed).toEqual([]);
   });
@@ -209,7 +209,7 @@ describe("B 端记下每台电脑报的功能", () => {
   });
 
   it("交集外的附加功能不做，回 unsupported，不提版本", async () => {
-    const b = setup({ peerFeatures: ["shell", "fs", "pair.rolling"] });
+    const b = setup({ peerFeatures: ["shell", "fs", "pair.rolling", "msg.ack"] });
     const reply = await b.run({ op: "session.read", projectId: "p1", after: 0, caller });
     expect(reply).toEqual({ ok: false, code: "unsupported", error: "这个工作区没有这项操作" });
     expect(b.executed).toEqual([]);
@@ -283,7 +283,7 @@ describe("AI 的远程工具", () => {
   };
 
   it("两边都会全部功能时，工作区说明里不多写字", async () => {
-    const { deps: d } = deps({ ...WS, ops: opsForFeatures(REMOTE_BASELINE_FEATURES) });
+    const { deps: d } = deps({ ...WS, ops: opsForFeatures(DEFAULT_LOCAL_FEATURES.features) });
     const result = await executeRemoteTool(
       REMOTE_VIEW_TOOL_NAME,
       caller,
@@ -433,8 +433,8 @@ describe("功能小版本（§11）", () => {
     expect(agreed.shared).toEqual(["shell", "fs"]);
   });
 
-  it("本机的功能表：shell、fs、pair.rolling 是核心；hello 带版本，编码再解析还是一样", () => {
-    expect(DEFAULT_LOCAL_FEATURES.required).toEqual(["shell", "fs", "pair.rolling"]);
+  it("本机的功能表：shell、fs、pair.rolling、msg.ack 是核心；hello 带版本，编码再解析还是一样", () => {
+    expect(DEFAULT_LOCAL_FEATURES.required).toEqual(["shell", "fs", "pair.rolling", "msg.ack"]);
     const fields = featureFields(DEFAULT_LOCAL_FEATURES);
     expect(fields.featureVersions).toMatchObject({ shell: [1, 1], fs: [1, 1] });
     const line = encodeRemoteRequest({ op: "hello", name: "A", ...fields });

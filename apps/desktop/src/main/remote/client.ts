@@ -155,13 +155,30 @@ export function openConnection(
           : describeConnectError(error, target.host, target.port),
       );
     });
+    // 握手到一半连接断了：ssh2 只发 close、不发 error，也不再等超时。不接住的话这次连接永远等着，
+    // 之后发给这台设备的请求都卡住（§7 坏网测试里掐在握手中间时碰到的）。
+    client.on("close", () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      reject(
+        keyMismatch
+          ? new RemoteConnectError(
+              "key-mismatch",
+              "对方的钥匙和登记的不一样，已拒绝连接。如果对方重装过 FF-pane，请移除这台设备后重新配对；否则可能有人冒充",
+            )
+          : new RemoteConnectError("unreachable", "连接还没建好就断了"),
+      );
+    });
     client.connect({
       host: target.host,
       port: target.port,
       ...(target.sock !== undefined ? { sock: target.sock as never } : {}),
       username: identity.deviceId,
       readyTimeout: options.timeoutMs ?? CONNECT_TIMEOUT_MS,
-      keepaliveInterval: 15_000,
+      // 心跳（§7.1）：每 10 秒一次，连续 3 次没回就算断。
+      keepaliveInterval: 10_000,
       keepaliveCountMax: 3,
       hostVerifier: (key: Buffer) => {
         if (!key.equals(expected)) {
@@ -197,45 +214,69 @@ export function sendRequest(
   return sendLine(client, encodeRemoteRequest(request, auth), timeoutMs);
 }
 
-/** 开一个 exec 通道，写一行、读一行。 */
+/**
+ * 开一个 exec 通道，写一行、读一行。
+ * 连接断了（心跳没回、被掐断）马上回 transport，不干等到超时（§7：好让 A 立刻用同一个编号重发）。
+ */
 function sendLine(client: Client, line: string, timeoutMs: number): Promise<RemoteResponse> {
   return new Promise((resolve) => {
-    client.exec(REMOTE_EXEC_COMMAND, (error: Error | undefined, stream: ClientChannel) => {
-      if (error !== undefined) {
-        resolve(remoteError("failed", `对方没接这个请求：${error.message}`));
+    let settled = false;
+    let stream: ClientChannel | undefined;
+    const finish = (response: RemoteResponse): void => {
+      if (settled) {
         return;
       }
-      const chunks: Buffer[] = [];
-      let size = 0;
-      let settled = false;
-      const finish = (response: RemoteResponse): void => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(response);
-        }
-      };
-      const timer = setTimeout(() => {
-        finish(remoteError("failed", `等对方回复超时（${Math.round(timeoutMs / 1000)} 秒）`));
-        stream.close();
-      }, timeoutMs);
-      stream.on("data", (chunk: Buffer) => {
-        size += chunk.length;
-        if (size <= RESPONSE_MAX_BYTES) {
-          chunks.push(chunk);
-        }
-      });
-      stream.stderr.on("data", () => {});
-      stream.on("close", () => {
-        if (size > RESPONSE_MAX_BYTES) {
-          finish(remoteError("too-large", "对方的回复太大"));
+      settled = true;
+      clearTimeout(timer);
+      client.off("close", onDrop);
+      client.off("error", onDrop);
+      resolve(response);
+    };
+    const onDrop = (): void => {
+      finish(remoteError("transport", "连接断了，没等到对方回复"));
+    };
+    const timer = setTimeout(() => {
+      finish(remoteError("transport", `等对方回复超时（${Math.round(timeoutMs / 1000)} 秒）`));
+      stream?.close();
+    }, timeoutMs);
+    client.once("close", onDrop);
+    client.once("error", onDrop);
+    try {
+      client.exec(REMOTE_EXEC_COMMAND, (error: Error | undefined, channel: ClientChannel) => {
+        if (error !== undefined) {
+          finish(remoteError("transport", `对方没接这个请求：${error.message}`));
           return;
         }
-        const text = Buffer.concat(chunks).toString("utf8").trim();
-        finish(text === "" ? remoteError("failed", "对方没回复就断了") : parseRemoteResponse(text));
+        stream = channel;
+        const chunks: Buffer[] = [];
+        let size = 0;
+        channel.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size <= RESPONSE_MAX_BYTES) {
+            chunks.push(chunk);
+          }
+        });
+        channel.stderr.on("data", () => {});
+        channel.on("close", () => {
+          if (size > RESPONSE_MAX_BYTES) {
+            finish(remoteError("too-large", "对方的回复太大"));
+            return;
+          }
+          const text = Buffer.concat(chunks).toString("utf8").trim();
+          finish(
+            text === "" ? remoteError("transport", "对方没回复就断了") : parseRemoteResponse(text),
+          );
+        });
+        channel.end(`${line}\n`);
       });
-      stream.end(`${line}\n`);
-    });
+    } catch (error) {
+      finish(
+        remoteError(
+          "transport",
+          `连接已经断了：${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
+    }
   });
 }
 
@@ -321,7 +362,8 @@ export class RemoteDevicePool {
     try {
       client = await this.connect(device);
     } catch (error) {
-      return remoteError("failed", error instanceof Error ? error.message : String(error));
+      // 连不上（对方离线）：和「发了没等到回复」分开，前者马上告诉 AI，后者用同一个编号重发。
+      return remoteError("offline", error instanceof Error ? error.message : String(error));
     }
     const secret = await this.deps.secretOf?.(device.deviceId).catch(() => undefined);
     const auth = secret !== undefined ? signRequest(secret, this.deps.now()) : undefined;

@@ -368,7 +368,7 @@ export class HostSessions {
           return remoteError("not-found", "这个项目现在没有会话（还没执行过命令，或者已经关了）");
         }
         if (request.op === "shell.poll") {
-          const result = await entry.session.poll(request.waitSec * 1000);
+          const result = await entry.session.poll(request.waitSec * 1000, request.from);
           return result === undefined
             ? remoteError("not-found", "没有正在跑的命令")
             : execResponse(result, { mode });
@@ -384,6 +384,9 @@ export class HostSessions {
           note: `会话已重启，目录回到 ${cwd}；之前在会话里设的变量没了`,
         };
       }
+      case "msg.status":
+        // 由处理请求那一层按消息账回，走不到这里
+        return remoteError("bad-request", "按编号查要由消息账回");
       default:
         return remoteError("bad-request", "不认识的操作");
     }

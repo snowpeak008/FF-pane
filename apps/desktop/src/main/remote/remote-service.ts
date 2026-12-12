@@ -5,6 +5,7 @@
  * 配置文件、身份、连接池、配对码、暂停状态都在这里；IPC 处理在 remote-main.ts。
  */
 
+import { join } from "node:path";
 import type {
   RemoteClientView,
   RemoteDeviceView,
@@ -73,6 +74,7 @@ import {
   loadOrCreateIdentity,
   renameIdentity,
 } from "./identity";
+import { MsgLedger } from "./msg-ledger";
 import { PairingCodes } from "./pairing";
 import {
   agreeFeatures,
@@ -99,6 +101,7 @@ import {
   relayServerScript,
   writeRelayConfig,
 } from "./relay";
+import { newMsgId, sendReliably } from "./reliable";
 import type { RemoteToolDeps, RemoteWorkspaceInfo } from "./remote-tool";
 import { checkRequestAuth, newPairSecret, type RequestAuth } from "./rolling-key";
 import type { Client } from "./ssh2-lib";
@@ -119,6 +122,8 @@ export interface RemoteServiceOptions {
   readonly onChanged?: () => void;
   /** 本机会的功能（设计 §5.10）；缺省是这个版本的全部功能。e2e 用它假装旧版本。 */
   readonly features?: LocalFeatures;
+  /** 弱网重发前等多久（§7）；测试用短的。 */
+  readonly retryDelays?: readonly number[];
 }
 
 /** 七-1 以前配对的，没有共享密钥（§4.3）。 */
@@ -192,6 +197,13 @@ export class RemoteService {
   /** 共享密钥（§4.3）：B 端按配对的电脑、A 端按设备，从系统加密存储读出来后记在内存里。 */
   private readonly peerSecrets = new Map<string, string>();
   private readonly deviceSecrets = new Map<string, string>();
+  /** B 端消息账（§7）：带编号的消息只执行一次，重启后也认得。 */
+  private ledger: MsgLedger | undefined;
+  /** A 端：消息序号、每个（设备、项目）下次从第几行取输出、每台设备最后在线的时间。 */
+  private msgSeq = 0;
+  private readonly pollFrom = new Map<string, number>();
+  private readonly lastOnline = new Map<string, number>();
+  private readonly lastState = new Map<string, string>();
   private readonly features: LocalFeatures;
   /** 连接断过、要重新打招呼的设备。 */
   private readonly staleHellos = new Set<string>();
@@ -217,6 +229,12 @@ export class RemoteService {
       now: this.now,
       secretOf: (deviceId) => this.deviceSecret(deviceId),
       onStatus: (deviceId, status) => {
+        // 最后在线的时间：连上时、从在线掉下来时记一下（对方离线时告诉 AI 是几分钟前）。
+        const before = this.lastState.get(deviceId);
+        this.lastState.set(deviceId, status.state);
+        if (status.state === "online" || before === "online") {
+          this.lastOnline.set(deviceId, this.now());
+        }
         // 断过的连接，对方可能换了版本：下次用之前重新打招呼，重新商量功能。
         if (status.state !== "online") {
           this.staleHellos.add(deviceId);
@@ -441,6 +459,13 @@ export class RemoteService {
       vault: this.options.vault,
       now: this.now,
     });
+    this.ledger = await MsgLedger.open(
+      join(this.options.globalRoot, "remote", "msg-ledger.jsonl"),
+      this.now,
+    ).catch((error: unknown) => {
+      this.log(`消息账打不开（带编号的消息不能防重复执行）：${String(error)}`);
+      return undefined;
+    });
     const config = await readHostConfig(this.hostFile);
     if (config.enabled) {
       await this.startServer(config);
@@ -451,6 +476,7 @@ export class RemoteService {
     await this.stopServer();
     const identity = this.me();
     const handle = createHostHandler({
+      ...(this.ledger !== undefined ? { ledger: this.ledger } : {}),
       readConfig: () => readHostConfig(this.hostFile),
       updatePeerName: (deviceId, name) =>
         this.updateHost((c) => withPeerName(c, deviceId, name)).then(() => undefined),
@@ -1066,7 +1092,41 @@ export class RemoteService {
         }
       }
     }
-    return this.pool.request(device, request, timeoutMs);
+    // §7：弱网下用同一个编号重发；只有两边都会 msg.ack 才给编号、按行号取输出。
+    const ack = this.hellos.get(deviceId)?.agreement.shared.includes("msg.ack") === true;
+    const channel = "projectId" in request ? request.projectId : "";
+    const key = `${deviceId}|${channel}`;
+    const from = this.pollFrom.get(key);
+    const outgoing: RemoteRequest =
+      ack && request.op === "shell.poll" && request.from === undefined && from !== undefined
+        ? { ...request, from }
+        : request;
+    const response = await sendReliably(outgoing, {
+      send: (r) => this.pool.request(device, r, timeoutMs),
+      reset: () => this.pool.disconnect(deviceId),
+      ack,
+      makeMsgId: () => {
+        this.msgSeq += 1;
+        return newMsgId(this.me().deviceId, channel, this.msgSeq);
+      },
+      ...(this.options.retryDelays !== undefined ? { delays: this.options.retryDelays } : {}),
+    });
+    if (
+      response.ok &&
+      (request.op === "shell.exec" || request.op === "shell.poll") &&
+      typeof response["next"] === "number"
+    ) {
+      this.pollFrom.set(key, response["next"]);
+    }
+    if (!response.ok && response.code === "offline") {
+      const at = this.lastOnline.get(deviceId);
+      const ago =
+        at === undefined
+          ? "这次启动以后还没连上过"
+          : `${Math.max(1, Math.round((this.now() - at) / 60_000))} 分钟前还在线`;
+      return { ...response, error: `对方离线（${ago}）：${response.error}` };
+    }
+    return response;
   }
 
   /** 第三期：某个本机项目的远程工作区（给 AI 工具和角色说明）。没打过招呼的设备先打一次。 */

@@ -139,6 +139,31 @@ describe.skipIf(!onWindows)("真 PowerShell 会话", () => {
     ).toEqual(["line 1", "line 2", "line 3"]);
   }, 60_000);
 
+  it("按行号取输出（§7）：回复丢了用同一个 from 再取，拿到的一样；next 告诉下次从哪接着取", async () => {
+    const { session } = newSession();
+    const first = await session.run(
+      '1..3 | % { "line $_"; Start-Sleep -Milliseconds 400 }',
+      "remote",
+      "t",
+      100,
+    );
+    expect(first.status).toBe("running");
+    let done = await session.poll(10_000, first.next);
+    while (done !== undefined && done.status === "running") {
+      done = await session.poll(10_000, done.next);
+    }
+    expect(done?.exitCode).toBe(0);
+    // 假装最后一次回复丢了：用 0 再取一次，全部输出都还在；同一个 from 取两次结果一样
+    const again = await session.poll(0, 0);
+    const twice = await session.poll(0, 0);
+    expect(again?.output).toContain("line 1");
+    expect(again?.output).toContain("line 3");
+    expect(twice?.output).toBe(again?.output);
+    expect(again?.next).toBe(done?.next);
+    // 从最后接着取：没有新的
+    expect((await session.poll(0, done?.next))?.output).toBe("");
+  }, 60_000);
+
   it("停止：会话重启、回到原目录，变量没了", async () => {
     const { session, project } = newSession();
     await session.run(
