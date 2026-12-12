@@ -297,6 +297,39 @@ describe.skipIf(!onWindows)("B 端按有效档执行", () => {
         caller,
       }),
     ).toMatchObject({ ok: false, code: "denied" });
+    // §15.2：写的时候带上读到的样子；读过以后被人改了就拒绝，不覆盖
+    const readBack = await sessions.execute(approved("edit"), {
+      op: "fs.read",
+      projectId: "p1",
+      path: "sub/b.txt",
+      caller,
+    });
+    expect(readBack).toMatchObject({ ok: true, content: "写入" });
+    const seen = readBack.ok ? String(readBack["sha256"]) : "";
+    expect(seen).toMatch(/^[0-9a-f]{64}$/);
+    const again = Buffer.from("改过一次").toString("base64");
+    const written = await sessions.execute(approved("edit"), {
+      op: "fs.write",
+      projectId: "p1",
+      path: "sub/b.txt",
+      contentBase64: again,
+      caller,
+      expectSha256: seen,
+    });
+    expect(written).toMatchObject({ ok: true });
+    // 有人（B 的主人）在这之后改了文件；拿旧的样子写：拒绝，文件不动
+    writeFileSync(join(project, "sub", "b.txt"), "主人手改的");
+    const stale = await sessions.execute(approved("edit"), {
+      op: "fs.write",
+      projectId: "p1",
+      path: "sub/b.txt",
+      contentBase64: content,
+      caller,
+      expectSha256: written.ok ? String(written["sha256"]) : "",
+    });
+    expect(stale).toMatchObject({ ok: false, code: "conflict" });
+    expect(stale.ok ? "" : stale.error).toContain("先重新读一遍");
+    expect(readFileSync(join(project, "sub", "b.txt"), "utf8")).toBe("主人手改的");
     // §6：.ffpane/remote/ 下是 A 同步来的管理记录副本，远程写文件不能改（大小写也拦）
     for (const path of [".ffpane/remote/A-1/tasks/active.json", ".FFPANE/Remote/x.txt"]) {
       expect(

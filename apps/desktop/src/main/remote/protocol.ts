@@ -57,7 +57,8 @@ export interface RemoteFeatureSpec {
 /** 本机的功能表（§11.3）。以后每加一个功能，在这里加一行。 */
 export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "shell", version: 1, min: 1, core: true },
-  { name: "fs", version: 1, min: 1, core: true },
+  /** 2：写文件可以带「读到的样子」，读过以后被人改了就拒绝（七-1 第 8 步，§15.2）。1 不认这个字段，照常写，所以最低版本还是 1。 */
+  { name: "fs", version: 2, min: 1, core: true },
   /** 30 秒滚动密钥和时间戳（七-1 第 3 步，§4.3）。 */
   { name: "pair.rolling", version: 1, min: 1, core: true },
   /** 消息编号、只执行一次、按编号查、输出按行号取（七-1 第 5 步，§7）。 */
@@ -365,6 +366,8 @@ export type RemoteRequest =
       readonly contentBase64: string;
       readonly caller: RemoteCaller;
       readonly msgId?: string;
+      /** 写的这个窗口上次读到的这个文件的 SHA-256；文件现在不是这个样子就拒绝（§15.2）。 */
+      readonly expectSha256?: string;
     }
   | {
       readonly op: "session.read";
@@ -426,6 +429,8 @@ export type RemoteErrorCode =
   | "disconnected"
   /** 管理记录：B 上的文件和 A 以为的不一样（A 整个重送）。 */
   | "mismatch"
+  /** 写文件：文件在你读过以后被别人改了（§15.2），先重新读。 */
+  | "conflict"
   /** A 本机用：发出去了，但连接断了、回复丢了（不是 B 回的），可以用同一个编号重发。 */
   | "transport"
   /** A 本机用：一开始就连不上（对方离线）。 */
@@ -683,7 +688,21 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
       if (Buffer.byteLength(contentBase64, "base64") > REMOTE_FILE_MAX_BYTES) {
         return { ok: false, error: `文件太大，最多 ${REMOTE_FILE_MAX_BYTES / 1024 / 1024} MB` };
       }
-      return { ok: true, request: { op, projectId, path, contentBase64, caller, ...msgIdOf(raw) } };
+      const expect = str(raw, "expectSha256", 64);
+      return {
+        ok: true,
+        request: {
+          op,
+          projectId,
+          path,
+          contentBase64,
+          caller,
+          ...msgIdOf(raw),
+          ...(expect !== undefined && /^[0-9a-f]{64}$/.test(expect)
+            ? { expectSha256: expect }
+            : {}),
+        },
+      };
     }
     default:
       return {

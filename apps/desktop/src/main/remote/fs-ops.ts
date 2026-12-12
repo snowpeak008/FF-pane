@@ -5,6 +5,7 @@
  * 再跟随链接（已存在的最近一级）比较，`..`、绝对路径、链接都出不去。
  */
 
+import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { REMOTE_FILE_MAX_BYTES } from "./protocol";
@@ -60,6 +61,8 @@ export interface ReadResult {
   readonly size: number;
   readonly encoding: "utf8" | "base64";
   readonly content: string;
+  /** 读到的样子（§15.2）。 */
+  readonly sha256: string;
 }
 
 export async function readRemoteFile(path: string): Promise<ReadResult> {
@@ -72,11 +75,26 @@ export async function readRemoteFile(path: string): Promise<ReadResult> {
   }
   const data = await readFile(path);
   const text = data.toString("utf8");
+  // 读到的样子（§15.2：写的时候带上，读过以后被人改了就拒绝）
+  const sha256 = sha256Of(data);
   // 能按 UTF-8 原样还原的当文本，否则给 base64
   if (Buffer.from(text, "utf8").equals(data) && !text.includes("\u0000")) {
-    return { path, size: info.size, encoding: "utf8", content: text };
+    return { path, size: info.size, encoding: "utf8", content: text, sha256 };
   }
-  return { path, size: info.size, encoding: "base64", content: data.toString("base64") };
+  return { path, size: info.size, encoding: "base64", content: data.toString("base64"), sha256 };
+}
+
+export function sha256Of(data: Buffer): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+/** 文件现在的样子；不存在回 undefined。 */
+export async function currentSha256(path: string): Promise<string | undefined> {
+  try {
+    return sha256Of(await readFile(path));
+  } catch {
+    return undefined;
+  }
 }
 
 export async function writeRemoteFile(

@@ -32,7 +32,7 @@ import {
   type RemoteRequest,
   type RemoteResponse,
 } from "../src/main/remote/protocol";
-import { newMsgId, sendReliably } from "../src/main/remote/reliable";
+import { newMsgId, ReadHashes, sendReliably } from "../src/main/remote/reliable";
 import { generateEd25519KeyPair } from "../src/main/remote/ssh2-lib";
 
 const dirs: string[] = [];
@@ -697,5 +697,36 @@ describe("B 的主人断开（§4.4）", () => {
     );
     expect(result).toMatchObject({ code: "disconnected" });
     expect(sends).toBe(1);
+  });
+});
+
+describe("写文件带读到的样子（§15.2）", () => {
+  const caller = (windowId: string) => ({ permission: "edit" as const, windowId });
+  const read = (windowId: string, path = "src/a.ts") =>
+    ({ op: "fs.read", projectId: "p1", path, caller: caller(windowId) }) as const;
+  const write = (windowId: string, path = "src/a.ts") =>
+    ({
+      op: "fs.write",
+      projectId: "p1",
+      path,
+      contentBase64: "eA==",
+      caller: caller(windowId),
+    }) as const;
+
+  it("同一个窗口读过再写自动带上；别的窗口、别的设备、没读过的不带；写成功记新的样子；被拒忘掉", () => {
+    const hashes = new ReadHashes();
+    expect(hashes.outgoing("B", write("w1"))).not.toHaveProperty("expectSha256");
+    hashes.observe("B", read("w1"), { ok: true, sha256: "a".repeat(64) });
+    expect(hashes.outgoing("B", write("w1"))).toMatchObject({ expectSha256: "a".repeat(64) });
+    // 路径写法不同（反斜杠、大小写、./）也认得
+    expect(hashes.outgoing("B", write("w1", "./SRC\\a.ts"))).toMatchObject({
+      expectSha256: "a".repeat(64),
+    });
+    expect(hashes.outgoing("B", write("w2"))).not.toHaveProperty("expectSha256");
+    expect(hashes.outgoing("C", write("w1"))).not.toHaveProperty("expectSha256");
+    hashes.observe("B", write("w1"), { ok: true, sha256: "b".repeat(64) });
+    expect(hashes.outgoing("B", write("w1"))).toMatchObject({ expectSha256: "b".repeat(64) });
+    hashes.observe("B", write("w1"), { ok: false, code: "conflict", error: "被改了" });
+    expect(hashes.outgoing("B", write("w1"))).not.toHaveProperty("expectSha256");
   });
 });

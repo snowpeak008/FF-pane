@@ -15,10 +15,12 @@ import { join, relative, resolve } from "node:path";
 import { WORKBENCH_PERMISSION_RANK, type WorkbenchPermissionLevel } from "@ff-pane/shared";
 import type { AuditLogger } from "./audit";
 import {
+  currentSha256,
   listRemoteDir,
   RemotePathError,
   readRemoteFile,
   resolveRemotePath,
+  sha256Of,
   writeRemoteFile,
 } from "./fs-ops";
 import type { ApprovedRequest } from "./host-handler";
@@ -321,9 +323,23 @@ export class HostSessions {
             audit(false, { error: "管理记录副本只读" });
             return remoteError("denied", "这里是管理记录的副本（.ffpane/remote/），只读，不能写");
           }
-          const written = await writeRemoteFile(path, Buffer.from(request.contentBase64, "base64"));
+          // §15.2：读过以后被人改了（B 的主人、别的窗口），不覆盖，让它先重新读
+          if (request.expectSha256 !== undefined) {
+            const now = await currentSha256(path);
+            if (now !== request.expectSha256) {
+              audit(false, { error: "读过以后被改了" });
+              return remoteError(
+                "conflict",
+                now === undefined
+                  ? "这个文件在你读过以后被删了：先看看现在的样子再决定"
+                  : "这个文件在你读过以后被别人改了（B 的主人或别的窗口）：先重新读一遍，在新内容上改，不要覆盖别人的修改",
+              );
+            }
+          }
+          const content = Buffer.from(request.contentBase64, "base64");
+          const written = await writeRemoteFile(path, content);
           audit(true, { bytes: written.bytes });
-          return { ok: true, path, bytes: written.bytes };
+          return { ok: true, path, bytes: written.bytes, sha256: sha256Of(content) };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           audit(false, { error: message });

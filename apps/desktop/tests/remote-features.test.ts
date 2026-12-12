@@ -436,7 +436,7 @@ describe("功能小版本（§11）", () => {
   it("本机的功能表：shell、fs、pair.rolling、msg.ack 是核心；hello 带版本，编码再解析还是一样", () => {
     expect(DEFAULT_LOCAL_FEATURES.required).toEqual(["shell", "fs", "pair.rolling", "msg.ack"]);
     const fields = featureFields(DEFAULT_LOCAL_FEATURES);
-    expect(fields.featureVersions).toMatchObject({ shell: [1, 1], fs: [1, 1] });
+    expect(fields.featureVersions).toMatchObject({ shell: [1, 1], fs: [2, 1] });
     const line = encodeRemoteRequest({ op: "hello", name: "A", ...fields });
     const parsed = parseRemoteRequest(line);
     expect(parsed.ok && parsed.request.op === "hello" && parsed.request.featureVersions).toEqual(
@@ -491,7 +491,7 @@ describe("功能小版本（§11）", () => {
     expect(custom?.features).toEqual(["shell", "fs", "x-new"]);
     expect(custom?.versions).toMatchObject({
       shell: { version: 2, min: 2 },
-      fs: { version: 1, min: 1 },
+      fs: { version: 2, min: 1 },
       "x-new": { version: 3, min: 3 },
     });
     expect(custom?.required).toEqual(DEFAULT_LOCAL_FEATURES.required);

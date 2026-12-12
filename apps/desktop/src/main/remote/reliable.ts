@@ -81,3 +81,43 @@ export async function sendReliably(
   }
   return last ?? { ok: false, code: "transport", error: "没等到对方回复" };
 }
+
+/**
+ * A 端：每个窗口读到的每个远程文件的样子（七-1 第 8 步，§15.2）。
+ * 读了以后记下来；同一个窗口写这个文件时自动带上，读过以后被人改了 B 会拒绝；
+ * 写成功了记成新的样子（接着写不用再读）；被拒了忘掉，要它重新读。没读过就写（比如新文件）不带。
+ */
+export class ReadHashes {
+  private readonly hashes = new Map<string, string>();
+
+  private key(scope: string, request: RemoteRequest): string | undefined {
+    if (request.op !== "fs.read" && request.op !== "fs.write") {
+      return undefined;
+    }
+    const path = request.path.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+    return `${scope}|${request.projectId}|${request.caller.windowId ?? ""}|${path}`;
+  }
+
+  /** 要发出去的请求：写文件时带上这个窗口读到的样子。 */
+  outgoing(scope: string, request: RemoteRequest): RemoteRequest {
+    if (request.op !== "fs.write" || request.expectSha256 !== undefined) {
+      return request;
+    }
+    const key = this.key(scope, request);
+    const hash = key === undefined ? undefined : this.hashes.get(key);
+    return hash === undefined ? request : { ...request, expectSha256: hash };
+  }
+
+  /** 收到回复：读、写成功记下现在的样子；被拒说读过以后被改了就忘掉。 */
+  observe(scope: string, request: RemoteRequest, response: RemoteResponse): void {
+    const key = this.key(scope, request);
+    if (key === undefined) {
+      return;
+    }
+    if (response.ok && typeof response["sha256"] === "string") {
+      this.hashes.set(key, response["sha256"]);
+    } else if (!response.ok && response.code === "conflict") {
+      this.hashes.delete(key);
+    }
+  }
+}

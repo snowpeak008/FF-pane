@@ -117,7 +117,7 @@ import {
   relayServerScript,
   writeRelayConfig,
 } from "./relay";
-import { newMsgId, sendReliably } from "./reliable";
+import { newMsgId, ReadHashes, sendReliably } from "./reliable";
 import type { RemoteToolDeps, RemoteWorkspaceInfo } from "./remote-tool";
 import { checkRequestAuth, newPairSecret, type RequestAuth } from "./rolling-key";
 import type { Client } from "./ssh2-lib";
@@ -222,6 +222,8 @@ export class RemoteService {
   /** A 端：消息序号、每个（设备、项目）下次从第几行取输出、每台设备最后在线的时间。 */
   private msgSeq = 0;
   private readonly pollFrom = new Map<string, number>();
+  /** A 端：每个窗口读到的每个远程文件的样子（§15.2：写的时候自动带上）。 */
+  private readonly readHashes = new ReadHashes();
   private readonly lastOnline = new Map<string, number>();
   private readonly lastState = new Map<string, string>();
   /** A 端：B 的主人留言送到管理者那里（工作台起来以后接上，§6.4）。 */
@@ -1329,7 +1331,8 @@ export class RemoteService {
     const outgoing: RemoteRequest =
       ack && request.op === "shell.poll" && request.from === undefined && from !== undefined
         ? { ...request, from }
-        : request;
+        : // §15.2：这个窗口读过这个文件，写的时候带上读到的样子；读过以后被人改了 B 会拒绝。
+          this.readHashes.outgoing(deviceId, request);
     const response = await sendReliably(outgoing, {
       send: (r) => this.pool.request(device, r, timeoutMs),
       reset: () => this.pool.disconnect(deviceId),
@@ -1341,6 +1344,7 @@ export class RemoteService {
       ...(this.options.retryDelays !== undefined ? { delays: this.options.retryDelays } : {}),
     });
     this.notePeerDisconnected(deviceId, response);
+    this.readHashes.observe(deviceId, request, response);
     if (
       response.ok &&
       (request.op === "shell.exec" || request.op === "shell.poll") &&
