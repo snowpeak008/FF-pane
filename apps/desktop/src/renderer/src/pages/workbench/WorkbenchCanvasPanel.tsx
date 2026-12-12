@@ -1,7 +1,10 @@
 /**
- * 项目画板（T11.0c 起是无限画布）：所有图摆在一张画布上，按天分块；新图待检查，Tony 或 AI 检查。
+ * 项目画板：分页网格（Tony 2026-12-12，docs/画板分页与任务清单计划.md；之前是 T11.0c 的无限画布）。
+ * - 位置固定、不能拖；按进画板的时间排，最新的在前；每页张数能设（默认 10）。
+ * - 点一格看大图，大图里前一张、后一张按格子顺序走，过了页边界自动翻页。
+ * - 不在第一页时新图不插进来打乱正在看的页，顶上只记「有 N 张新图」。
  * 画板是项目图库（T11.0）：删图进回收站；可以标「不要」；AI 的删图申请在这里同意或保留；
- * 彻底删除、清空回收站只有这里能做。
+ * 彻底删除、清空回收站只有这里能做。新图待检查，Tony 或 AI 检查（T11.0c）。
  * 图片走 `ffpane-canvas://`（T11.0d）：缩略图懒加载、主进程缓存，原图只在大图里取。
  */
 
@@ -10,10 +13,23 @@ import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } 
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { projectImageTag } from "../../../../shared/canvas-image-tag";
+import {
+  CANVAS_PAGE_SIZES,
+  type CanvasEntry,
+  type CanvasPageSize,
+  canvasEntries,
+  clampPage,
+  DEFAULT_CANVAS_PAGE_SIZE,
+  findNextEntry,
+  freezeEntries,
+  isCanvasPageSize,
+  pageCountOf,
+  pageOfPath,
+  pageSlice,
+  stepEntry,
+} from "../../../../shared/workbench/canvas-pages";
 import { needsTonyReview } from "../../../../shared/workbench/canvas-review";
-import { layoutWorld, nextInOrder } from "../../../../shared/workbench/canvas-world";
 import type {
-  WorkbenchCanvasBoardView,
   WorkbenchCanvasEdit,
   WorkbenchCanvasTrashEntryView,
   WorkbenchGetCanvasResponse,
@@ -24,12 +40,8 @@ import { invokeQuery } from "../../ipc/query";
 import { useSubscription } from "../../ipc/useSubscription";
 import { cn } from "../../lib/cn";
 import { useWorkbenchCanvasStore } from "../../stores/workbench-canvas";
+import { CanvasGrid } from "./CanvasGrid";
 import { CanvasViewer } from "./CanvasViewer";
-import { CanvasWorld } from "./CanvasWorld";
-
-function boardFromView(view: WorkbenchCanvasBoardView): CanvasBoard {
-  return view;
-}
 
 /** 画板里每个路径最近一次放进来的时间，当图片地址的版本号用（同一路径换了图会重新取）。 */
 function versionsByPath(board: CanvasBoard): ReadonlyMap<string, string> {
@@ -42,6 +54,28 @@ function versionsByPath(board: CanvasBoard): ReadonlyMap<string, string> {
     }
   }
   return out;
+}
+
+/** 每页张数记在这台电脑上、按项目分开。 */
+function pageSizeKey(projectId: string): string {
+  return `ffpane.canvas.pageSize:${projectId}`;
+}
+
+function readPageSize(projectId: string): CanvasPageSize {
+  try {
+    const raw = Number(window.localStorage.getItem(pageSizeKey(projectId)));
+    return isCanvasPageSize(raw) ? raw : DEFAULT_CANVAS_PAGE_SIZE;
+  } catch {
+    return DEFAULT_CANVAS_PAGE_SIZE;
+  }
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
 }
 
 export function WorkbenchCanvasPanel({
@@ -59,17 +93,20 @@ export function WorkbenchCanvasPanel({
   const [trash, setTrash] = useState<readonly WorkbenchCanvasTrashEntryView[]>([]);
   const [showTrash, setShowTrash] = useState(false);
   const [purging, setPurging] = useState<{ readonly trashId?: string } | null>(null);
+  /** 最近看过、找到的那张，格子上框出来。 */
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [viewerPath, setViewerPath] = useState<string | null>(null);
   /** 大图里「上一张 / 下一张」只在待检查的图里走（从待检查的图打开时）。 */
   const [viewerPendingOnly, setViewerPendingOnly] = useState(false);
   const [pendingOnly, setPendingOnly] = useState(false);
-  const [focus, setFocus] = useState<{ path: string; nonce: number } | null>(null);
-  const [fitNonce, setFitNonce] = useState(0);
   const [search, setSearch] = useState("");
+  const [pageSize, setPageSizeState] = useState<CanvasPageSize>(() => readPageSize(projectId));
+  const [page, setPageState] = useState(0);
+  /** 离开第一页时冻住的格子（行号）；回到第一页就放开。 */
+  const [frozen, setFrozen] = useState<ReadonlySet<string> | null>(null);
 
   const adopt = (data: WorkbenchGetCanvasResponse): CanvasBoard => {
-    const next = boardFromView(data.board);
+    const next = data.board;
     setBoard(next);
     setTrash(data.trash);
     return next;
@@ -92,13 +129,19 @@ export function WorkbenchCanvasPanel({
       toast.error(settled.error.message);
       return;
     }
-    setBoard(boardFromView(settled.data.board));
+    setBoard(settled.data.board);
     setTrash(settled.data.trash);
+  }, [projectId]);
+
+  useEffect(() => {
+    setPageSizeState(readPageSize(projectId));
   }, [projectId]);
 
   useEffect(() => {
     if (!open) {
       setViewerPath(null);
+      setPageState(0);
+      setFrozen(null);
       return;
     }
     void reload();
@@ -115,33 +158,73 @@ export function WorkbenchCanvasPanel({
     void reload();
   });
 
-  const jumpTo = (path: string): void => {
-    setSelectedPath(path);
-    setFocus((current) => ({ path, nonce: (current?.nonce ?? 0) + 1 }));
-  };
-
-  useEffect(() => {
-    if (focusPath !== null) {
-      setSelectedPath(focusPath);
-      setFocus((current) => ({ path: focusPath, nonce: (current?.nonce ?? 0) + 1 }));
-      setFocusPath(null);
-    }
-  }, [focusPath, setFocusPath]);
-
   const activePageId = board?.activePageId ?? board?.pages[0]?.id ?? "page-1";
-  const activePage = board?.pages.find((page) => page.id === activePageId) ?? board?.pages[0];
-  const placements = board?.placements;
-  const layout = useMemo(
-    () => layoutWorld(activePage?.rows ?? [], placements ?? {}),
-    [activePage, placements],
-  );
+  const activePage = board?.pages.find((item) => item.id === activePageId) ?? board?.pages[0];
+  const allEntries = useMemo(() => canvasEntries(activePage?.rows ?? []), [activePage]);
   const versions = useMemo(
     () => (board === null ? new Map<string, string>() : versionsByPath(board)),
     [board],
   );
   const notes = board?.notes ?? {};
-  const isPending = (path: string): boolean => needsTonyReview(notes[path]);
-  const pendingCount = layout.order.filter(isPending).length;
+  const isPendingPath = (path: string): boolean => needsTonyReview(notes[path]);
+  const isPendingEntry = (entry: CanvasEntry): boolean => entry.versions.some(isPendingPath);
+  const pendingCount = allEntries.filter(isPendingEntry).length;
+  const filtered = pendingOnly ? allEntries.filter(isPendingEntry) : allEntries;
+  const { shown, newCount } = freezeEntries(filtered, frozen);
+  const pageCount = pageCountOf(shown.length, pageSize);
+  const currentPage = clampPage(page, shown.length, pageSize);
+  const pageEntries = pageSlice(shown, currentPage, pageSize);
+
+  /** 翻页：离开第一页时冻住当前的格子，回到第一页放开。 */
+  const goToPage = (next: number, total = shown.length): void => {
+    const target = clampPage(next, total, pageSize);
+    if (target === 0) {
+      setFrozen(null);
+    } else if (frozen === null) {
+      setFrozen(new Set(allEntries.map((entry) => entry.rowId)));
+    }
+    setPageState(target);
+  };
+
+  const showNewImages = (): void => {
+    setFrozen(null);
+    setPageState(0);
+  };
+
+  const changePageSize = (next: CanvasPageSize): void => {
+    // 换档后还停在原来这一页第一张所在的页。
+    const firstIndex = currentPage * pageSize;
+    setPageSizeState(next);
+    setPageState(Math.floor(firstIndex / next));
+    try {
+      window.localStorage.setItem(pageSizeKey(projectId), String(next));
+    } catch {
+      // 存不下就只这次有效
+    }
+  };
+
+  /** 翻到某张图所在的页并框出来；它不在当前看得到的格子里时先放开冻住、关掉筛选。 */
+  const revealPath = (path: string): void => {
+    setSelectedPath(path);
+    const inShown = pageOfPath(shown, path, pageSize);
+    if (inShown !== undefined) {
+      goToPage(inShown);
+      return;
+    }
+    const inAll = pageOfPath(allEntries, path, pageSize);
+    setPendingOnly(false);
+    setFrozen(null);
+    setPageState(inAll ?? 0);
+  };
+
+  // AI 让打开画板并指着某张图（ffpane_open_canvas）。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在请求变化、画板读到以后跳一次
+  useEffect(() => {
+    if (focusPath !== null && board !== null) {
+      revealPath(focusPath);
+      setFocusPath(null);
+    }
+  }, [focusPath, board, setFocusPath]);
 
   const commitChain = useRef(Promise.resolve());
 
@@ -166,12 +249,14 @@ export function WorkbenchCanvasPanel({
       return;
     }
     adopt(settled.data);
+    setViewerPath(null);
     setSelectedPath(null);
     toast.message(t("workbench.canvas.removedFromBoard"));
   };
 
   const trashImage = async (path: string): Promise<void> => {
     if (await applyEdit({ kind: "trash", path })) {
+      setViewerPath(null);
       setSelectedPath(null);
       toast.message(t("workbench.canvas.trashed"));
     }
@@ -187,31 +272,44 @@ export function WorkbenchCanvasPanel({
     }
   };
 
+  /** 打开一格：有待检查的版本就先看它，否则看最新版。 */
+  const openEntry = (entry: CanvasEntry): void => {
+    const pendingVersion = entry.versions.find(isPendingPath);
+    openViewer(pendingVersion ?? entry.path, pendingVersion !== undefined);
+  };
+
   const stepViewer = (direction: 1 | -1): void => {
     if (viewerPath === null) {
       return;
     }
-    const next = nextInOrder(
-      layout.order,
+    const next = stepEntry(
+      shown,
       viewerPath,
-      viewerPendingOnly ? isPending : () => true,
       direction,
+      viewerPendingOnly ? isPendingEntry : () => true,
     );
     if (next === undefined) {
-      toast.message(t("workbench.canvas.noMorePending"));
+      toast.message(t("workbench.canvas.noMoreImages"));
       return;
     }
-    openViewer(next, viewerPendingOnly);
-    jumpTo(next);
+    const target = pageOfPath(shown, next.path, pageSize);
+    if (target !== undefined && target !== currentPage) {
+      goToPage(target);
+    }
+    openEntry(next);
   };
 
   const nextPending = (): void => {
-    const next = nextInOrder(layout.order, selectedPath, isPending);
+    const next = findNextEntry(shown, selectedPath, isPendingEntry);
     if (next === undefined) {
       toast.message(t("workbench.canvas.noMorePending"));
       return;
     }
-    jumpTo(next);
+    const target = pageOfPath(shown, next.path, pageSize);
+    if (target !== undefined) {
+      goToPage(target);
+    }
+    openEntry(next);
   };
 
   const runSearch = (): void => {
@@ -219,33 +317,43 @@ export function WorkbenchCanvasPanel({
     if (text === "") {
       return;
     }
-    const found = nextInOrder(layout.order, selectedPath, (path) =>
-      path.toLowerCase().includes(text),
+    const found = findNextEntry(allEntries, selectedPath, (entry) =>
+      entry.versions.some((path) => path.toLowerCase().includes(text)),
     );
     if (found === undefined) {
       toast.message(t("workbench.canvas.searchNone", { text: search.trim() }));
       return;
     }
-    jumpTo(found);
+    revealPath(found.path);
   };
 
   // 大图开着时：Esc 关大图（不关画板），← / → 上一张 / 下一张。
+  // 大图关着时：← / → 或 PageUp / PageDown 翻页。
   useEffect(() => {
-    if (viewerPath === null) {
+    if (!open) {
       return;
     }
     const onKey = (event: KeyboardEvent): void => {
-      const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      if (isTypingTarget(event.target)) {
         return;
       }
-      if (event.key === "Escape") {
+      if (viewerPath !== null) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          setViewerPath(null);
+        } else if (event.key === "ArrowRight") {
+          stepViewer(1);
+        } else if (event.key === "ArrowLeft") {
+          stepViewer(-1);
+        }
+        return;
+      }
+      if (event.key === "ArrowRight" || event.key === "PageDown") {
         event.preventDefault();
-        setViewerPath(null);
-      } else if (event.key === "ArrowRight") {
-        stepViewer(1);
-      } else if (event.key === "ArrowLeft") {
-        stepViewer(-1);
+        goToPage(currentPage + 1);
+      } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
+        event.preventDefault();
+        goToPage(currentPage - 1);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -256,12 +364,12 @@ export function WorkbenchCanvasPanel({
     return null;
   }
 
-  const selectedNote = selectedPath !== null ? notes[selectedPath] : undefined;
-  const selectedRow =
-    selectedPath === null
-      ? undefined
-      : layout.rows.find((row) => row.cards.some((card) => card.path === selectedPath));
   const viewerVersion = viewerPath !== null ? versions.get(viewerPath) : undefined;
+  const viewerEntry =
+    viewerPath === null
+      ? undefined
+      : allEntries.find((entry) => entry.versions.includes(viewerPath));
+  const viewerNote = viewerPath !== null ? notes[viewerPath] : undefined;
 
   const reviewLabel = (path: string): string => {
     const review = notes[path]?.review;
@@ -333,31 +441,23 @@ export function WorkbenchCanvasPanel({
       <header className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 pr-14">
         <h2 className="text-sm font-medium">{t("workbench.canvas.title")}</h2>
         {board.pages.length > 1
-          ? board.pages.map((page) => (
+          ? board.pages.map((item) => (
               <Button
-                key={page.id}
+                key={item.id}
                 type="button"
                 size="sm"
-                variant={page.id === activePageId ? "secondary" : "ghost"}
+                variant={item.id === activePageId ? "secondary" : "ghost"}
                 onClick={() => {
-                  setBoard({ ...board, activePageId: page.id });
-                  void applyEdit({ kind: "set-page", pageId: page.id });
+                  setBoard({ ...board, activePageId: item.id });
+                  goToPage(0);
+                  void applyEdit({ kind: "set-page", pageId: item.id });
                 }}
               >
-                {page.title}
+                {item.title}
               </Button>
             ))
           : null}
         <span className="mx-1 h-5 w-px bg-border" aria-hidden="true" />
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          data-testid="canvas-fit"
-          onClick={() => setFitNonce((value) => value + 1)}
-        >
-          {t("workbench.canvas.fitAll")}
-        </Button>
         <Button
           type="button"
           size="sm"
@@ -374,7 +474,11 @@ export function WorkbenchCanvasPanel({
           variant={pendingOnly ? "primary" : "ghost"}
           data-testid="canvas-pending-only"
           aria-pressed={pendingOnly}
-          onClick={() => setPendingOnly((value) => !value)}
+          onClick={() => {
+            setPendingOnly((value) => !value);
+            setFrozen(null);
+            setPageState(0);
+          }}
         >
           {t("workbench.canvas.pendingOnly")}
         </Button>
@@ -391,6 +495,17 @@ export function WorkbenchCanvasPanel({
             }
           }}
         />
+        {newCount > 0 ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            data-testid="canvas-new-images"
+            onClick={showNewImages}
+          >
+            {t("workbench.canvas.newImages", { count: newCount })}
+          </Button>
+        ) : null}
         <span className="flex-1" />
         <Button
           type="button"
@@ -483,150 +598,77 @@ export function WorkbenchCanvasPanel({
       >
         ×
       </button>
-      {/* 选中条一直占着位置（没选时是提示），选中一张图时画布不会被挤得跳一下。 */}
-      {viewerPath === null ? (
-        selectedPath === null ? (
-          <div
-            className="flex h-24 shrink-0 items-center border-b-2 border-border-strong bg-surface-raised px-3 text-sm text-fg-muted"
-            data-testid="canvas-selection-empty"
-          >
-            {t("workbench.canvas.selectHint")}
-          </div>
-        ) : (
-          <div
-            className="flex h-24 shrink-0 items-center gap-3 overflow-hidden border-b-2 border-border-strong bg-surface-raised px-3 text-fg"
-            data-testid="canvas-selection"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">
-                {projectImageTag(selectedPath).fileName}
-              </p>
-              <p className="truncate text-[11px] text-fg-muted">{selectedPath}</p>
-              <p
-                className={cn(
-                  "truncate text-xs",
-                  needsTonyReview(selectedNote) ? "text-warning" : "text-fg-muted",
-                )}
-                data-testid="canvas-review-state"
-              >
-                {reviewLabel(selectedPath)}
-              </p>
-              {selectedNote?.exportedTo !== undefined ? (
-                <p className="truncate text-[11px] text-fg-muted" data-testid="canvas-exported-to">
-                  {t("workbench.canvas.exportedTo", { paths: selectedNote.exportedTo.join(", ") })}
-                </p>
-              ) : null}
-            </div>
-            <div className="flex max-h-full min-w-0 flex-wrap content-center items-center justify-end gap-2">
-              {selectedNote?.deleteRequest !== undefined ? (
-                <div
-                  className="flex items-center gap-2 rounded-md bg-warning-surface px-2 py-1.5 text-xs text-warning-text"
-                  data-testid="canvas-delete-request"
-                >
-                  <span className="max-w-80">
-                    {t("workbench.canvas.deleteRequest", {
-                      by: selectedNote.deleteRequest.by,
-                      reason: selectedNote.deleteRequest.reason,
-                    })}
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() =>
-                      void applyEdit({ kind: "resolve-request", path: selectedPath, approve: true })
-                    }
-                  >
-                    {t("workbench.canvas.approveDelete")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() =>
-                      void applyEdit({
-                        kind: "resolve-request",
-                        path: selectedPath,
-                        approve: false,
-                      })
-                    }
-                  >
-                    {t("workbench.canvas.keepImage")}
-                  </Button>
-                </div>
-              ) : null}
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                data-testid="canvas-open-viewer"
-                onClick={() => openViewer(selectedPath, needsTonyReview(selectedNote))}
-              >
-                {t("workbench.canvas.openLarge")}
-              </Button>
-              {reviewButton(selectedPath)}
-              {rejectButton(selectedPath)}
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                data-testid="canvas-trash-image"
-                onClick={() => void trashImage(selectedPath)}
-              >
-                {t("workbench.canvas.moveToTrash")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => void removeFromBoard(selectedPath)}
-              >
-                {t("workbench.canvas.removeFromBoard")}
-              </Button>
-              {selectedRow?.placed === true ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    const { [selectedRow.id]: _drop, ...rest } = board.placements ?? {};
-                    setBoard({ ...board, placements: rest });
-                    void applyEdit({ kind: "place-row", rowId: selectedRow.id, placement: null });
-                  }}
-                >
-                  {t("workbench.canvas.unplaceRow")}
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        )
-      ) : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {layout.rows.length === 0 ? (
-          <p className="px-3 py-4 text-sm text-fg-muted">{t("workbench.canvas.empty")}</p>
+        {shown.length === 0 ? (
+          <p className="px-3 py-4 text-sm text-fg-muted">
+            {allEntries.length === 0
+              ? t("workbench.canvas.empty")
+              : t("workbench.canvas.noPending")}
+          </p>
         ) : (
-          <CanvasWorld
-            key={activePageId}
+          <CanvasGrid
             projectId={projectId}
-            layout={layout}
+            entries={pageEntries}
+            pageSize={pageSize}
             notes={notes}
             versions={versions}
             selectedPath={selectedPath}
-            pendingOnly={pendingOnly}
-            isPending={isPending}
-            focus={focus}
-            fitNonce={fitNonce}
-            onSelect={setSelectedPath}
-            onOpen={(path) => openViewer(path, needsTonyReview(notes[path]))}
-            onPlaceRow={(rowId, x, y) => {
-              setBoard({
-                ...board,
-                placements: { ...(board.placements ?? {}), [rowId]: { x, y } },
-              });
-              void applyEdit({ kind: "place-row", rowId, placement: { x, y } });
-            }}
+            isPending={isPendingEntry}
+            onOpen={openEntry}
           />
         )}
+        <footer
+          className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-3 py-1.5 text-sm"
+          data-testid="canvas-pager"
+        >
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            data-testid="canvas-prev-page"
+            disabled={currentPage === 0}
+            onClick={() => goToPage(currentPage - 1)}
+          >
+            {t("workbench.canvas.prevPage")}
+          </Button>
+          <span className="tabular-nums" data-testid="canvas-page-label">
+            {t("workbench.canvas.pageOf", { page: currentPage + 1, pages: pageCount })}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            data-testid="canvas-next-page"
+            disabled={currentPage >= pageCount - 1}
+            onClick={() => goToPage(currentPage + 1)}
+          >
+            {t("workbench.canvas.nextPage")}
+          </Button>
+          <span className="text-xs text-fg-muted">
+            {t("workbench.canvas.imageTotal", { count: shown.length })}
+          </span>
+          <span className="flex-1" />
+          <label className="flex items-center gap-1 text-xs text-fg-muted">
+            {t("workbench.canvas.pageSize")}
+            <select
+              className="h-7 rounded-md border border-border bg-surface px-1 text-sm text-fg"
+              data-testid="canvas-page-size"
+              value={pageSize}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                if (isCanvasPageSize(next)) {
+                  changePageSize(next);
+                }
+              }}
+            >
+              {CANVAS_PAGE_SIZES.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
+          </label>
+        </footer>
         {viewerPath !== null ? (
           <div
             className="absolute inset-0 z-30 flex flex-col bg-surface-sunken px-3 pb-3 pt-2"
@@ -637,8 +679,38 @@ export function WorkbenchCanvasPanel({
                 <p className="truncate text-sm font-medium">
                   {projectImageTag(viewerPath).fileName}
                 </p>
-                <p className="truncate text-xs text-fg-muted">{reviewLabel(viewerPath)}</p>
+                <p
+                  className={cn(
+                    "truncate text-xs",
+                    needsTonyReview(viewerNote) ? "text-warning" : "text-fg-muted",
+                  )}
+                  data-testid="canvas-review-state"
+                >
+                  {reviewLabel(viewerPath)}
+                </p>
+                {viewerNote?.exportedTo !== undefined ? (
+                  <p
+                    className="truncate text-[11px] text-fg-muted"
+                    data-testid="canvas-exported-to"
+                  >
+                    {t("workbench.canvas.exportedTo", { paths: viewerNote.exportedTo.join(", ") })}
+                  </p>
+                ) : null}
               </div>
+              {viewerEntry !== undefined && viewerEntry.versions.length > 1
+                ? viewerEntry.versions.map((path, index) => (
+                    <Button
+                      key={path}
+                      type="button"
+                      size="sm"
+                      variant={path === viewerPath ? "primary" : "ghost"}
+                      data-testid="canvas-version"
+                      onClick={() => openViewer(path, viewerPendingOnly)}
+                    >
+                      {t("workbench.canvas.versionN", { n: index + 1 })}
+                    </Button>
+                  ))
+                : null}
               <Button type="button" size="sm" variant="secondary" onClick={() => stepViewer(-1)}>
                 {t("workbench.canvas.prevImage")}
               </Button>
@@ -650,6 +722,23 @@ export function WorkbenchCanvasPanel({
               <Button
                 type="button"
                 size="sm"
+                variant="secondary"
+                data-testid="canvas-trash-image"
+                onClick={() => void trashImage(viewerPath)}
+              >
+                {t("workbench.canvas.moveToTrash")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => void removeFromBoard(viewerPath)}
+              >
+                {t("workbench.canvas.removeFromBoard")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
                 variant="ghost"
                 data-testid="canvas-viewer-close"
                 onClick={() => setViewerPath(null)}
@@ -657,6 +746,45 @@ export function WorkbenchCanvasPanel({
                 {t("workbench.canvas.closeLarge")}
               </Button>
             </div>
+            {viewerNote?.deleteRequest !== undefined ? (
+              <div
+                className="mb-2 flex items-center gap-2 rounded-md bg-warning-surface px-2 py-1.5 text-xs text-warning-text"
+                data-testid="canvas-delete-request"
+              >
+                <span className="min-w-0 flex-1">
+                  {t("workbench.canvas.deleteRequest", {
+                    by: viewerNote.deleteRequest.by,
+                    reason: viewerNote.deleteRequest.reason,
+                  })}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const path = viewerPath;
+                    void applyEdit({ kind: "resolve-request", path, approve: true }).then((ok) => {
+                      if (ok) {
+                        setViewerPath(null);
+                        setSelectedPath(null);
+                      }
+                    });
+                  }}
+                >
+                  {t("workbench.canvas.approveDelete")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    void applyEdit({ kind: "resolve-request", path: viewerPath, approve: false })
+                  }
+                >
+                  {t("workbench.canvas.keepImage")}
+                </Button>
+              </div>
+            ) : null}
             <CanvasViewer
               projectId={projectId}
               path={viewerPath}

@@ -209,9 +209,8 @@ test("画板图片走 ffpane-canvas://：缩略图、大图、带标记预览；
     await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(256);
     expect(readdirSync(join(launched.dataRoot, "cache", "canvas-thumbs")).length).toBe(1);
 
-    // 大图：原图尺寸。
-    // 单击选中，双击看大图（T11.0c 无限画布）。
-    await page.locator('button[title*="big.png"]').dblclick();
+    // 大图：原图尺寸。点一格就看大图（2026-12-12 分页画板）。
+    await page.locator('button[title*="big.png"]').click();
     const full = page.locator('img[src*="size=full"]');
     await expect.poll(() => full.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(600);
 
@@ -237,7 +236,7 @@ test("画板图片走 ffpane-canvas://：缩略图、大图、带标记预览；
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
-    // 无限画布上拖一行：位置存进 board.json；「回到自动排」清掉（T11.0c）。
+    // 位置固定、拖不动：拖一格不会在 board.json 里记位置，格子也没动（2026-12-12）。
     await page.getByTestId("open-canvas").click();
     const card = page.locator('button[title*="big.png"]');
     const cardBox = await card.boundingBox();
@@ -248,16 +247,20 @@ test("画板图片走 ffpane-canvas://：缩略图、大图、带标记预览；
     await page.mouse.down();
     await page.mouse.move(cardBox.x + 240, cardBox.y + 140, { steps: 8 });
     await page.mouse.up();
-    const readPlacements = () =>
-      (
-        JSON.parse(readFileSync(join(canvasDir, "board.json"), "utf8")) as {
-          placements?: Record<string, { x: number; y: number }>;
-        }
-      ).placements;
-    await expect.poll(() => readPlacements()?.["row-big"]?.x ?? null).not.toBeNull();
-    await card.click();
-    await page.getByRole("button", { name: "Back to auto layout" }).click();
-    await expect.poll(() => readPlacements()).toBeUndefined();
+    // 拖完松手可能算一次点击：大图打开了就关掉（没开时按 Esc 会关画板，所以先看一眼）。
+    if ((await page.getByTestId("canvas-viewer").count()) > 0) {
+      await page.keyboard.press("Escape");
+    }
+    await expect(page.getByTestId("canvas-viewer")).toHaveCount(0);
+    const after = await card.boundingBox();
+    expect(after?.x).toBe(cardBox.x);
+    expect(after?.y).toBe(cardBox.y);
+    const placements = (
+      JSON.parse(readFileSync(join(canvasDir, "board.json"), "utf8")) as {
+        placements?: Record<string, unknown>;
+      }
+    ).placements;
+    expect(placements?.["row-big"]).toBeUndefined();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
@@ -272,15 +275,106 @@ test("画板图片走 ffpane-canvas://：缩略图、大图、带标记预览；
     const shot = page.locator('button[title*="shot.png"]');
     await expect(shot).toBeVisible();
     await expect(shot.getByTestId("canvas-pending-dot")).toBeVisible();
-    // 打开画板不算看过；点「已看」才算。
+    // 打开画板不算看过；点开看了大图才算（分页画板点一格就看大图）。
     await expect(page.getByTestId("canvas-next-pending")).toHaveText("Next to review (1)");
     await shot.click();
+    await expect(page.getByTestId("canvas-review-state")).toHaveText("Seen");
+    await expect(shot.getByTestId("canvas-pending-dot")).toHaveCount(0);
+    // 「我再看看」改回待检查，「已看」再改回来。
+    await page.getByTestId("canvas-reopen").click();
     await expect(page.getByTestId("canvas-review-state")).toHaveText("To review");
     await page.getByTestId("canvas-mark-seen").click();
     await expect(page.getByTestId("canvas-review-state")).toHaveText("Seen");
-    await expect(shot.getByTestId("canvas-pending-dot")).toHaveCount(0);
+    // Esc 先关大图，再关画板。
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("canvas-viewer")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("open-canvas")).toHaveAttribute("aria-label", "Open canvas");
+  } finally {
+    await launched.cleanup();
+    rmSync(projectDir, { recursive: true, force: true });
+  }
+});
+
+test("画板分页：每页 10 张、翻页、大图跨页、换每页张数、新图不打乱正在看的页（2026-12-12）", async () => {
+  const projectDir = mkdtempSync(join(tmpdir(), "ffpane-e2e-canvas-pages-"));
+  const canvasDir = join(projectDir, ".ffpane", "canvas");
+  mkdirSync(canvasDir, { recursive: true });
+  const png = makePng(32, 16);
+  // 25 张，img-00 最早、img-24 最新；画板里最新的在前。
+  const base = Date.parse("2026-12-01T00:00:00Z");
+  const rows = Array.from({ length: 25 }, (_, index) => {
+    const name = `img-${String(index).padStart(2, "0")}.png`;
+    writeFileSync(join(canvasDir, name), png);
+    return {
+      id: `row-${index}`,
+      versions: [
+        { path: `.ffpane/canvas/${name}`, addedAt: new Date(base + index * 60_000).toISOString() },
+      ],
+    };
+  });
+  writeFileSync(
+    join(canvasDir, "board.json"),
+    `${JSON.stringify({
+      v: 1,
+      pages: [{ id: "page-1", title: "1", rows }],
+      annotations: {},
+      activePageId: "page-1",
+    })}\n`,
+  );
+  const launched = await launchApp();
+  try {
+    const { page } = launched;
+    await createProject(launched, projectDir, "E2E Canvas Pages");
+    await page.getByRole("button", { name: /^E2E Canvas Pages/ }).click();
+    await gotoRoute(page, "/workbench");
+    await page.getByTestId("open-canvas").click();
+
+    const cards = page.getByTestId("canvas-card");
+    const label = page.getByTestId("canvas-page-label");
+    await expect(cards).toHaveCount(10);
+    await expect(label).toHaveText("Page 1 of 3");
+    await expect(cards.first()).toHaveAttribute("title", /img-24\.png/);
+
+    // 翻页。
+    await page.getByTestId("canvas-next-page").click();
+    await expect(label).toHaveText("Page 2 of 3");
+    await expect(cards.first()).toHaveAttribute("title", /img-14\.png/);
+    await page.getByTestId("canvas-next-page").click();
+    await expect(cards).toHaveCount(5);
+    await expect(page.getByTestId("canvas-next-page")).toBeDisabled();
+    await page.getByTestId("canvas-prev-page").click();
+    await expect(label).toHaveText("Page 2 of 3");
+
+    // 大图里下一张走过这一页的最后一张，自动翻到下一页。
+    await cards.last().click();
+    await expect(page.getByTestId("canvas-viewer")).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(label).toHaveText("Page 3 of 3");
+    await expect(page.getByTestId("canvas-viewer")).toContainText("img-04.png");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("canvas-viewer")).toHaveCount(0);
+
+    // 不在第一页时来了新图：不插进来，只记数；点了回第一页看到它。
+    await page.getByTestId("canvas-prev-page").click();
+    await expect(label).toHaveText("Page 2 of 3");
+    writeFileSync(join(canvasDir, "fresh.png"), png);
+    await expect(page.getByTestId("canvas-new-images")).toHaveText("New images: 1");
+    await expect(label).toHaveText("Page 2 of 3");
+    await expect(cards.first()).toHaveAttribute("title", /img-14\.png/);
+    await page.getByTestId("canvas-new-images").click();
+    await expect(label).toHaveText("Page 1 of 3");
+    await expect(cards.first()).toHaveAttribute("title", /fresh\.png/);
+
+    // 换每页张数：40 张一页就只剩一页；关了再开还是 40。
+    await page.getByTestId("canvas-page-size").selectOption("40");
+    await expect(label).toHaveText("Page 1 of 1");
+    await expect(cards).toHaveCount(26);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByTestId("open-canvas").click();
+    await expect(page.getByTestId("canvas-page-size")).toHaveValue("40");
+    await expect(cards).toHaveCount(26);
   } finally {
     await launched.cleanup();
     rmSync(projectDir, { recursive: true, force: true });
