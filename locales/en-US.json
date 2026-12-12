@@ -1831,7 +1831,8 @@
       "removeTitle": "Remove this computer?",
       "removeBody": "It is disconnected at once and cannot connect again unless it pairs again.",
       "missingRequired": "The remote features on the two computers differ too much ({{features}} missing or version mismatch). Update FF-pane on that computer; until then it can't operate on this one.",
-      "givenToOther": "This project is already given to {{name}} (one computer per project)"
+      "givenToOther": "This project is already given to {{name}} (one computer per project)",
+      "disconnectedByMe": "Disconnected (waiting for the other side to click Reconnect)"
     },
     "devices": {
       "title": "My devices",
@@ -1847,7 +1848,9 @@
       "route": {
         "lan": "LAN",
         "relay": "Via relay"
-      }
+      },
+      "peerDisconnected": "The other side disconnected",
+      "reconnect": "Reconnect"
     },
     "add": {
       "title": "Add a device",
@@ -1917,7 +1920,10 @@
       "send": "Run",
       "badge": "Remote",
       "badgeIncoming": "Remote {{count}}",
-      "badgeHint": "Remote sessions: click to see what is going on"
+      "badgeHint": "Remote sessions: click to see what is going on",
+      "badgeDeveloped": "\"{{project}}\" is being developed remotely by {{device}}",
+      "badgeDevelopedMany": "{{count}} computers are developing projects here remotely",
+      "developedBy": "\"{{project}}\" is being developed remotely by {{device}}. After you disconnect, their AI can't reconnect by itself — someone on their side has to click Reconnect; the commands it is running here stop."
     },
     "sandbox": {
       "title": "Sandbox",

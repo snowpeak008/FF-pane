@@ -63,6 +63,8 @@ export interface HostHandlerDeps {
   /** 本机会的功能（设计 §5.10）；缺省是这个版本的全部功能。 */
   readonly features?: () => LocalFeatures;
   /** 记下这台电脑打招呼报的功能（undefined = 没报，当 2.1.x）。 */
+  /** A 那边的人点了「重新连接」：清掉「主人断开了」（§4.4）。 */
+  readonly clearDisconnected?: (deviceId: string) => Promise<void>;
   /** 消息账（§7）：带编号的消息只执行一次、能按编号查。 */
   readonly ledger?: Pick<MsgLedger, "run" | "status">;
   readonly updatePeerFeatures?: (
@@ -78,6 +80,10 @@ function withNotes(response: RemoteResponse, notes: readonly string[]): RemoteRe
   }
   return { ...response, notes: [...(response.notes ?? []), ...notes] } as RemoteResponse;
 }
+
+/** B 的主人断开了（回给 A 和 A 的 AI 看）。 */
+export const DISCONNECTED_BY_OWNER =
+  "对方（B 的主人）断开了连接：要你这边的人在 FF-pane 的设置 → 远程里点「重新连接」，AI 不能自己连回去";
 
 /** 多久以内同一条命令再跑算「刚跑过」（只提醒，照样执行）。 */
 const RECENT_COMMAND_MS = 5 * 60 * 1000;
@@ -95,6 +101,14 @@ export function createHostHandler(deps: HostHandlerDeps) {
       return remoteError("denied", "这台电脑已经被对方移除");
     }
     const local = deps.features?.() ?? DEFAULT_LOCAL_FEATURES;
+    // §4.4：B 的主人断开了这台。只有 A 那边的人点了「重新连接」的 hello 能连回来，别的一律拒绝。
+    if (peer.disconnectedAt !== undefined) {
+      if (request.op === "hello" && request.manualReconnect === true) {
+        await deps.clearDisconnected?.(peer.deviceId);
+      } else {
+        return remoteError("disconnected", DISCONNECTED_BY_OWNER);
+      }
+    }
     if (request.op === "hello") {
       if (request.name.trim() !== "" && request.name !== peer.name) {
         await deps.updatePeerName(peer.deviceId, request.name);

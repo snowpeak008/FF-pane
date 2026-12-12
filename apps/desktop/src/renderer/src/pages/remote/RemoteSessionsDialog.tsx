@@ -23,6 +23,7 @@ import { Dialog, DialogBody, DialogContent, DialogHeader } from "../../component
 import { Input } from "../../components/ui/Input";
 import { invokeQuery } from "../../ipc/query";
 import { cn } from "../../lib/cn";
+import { type ConnectedPeer, connectedPeers } from "./remote-connected";
 
 const POLL_MS = 1000;
 const KEEP_EVENTS = 3000;
@@ -89,6 +90,7 @@ function Transcript({
 function IncomingTab(): ReactElement {
   const { t } = useTranslation();
   const [sessions, setSessions] = useState<readonly RemoteHostSessionView[]>([]);
+  const [connected, setConnected] = useState<readonly ConnectedPeer[]>([]);
   const [events, setEvents] = useState<readonly RemoteSessionEventView[]>([]);
   const [selected, setSelected] = useState<string | undefined>();
   const [confirmManual, setConfirmManual] = useState(false);
@@ -96,7 +98,13 @@ function IncomingTab(): ReactElement {
   const cursor = useRef(0);
 
   const poll = useCallback(async (): Promise<void> => {
-    const settled = await invokeQuery("remote:host-sessions", { after: cursor.current });
+    const [settled, host] = await Promise.all([
+      invokeQuery("remote:host-sessions", { after: cursor.current }),
+      invokeQuery("remote:host-view"),
+    ]);
+    if (host.status === "success") {
+      setConnected(connectedPeers(host.data));
+    }
     if (settled.status !== "success") {
       return;
     }
@@ -153,15 +161,47 @@ function IncomingTab(): ReactElement {
     void poll();
   };
 
+  // §4.4：连着本机的电脑一直列在最上面，随时能断开（还没跑过命令、没有会话时也能断）。
+  const connectedRow =
+    connected.length > 0 ? (
+      <div className="flex flex-col gap-1" data-testid="remote-incoming-connected">
+        {connected.map((peer) => (
+          <div
+            key={peer.deviceId}
+            className="flex flex-wrap items-center gap-2 rounded-sm border border-warning bg-warning-surface px-2 py-1 text-xs text-warning-text"
+          >
+            <span className="min-w-0 flex-1">
+              {t("remote.session.developedBy", {
+                project: peer.projects.join(t("remote.featureSep")) || "?",
+                device: peer.name,
+              })}
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid={`remote-incoming-disconnect-${peer.deviceId}`}
+              onClick={() => void peerAction("remote:peer-disconnect", peer.deviceId)}
+            >
+              {t("remote.peers.disconnect")}
+            </Button>
+          </div>
+        ))}
+      </div>
+    ) : null;
+
   if (sessions.length === 0) {
     return (
-      <p className="text-sm text-fg-muted" data-testid="remote-incoming-empty">
-        {t("remote.session.noIncoming")}
-      </p>
+      <div className="flex flex-col gap-2">
+        {connectedRow}
+        <p className="text-sm text-fg-muted" data-testid="remote-incoming-empty">
+          {t("remote.session.noIncoming")}
+        </p>
+      </div>
     );
   }
   return (
     <div className="flex flex-col gap-2" data-testid="remote-incoming">
+      {connectedRow}
       <div className="flex flex-wrap gap-2">
         {sessions.map((s) => (
           <Button

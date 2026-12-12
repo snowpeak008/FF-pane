@@ -56,6 +56,7 @@ import {
   withoutPeer,
   withoutShare,
   withPeer,
+  withPeerDisconnected,
   withPeerFeatures,
   withPeerName,
   withPeerProjects,
@@ -125,6 +126,10 @@ export interface RemoteServiceOptions {
   /** 弱网重发前等多久（§7）；测试用短的。 */
   readonly retryDelays?: readonly number[];
 }
+
+/** A 端：对方的主人断开了（§4.4）。 */
+export const PEER_DISCONNECTED_MESSAGE =
+  "对方（B 的主人）断开了连接：要你这边的人在 FF-pane 的设置 → 远程里点「重新连接」，AI 不能自己连回去";
 
 /** 七-1 以前配对的，没有共享密钥（§4.3）。 */
 export const OLD_PAIRING_MESSAGE =
@@ -204,6 +209,8 @@ export class RemoteService {
   private readonly pollFrom = new Map<string, number>();
   private readonly lastOnline = new Map<string, number>();
   private readonly lastState = new Map<string, string>();
+  /** A 端：对方的主人断开了的设备（§4.4）。在这边的人点「重新连接」之前不再连。 */
+  private readonly peerDisconnected = new Set<string>();
   private readonly features: LocalFeatures;
   /** 连接断过、要重新打招呼的设备。 */
   private readonly staleHellos = new Set<string>();
@@ -477,6 +484,10 @@ export class RemoteService {
     const identity = this.me();
     const handle = createHostHandler({
       ...(this.ledger !== undefined ? { ledger: this.ledger } : {}),
+      clearDisconnected: async (deviceId) => {
+        await this.updateHost((c) => withPeerDisconnected(c, deviceId, undefined));
+        this.options.onChanged?.();
+      },
       readConfig: () => readHostConfig(this.hostFile),
       updatePeerName: (deviceId, name) =>
         this.updateHost((c) => withPeerName(c, deviceId, name)).then(() => undefined),
@@ -637,6 +648,7 @@ export class RemoteService {
         projectIds: p.projectIds,
         online: online.has(p.deviceId),
         paused: this.paused.has(p.deviceId),
+        disconnected: p.disconnectedAt !== undefined,
         ...this.peerMissing(p),
       })),
       ...(pairing !== undefined ? { pairing } : {}),
@@ -720,9 +732,15 @@ export class RemoteService {
     this.options.onChanged?.();
   }
 
-  disconnectPeer(deviceId: string): void {
-    void this.sessions?.closePeer(deviceId);
+  /**
+   * B 的主人点了断开（§4.4）：记下来（重启后也算数），停掉这台在本机跑的命令，断开连接。
+   * 之后这台的请求一律回「断开了」，直到 A 那边的人点「重新连接」。
+   */
+  async disconnectPeer(deviceId: string): Promise<void> {
+    await this.updateHost((c) => withPeerDisconnected(c, deviceId, this.now()));
+    await this.sessions?.closePeer(deviceId);
     this.server?.disconnectPeer(deviceId);
+    this.options.onChanged?.();
   }
 
   isPeerPaused(deviceId: string): boolean {
@@ -756,6 +774,7 @@ export class RemoteService {
       state: status.state,
       ...(status.error !== undefined ? { error: status.error } : {}),
       ...(route !== undefined && status.state === "online" ? { route } : {}),
+      ...(this.peerDisconnected.has(device.deviceId) ? { peerDisconnected: true } : {}),
       ...(device.relayPort !== undefined ? { relayPort: device.relayPort } : {}),
       ...(hello !== undefined
         ? { shares: hello.shares, paused: hello.paused, features: hello.agreement.shared }
@@ -882,12 +901,17 @@ export class RemoteService {
   }
 
   /** 向一台设备打个招呼，更新它开放给我的项目和暂停状态。 */
-  async hello(device: KnownDevice): Promise<RemoteResponse> {
+  async hello(device: KnownDevice, manualReconnect = false): Promise<RemoteResponse> {
+    if (!manualReconnect && this.peerDisconnected.has(device.deviceId)) {
+      return { ok: false, code: "disconnected", error: PEER_DISCONNECTED_MESSAGE };
+    }
     const response = await this.pool.request(device, {
       op: "hello",
       name: this.me().name,
       ...featureFields(this.features),
+      ...(manualReconnect ? { manualReconnect: true as const } : {}),
     });
+    this.notePeerDisconnected(device.deviceId, response);
     if (response.ok) {
       const name = typeof response["name"] === "string" ? response["name"] : device.name;
       this.staleHellos.delete(device.deviceId);
@@ -907,6 +931,36 @@ export class RemoteService {
       }
     }
     return response;
+  }
+
+  /** 对方说它的主人断开了：记下来、断开连接，之后不再自己连（§4.4）。 */
+  private notePeerDisconnected(deviceId: string, response: RemoteResponse): void {
+    if (!response.ok && response.code === "disconnected") {
+      if (!this.peerDisconnected.has(deviceId)) {
+        this.peerDisconnected.add(deviceId);
+        this.pool.disconnect(deviceId);
+        this.options.onChanged?.();
+      }
+    } else if (response.ok) {
+      this.peerDisconnected.delete(deviceId);
+    }
+  }
+
+  /** A 这边的人点了「重新连接」（§4.4）：不用配对码。 */
+  async reconnect(deviceId: string): Promise<void> {
+    const device = (await readClientConfig(this.clientFile)).devices.find(
+      (d) => d.deviceId === deviceId,
+    );
+    if (device === undefined) {
+      throw new Error("没有登记这台设备");
+    }
+    this.pool.disconnect(deviceId);
+    const response = await this.hello(device, true);
+    if (!response.ok) {
+      throw new Error(response.error);
+    }
+    this.peerDisconnected.delete(deviceId);
+    this.options.onChanged?.();
   }
 
   async refresh(): Promise<void> {
@@ -1092,6 +1146,10 @@ export class RemoteService {
         }
       }
     }
+    // §4.4：对方的主人断开了：不自己连回去，马上告诉 AI。
+    if (this.peerDisconnected.has(deviceId)) {
+      return { ok: false, code: "disconnected", error: PEER_DISCONNECTED_MESSAGE };
+    }
     // §7：弱网下用同一个编号重发；只有两边都会 msg.ack 才给编号、按行号取输出。
     const ack = this.hellos.get(deviceId)?.agreement.shared.includes("msg.ack") === true;
     const channel = "projectId" in request ? request.projectId : "";
@@ -1111,6 +1169,7 @@ export class RemoteService {
       },
       ...(this.options.retryDelays !== undefined ? { delays: this.options.retryDelays } : {}),
     });
+    this.notePeerDisconnected(deviceId, response);
     if (
       response.ok &&
       (request.op === "shell.exec" || request.op === "shell.poll") &&

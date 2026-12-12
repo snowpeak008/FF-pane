@@ -268,6 +268,8 @@ export type RemoteRequest =
       readonly required?: readonly string[];
       /** 每个功能的版本范围，线上的样子 `{ 名字: [现在的版本, 最低版本] }`；2.2.x 及以前不报。 */
       readonly featureVersions?: FeatureVersionsWire;
+      /** A 这边的人点了「重新连接」（§4.4：B 的主人断开后，只有人点了才连回去）。 */
+      readonly manualReconnect?: true;
     }
   | {
       readonly op: "shell.exec";
@@ -363,6 +365,8 @@ export type RemoteErrorCode =
   | "missing-required"
   /** 两台电脑的时间差太多（§4.3）。 */
   | "clock"
+  /** B 的主人点了断开（§4.4）：A 不自动连回，要 A 这边的人点「重新连接」。 */
+  | "disconnected"
   /** A 本机用：发出去了，但连接断了、回复丢了（不是 B 回的），可以用同一个编号重发。 */
   | "transport"
   /** A 本机用：一开始就连不上（对方离线）。 */
@@ -485,6 +489,7 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
         ...(features !== undefined ? { features } : {}),
         ...(required !== undefined ? { required } : {}),
         ...(versions !== undefined ? { featureVersions: encodeFeatureVersions(versions) } : {}),
+        ...(raw["manualReconnect"] === true ? { manualReconnect: true as const } : {}),
       },
     };
   }

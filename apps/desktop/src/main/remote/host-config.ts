@@ -44,6 +44,8 @@ export interface PairedPeer {
   readonly features?: readonly string[];
   /** 共享密钥在系统加密存储里的编号（§4.3）；七-1 以前配对的没有，要重新配对。 */
   readonly secretRef?: string;
+  /** B 的主人点了断开的时间（§4.4）。在 A 那边的人点「重新连接」之前，这台的请求一律回「断开了」。 */
+  readonly disconnectedAt?: number;
   /** 这台电脑上次打招呼报的功能版本（§11）；没有就是没报过，当 2.2.x 及以前（全是版本 1）。 */
   readonly featureVersions?: FeatureVersionsWire;
 }
@@ -124,6 +126,7 @@ function parsePeer(raw: unknown): PairedPeer | undefined {
     ...(typeof r["secretRef"] === "string" && r["secretRef"] !== ""
       ? { secretRef: r["secretRef"] }
       : {}),
+    ...(typeof r["disconnectedAt"] === "number" ? { disconnectedAt: r["disconnectedAt"] } : {}),
   };
 }
 
@@ -247,6 +250,24 @@ export function withPeer(config: HostConfig, peer: PairedPeer): HostConfig {
       ),
       { ...peer, projectIds },
     ],
+  };
+}
+
+/** 记下（或清掉）「B 的主人断开了这台」。 */
+export function withPeerDisconnected(
+  config: HostConfig,
+  deviceId: string,
+  at: number | undefined,
+): HostConfig {
+  return {
+    ...config,
+    peers: config.peers.map((p) => {
+      if (p.deviceId !== deviceId) {
+        return p;
+      }
+      const { disconnectedAt: _old, ...rest } = p;
+      return at === undefined ? rest : { ...rest, disconnectedAt: at };
+    }),
   };
 }
 

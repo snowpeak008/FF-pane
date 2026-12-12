@@ -1,6 +1,7 @@
 /**
  * 工作台标题栏的「远程」小标（不弹窗、不抢焦点）：
- * - 有别的电脑正在本机的项目里干活时显示「远程 N」，正在跑命令时用提醒色；
+ * - 只要有别的电脑连着本机，就一直显示「「项目」正被 xxx 远程开发」（§4.4），正在跑命令时用提醒色；
+ *   点开看正在跑什么、最近的操作，能断开；
  * - 本机有远程工作区时显示「远程」，点开看本机在别的电脑上做的。
  * 都没有就什么都不显示。
  */
@@ -10,25 +11,31 @@ import { useTranslation } from "react-i18next";
 import { invokeQuery } from "../../ipc/query";
 import { AttentionBadge } from "../workbench/WorkbenchRuntimeBar";
 import { RemoteSessionsDialog } from "./RemoteSessionsDialog";
+import { type ConnectedPeer, connectedPeers } from "./remote-connected";
 
 const POLL_MS = 5000;
 
 export function RemoteSessionsBadge(): ReactElement | null {
   const { t } = useTranslation();
   const [incoming, setIncoming] = useState({ count: 0, busy: false });
+  const [connected, setConnected] = useState<readonly ConnectedPeer[]>([]);
   const [hasWorkspaces, setHasWorkspaces] = useState(false);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     const poll = async (): Promise<void> => {
-      const [sessions, client] = await Promise.all([
+      const [sessions, client, host] = await Promise.all([
         // after 取很大，只要会话列表，不要记录
         invokeQuery("remote:host-sessions", { after: Number.MAX_SAFE_INTEGER }),
         invokeQuery("remote:client-view"),
+        invokeQuery("remote:host-view"),
       ]);
       if (cancelled) {
         return;
+      }
+      if (host.status === "success") {
+        setConnected(connectedPeers(host.data));
       }
       if (sessions.status === "success") {
         setIncoming({
@@ -48,9 +55,21 @@ export function RemoteSessionsBadge(): ReactElement | null {
     };
   }, []);
 
-  if (incoming.count === 0 && !hasWorkspaces) {
+  if (incoming.count === 0 && connected.length === 0 && !hasWorkspaces) {
     return null;
   }
+  const only = connected.length === 1 ? connected[0] : undefined;
+  const label =
+    only !== undefined
+      ? t("remote.session.badgeDeveloped", {
+          project: only.projects.join(t("remote.featureSep")) || "?",
+          device: only.name,
+        })
+      : connected.length > 1
+        ? t("remote.session.badgeDevelopedMany", { count: connected.length })
+        : incoming.count > 0
+          ? t("remote.session.badgeIncoming", { count: incoming.count })
+          : t("remote.session.badge");
   return (
     <>
       <AttentionBadge
@@ -59,14 +78,12 @@ export function RemoteSessionsBadge(): ReactElement | null {
         testId="remote-sessions-badge"
         onClick={() => setOpen(true)}
       >
-        {incoming.count > 0
-          ? t("remote.session.badgeIncoming", { count: incoming.count })
-          : t("remote.session.badge")}
+        {label}
       </AttentionBadge>
       <RemoteSessionsDialog
         open={open}
         onOpenChange={setOpen}
-        initialTab={incoming.count > 0 ? "incoming" : "outgoing"}
+        initialTab={incoming.count > 0 || connected.length > 0 ? "incoming" : "outgoing"}
       />
     </>
   );

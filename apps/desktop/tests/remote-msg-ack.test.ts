@@ -16,11 +16,13 @@ import type { KnownDevice } from "../src/main/remote/client-config";
 import {
   EMPTY_HOST_CONFIG,
   type HostConfig,
+  parseHostConfig,
   withPeer,
+  withPeerDisconnected,
   withPeerFeatures,
   withShare,
 } from "../src/main/remote/host-config";
-import { createHostHandler } from "../src/main/remote/host-handler";
+import { createHostHandler, DISCONNECTED_BY_OWNER } from "../src/main/remote/host-handler";
 import { startHostServer } from "../src/main/remote/host-server";
 import { MSG_KEEP_MS, MSG_LOST_MESSAGE, MsgLedger } from "../src/main/remote/msg-ledger";
 import { PairingCodes } from "../src/main/remote/pairing";
@@ -605,5 +607,95 @@ describe("坏网：每条消息只执行一次", () => {
     expect(host.executed).toEqual(expected(200));
     // 真的走到了「没等到确认 → 按编号查」这条路
     expect(unconfirmed).toBeGreaterThan(5);
+  });
+});
+
+describe("B 的主人断开（§4.4）", () => {
+  it("断开后这台的请求一律回「断开了」，连 hello 也是；只有人点了重新连接的 hello 放行并清掉", async () => {
+    const peerKey = generateEd25519KeyPair();
+    let config: HostConfig = withShare(EMPTY_HOST_CONFIG, {
+      projectId: "p1",
+      maxPermission: "edit-exec",
+      shell: "powershell",
+    });
+    config = withPeer(config, {
+      deviceId: A_ID,
+      name: "A",
+      publicKey: peerKey.publicKey,
+      fingerprint: "f",
+      pairedAt: 1,
+      projectIds: ["p1"],
+    });
+    config = withPeerFeatures(config, A_ID, [...DEFAULT_LOCAL_FEATURES.features]);
+    config = withPeerDisconnected(config, A_ID, 5);
+    // 存盘再读回来还在（B 重启后也算数）
+    expect(parseHostConfig(JSON.stringify(config)).peers[0]?.disconnectedAt).toBe(5);
+    const executed: string[] = [];
+    const handle = createHostHandler({
+      readConfig: async () => config,
+      updatePeerName: async () => {},
+      clearDisconnected: async (deviceId) => {
+        config = withPeerDisconnected(config, deviceId, undefined);
+      },
+      listProjects: async () => [{ id: "p1", name: "后端", rootPath: "C:/b/p1" }],
+      self: () => ({ deviceId: B_ID, name: "B" }),
+      isPaused: () => false,
+      now: () => Date.now(),
+      execute: async (_approved, request) => {
+        if (request.op === "shell.exec") {
+          executed.push(request.command);
+        }
+        return { ok: true, output: "ok" };
+      },
+    });
+    const run = (request: RemoteRequest) =>
+      handle(config.peers[0] as HostConfig["peers"][number], request, "lan");
+    const exec = {
+      op: "shell.exec",
+      projectId: "p1",
+      command: "dir",
+      waitSec: 1,
+      caller: { permission: "edit-exec" },
+    } as const;
+    expect(await run(exec)).toEqual({
+      ok: false,
+      code: "disconnected",
+      error: DISCONNECTED_BY_OWNER,
+    });
+    expect(await run({ op: "hello", name: "A" })).toMatchObject({ code: "disconnected" });
+    expect(executed).toEqual([]);
+    // A 那边的人点了重新连接
+    expect(await run({ op: "hello", name: "A", manualReconnect: true })).toMatchObject({
+      ok: true,
+    });
+    expect(config.peers[0]?.disconnectedAt).toBeUndefined();
+    expect(await run(exec)).toMatchObject({ ok: true });
+    expect(executed).toEqual(["dir"]);
+  });
+
+  it("A 端重发不会把「断开了」当成网不好去重发", async () => {
+    let sends = 0;
+    const result = await sendReliably(
+      {
+        op: "shell.exec",
+        projectId: "p1",
+        command: "dir",
+        waitSec: 1,
+        caller: { permission: "edit-exec" },
+      },
+      {
+        send: async () => {
+          sends += 1;
+          return { ok: false, code: "disconnected", error: DISCONNECTED_BY_OWNER };
+        },
+        reset: () => {},
+        ack: true,
+        makeMsgId: () => "A:p1:1:12345678",
+        delays: [1, 1],
+        sleep: async () => {},
+      },
+    );
+    expect(result).toMatchObject({ code: "disconnected" });
+    expect(sends).toBe(1);
   });
 });

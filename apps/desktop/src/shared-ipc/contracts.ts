@@ -662,6 +662,8 @@ export interface RemotePeerView {
   readonly projectIds: readonly string[];
   readonly online: boolean;
   readonly paused: boolean;
+  /** 本机的主人断开了这台（§4.4），等它那边的人点「重新连接」。 */
+  readonly disconnected: boolean;
   /** 这台电脑缺本机要求的必需功能（设计 §5.10），连不上；没缺就没有。 */
   readonly missingRequired?: readonly string[];
 }
@@ -728,6 +730,8 @@ export interface RemoteDeviceView {
   readonly features?: readonly string[];
   /** 缺必需功能，连不上（唯一会提示的情况）。 */
   readonly missingRequired?: RemoteMissingRequiredView;
+  /** 对方的主人断开了（§4.4）：不自己连回去，要人点「重新连接」。 */
+  readonly peerDisconnected?: boolean;
 }
 
 /** A 端：一个远程工作区（本机项目挂上对方的开放项目）。 */
@@ -2407,6 +2411,11 @@ export interface IpcInvokeContracts {
     response: RemoteClientResult;
   };
   "remote:device-remove": { request: { readonly deviceId: string }; response: RemoteClientResult };
+  /** 对方的主人断开后，这边的人点「重新连接」（§4.4，不用码）。 */
+  "remote:device-reconnect": {
+    request: { readonly deviceId: string };
+    response: RemoteClientResult;
+  };
   "remote:workspace-add": {
     request: {
       readonly projectId: string;
@@ -2799,6 +2808,7 @@ export const INVOKE_CHANNELS = [
   "remote:probe",
   "remote:pair",
   "remote:device-remove",
+  "remote:device-reconnect",
   "remote:workspace-add",
   "remote:workspace-remove",
   "remote:audit-list",

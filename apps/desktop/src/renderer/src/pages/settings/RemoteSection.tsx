@@ -542,7 +542,12 @@ function ThisDevicePanel(): ReactElement {
               >
                 {peer.paused ? t("remote.peers.resume") : t("remote.peers.pause")}
               </Button>
-              {peer.online ? (
+              {peer.disconnected ? (
+                <Badge tone="neutral" data-testid={`remote-peer-${peer.deviceId}-disconnected`}>
+                  {t("remote.peers.disconnectedByMe")}
+                </Badge>
+              ) : null}
+              {peer.online && !peer.disconnected ? (
                 <Button
                   size="sm"
                   variant="ghost"
@@ -1014,6 +1019,30 @@ function MyDevicesPanel(): ReactElement {
             ) : null}
             {device.paused === true ? (
               <Badge tone="warning">{t("remote.devices.paused")}</Badge>
+            ) : null}
+            {device.peerDisconnected === true ? (
+              <>
+                <Badge tone="warning" data-testid={`remote-device-${device.deviceId}-disconnected`}>
+                  {t("remote.devices.peerDisconnected")}
+                </Badge>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid={`remote-device-${device.deviceId}-reconnect`}
+                  onClick={() =>
+                    void act<RemoteClientResult>(
+                      () => invokeQuery("remote:device-reconnect", { deviceId: device.deviceId }),
+                      t("remote.saveFailed"),
+                    ).then((result) => {
+                      if (result !== undefined) {
+                        setView(result.client);
+                      }
+                    })
+                  }
+                >
+                  {t("remote.devices.reconnect")}
+                </Button>
+              </>
             ) : null}
             <Button
               size="sm"
