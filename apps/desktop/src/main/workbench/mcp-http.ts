@@ -104,6 +104,11 @@ export interface WorkbenchMcpHttpServerOptions {
   readonly name: string;
   readonly version: string;
   readonly tools: readonly McpToolDefinition[];
+  /**
+   * 按窗口给的工具清单（tools/list 时用）。没给、或出错时用 tools。
+   * 只管列出哪些，不拦调用：没列出的工具被调用时照旧交给 execute。
+   */
+  readonly toolsFor?: (windowId: string) => Promise<readonly McpToolDefinition[]>;
   /** 已经认出是哪个窗口；工具名和参数原样交给控制通道那段分发代码。 */
   readonly execute: (
     windowId: string,
@@ -170,10 +175,22 @@ export function createWorkbenchMcpHttpServer(
   };
   let port = 0;
 
-  const protocolFor = (windowId: string) => ({
+  const toolsOf = async (windowId: string): Promise<readonly McpToolDefinition[]> => {
+    if (options.toolsFor === undefined) {
+      return options.tools;
+    }
+    try {
+      return await options.toolsFor(windowId);
+    } catch {
+      log("toolsFor failed");
+      return options.tools;
+    }
+  };
+
+  const protocolFor = (windowId: string, tools: readonly McpToolDefinition[] = options.tools) => ({
     name: options.name,
     version: options.version,
-    tools: options.tools,
+    tools,
     execute: (name: string, args: Readonly<Record<string, unknown>>) =>
       options.execute(windowId, name, args),
   });
@@ -252,9 +269,12 @@ export function createWorkbenchMcpHttpServer(
       await streamCall(res, single, windowId);
       return;
     }
+    const tools = requests.some((message) => message.method === "tools/list")
+      ? await toolsOf(windowId)
+      : options.tools;
     const responses: JsonRpcResponse[] = [];
     for (const message of messages) {
-      const response = await handleMcpMessage(message, protocolFor(windowId));
+      const response = await handleMcpMessage(message, protocolFor(windowId, tools));
       if (response !== null) {
         responses.push(response);
       }

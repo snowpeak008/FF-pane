@@ -801,3 +801,35 @@ export const WORKBENCH_MCP_TOOLS: readonly McpToolDefinition[] = TOOL_DEFINITION
     ? { ...tool, annotations: { readOnlyHint: true } }
     : tool,
 );
+
+/** 只在项目挂了远程工作区时才用得上的工具。 */
+const REMOTE_ONLY_TOOL_NAMES: readonly WorkbenchMcpToolName[] = [
+  "ffpane_remote",
+  "ffpane_remote_view",
+];
+
+/** 这个窗口用得上哪些按情况才给的工具。和角色说明里加不加对应那一段同一个判断。 */
+export interface WorkbenchToolVisibility {
+  /** 项目挂了远程工作区。 */
+  readonly remote: boolean;
+  /** 可改可跑档，且项目卡片登记了沙盒外能跑的程序。 */
+  readonly runOutside: boolean;
+}
+
+/**
+ * 按窗口挑工具（2026-12-12 省 token）：工具说明每次请求都要发给模型，
+ * 用不上的不列，免得每个窗口每次都多带一千来个 token。调用照旧由工具自己按档和配置判断。
+ */
+export function workbenchToolsFor(
+  visibility: WorkbenchToolVisibility,
+): readonly McpToolDefinition[] {
+  return WORKBENCH_MCP_TOOLS.filter((tool) => {
+    if ((REMOTE_ONLY_TOOL_NAMES as readonly string[]).includes(tool.name)) {
+      return visibility.remote;
+    }
+    if (tool.name === "ffpane_run_outside") {
+      return visibility.runOutside;
+    }
+    return true;
+  });
+}

@@ -51,7 +51,11 @@ import {
   WORKBENCH_MCP_SERVER_VERSION,
   workbenchToolCallTimeoutMs,
 } from "../../mcp/workbench-server";
-import { WORKBENCH_MCP_SERVER_NAME, WORKBENCH_MCP_TOOLS } from "../../mcp/workbench-tools";
+import {
+  WORKBENCH_MCP_SERVER_NAME,
+  WORKBENCH_MCP_TOOLS,
+  workbenchToolsFor,
+} from "../../mcp/workbench-tools";
 import { pendingReviewCount } from "../../shared/workbench/canvas-review";
 import type { InvokeHandlers } from "../../shared-ipc/server";
 import { publishEvent } from "../../shared-ipc/server";
@@ -1447,6 +1451,25 @@ export async function createWorkbenchCliLayer(
       name: WORKBENCH_MCP_SERVER_NAME,
       version: WORKBENCH_MCP_SERVER_VERSION,
       tools: WORKBENCH_MCP_TOOLS,
+      // 用不上的工具不列（远程、沙盒外程序），和角色说明里加不加那一段同一个判断。
+      toolsFor: async (windowId) => {
+        const view = await toolDeps().describe(windowId);
+        if (view === undefined) {
+          return WORKBENCH_MCP_TOOLS;
+        }
+        let remote = false;
+        if (options.remote !== undefined) {
+          try {
+            remote = (await options.remote.workspaces(view.projectId)).length > 0;
+          } catch {
+            remote = false;
+          }
+        }
+        const runOutside =
+          view.permission === "edit-exec" &&
+          (await outsideProgramsOf(view.projectId)).programs.length > 0;
+        return workbenchToolsFor({ remote, runOutside });
+      },
       execute: async (windowId, name, args) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<McpToolResult>((resolve) => {

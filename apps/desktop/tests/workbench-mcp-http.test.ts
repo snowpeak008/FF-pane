@@ -34,7 +34,7 @@ import {
 import type { LaunchCliRoute } from "../src/main/workbench/resolve-config";
 import type { McpToolResult } from "../src/mcp/protocol";
 import { workbenchToolCallTimeoutMs } from "../src/mcp/workbench-server";
-import { WORKBENCH_MCP_TOOLS } from "../src/mcp/workbench-tools";
+import { WORKBENCH_MCP_TOOLS, workbenchToolsFor } from "../src/mcp/workbench-tools";
 
 describe("screenMcpHttpRequest", () => {
   const resolve = (token: string): string | null => (token === "good" ? "win-1" : null);
@@ -345,6 +345,75 @@ describe("HTTP 服务", () => {
       body: "{oops",
     });
     expect(response.status).toBe(400);
+  });
+});
+
+describe("按窗口给工具（省 token）", () => {
+  const names = (tools: readonly { name: string }[]) => tools.map((tool) => tool.name);
+
+  it("没远程工作区不给两个远程工具；不是可改可跑或没登记程序不给沙盒外工具", () => {
+    const none = names(workbenchToolsFor({ remote: false, runOutside: false }));
+    expect(none).not.toContain("ffpane_remote");
+    expect(none).not.toContain("ffpane_remote_view");
+    expect(none).not.toContain("ffpane_run_outside");
+    expect(none).toContain("ffpane_report");
+    expect(none).toHaveLength(WORKBENCH_MCP_TOOLS.length - 3);
+    expect(names(workbenchToolsFor({ remote: true, runOutside: false }))).toEqual(
+      names(WORKBENCH_MCP_TOOLS).filter((name) => name !== "ffpane_run_outside"),
+    );
+    expect(names(workbenchToolsFor({ remote: true, runOutside: true }))).toEqual(
+      names(WORKBENCH_MCP_TOOLS),
+    );
+  });
+
+  it("tools/list 按令牌认出的窗口给清单；出错时给全部；调用不受清单限制", async () => {
+    const tokens = createWindowTokenRegistry();
+    const plain = tokens.issue("win-plain");
+    const remote = tokens.issue("win-remote");
+    const broken = tokens.issue("win-broken");
+    const server = await createWorkbenchMcpHttpServer({
+      tokens,
+      name: "ffpane-workbench",
+      version: "1.0.0",
+      tools: WORKBENCH_MCP_TOOLS,
+      toolsFor: async (windowId) => {
+        if (windowId === "win-broken") {
+          throw new Error("boom");
+        }
+        return workbenchToolsFor({ remote: windowId === "win-remote", runOutside: false });
+      },
+      execute: async (_windowId, name): Promise<McpToolResult> => ({ text: `ran ${name}` }),
+    });
+    const post = async (token: string, body: unknown) =>
+      (await (
+        await fetch(server.url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(body),
+        })
+      ).json()) as { result: { tools?: { name: string }[]; content?: { text: string }[] } };
+    const list = async (token: string) =>
+      names(
+        (await post(token, { jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools ?? [],
+      );
+    try {
+      expect(await list(plain)).not.toContain("ffpane_remote");
+      expect(await list(remote)).toContain("ffpane_remote");
+      expect(await list(broken)).toEqual(names(WORKBENCH_MCP_TOOLS));
+      const call = await post(plain, {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "ffpane_remote", arguments: {} },
+      });
+      expect(call.result.content?.[0]?.text).toBe("ran ffpane_remote");
+    } finally {
+      await server.close();
+    }
   });
 });
 
