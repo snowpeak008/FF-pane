@@ -28,6 +28,12 @@ export interface TaskBoardItem {
   readonly progress?: string;
   /** 子任务属于哪条。 */
   readonly parentId?: string;
+  /** 管理者在这个任务里允许的做法、文件类型、下载（§9.3）。 */
+  readonly allow?: {
+    readonly recipes?: readonly string[];
+    readonly fileTypes?: readonly string[];
+    readonly downloads?: string;
+  };
 }
 
 export type TaskBoardGroupKey = "doing" | "review" | "todo" | "stuck" | "done";

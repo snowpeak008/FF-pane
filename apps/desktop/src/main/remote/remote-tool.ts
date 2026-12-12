@@ -86,6 +86,21 @@ export interface RemoteToolDeps {
   ) => Promise<RemoteResponse>;
   readonly audit?: AuditLogger;
   readonly now: () => number;
+  /** 这个窗口现在的任务和管理者在里面允许的事（§9.3）；没接上当作没有任务。 */
+  readonly taskOf?: (
+    projectId: string,
+    windowId: string,
+  ) => Promise<
+    | {
+        readonly id: string;
+        readonly title: string;
+        readonly allow?: {
+          readonly recipes?: readonly string[];
+          readonly fileTypes?: readonly string[];
+        };
+      }
+    | undefined
+  >;
   /** 传文件（§8）：后台传，马上回编号。 */
   readonly transfers?: {
     readonly start: (input: {
@@ -93,6 +108,7 @@ export interface RemoteToolDeps {
       readonly direction: "push" | "pull";
       readonly path: string;
       readonly caller: RemoteCaller;
+      readonly allowTypes?: readonly string[];
     }) => Promise<TransferRecord>;
     readonly list: (projectId: string) => Promise<readonly (TransferRecord & { rate?: number })[]>;
     readonly place: (
@@ -346,7 +362,7 @@ async function runRemoteTool(
     action === "recipes" ||
     action === "recipe_status"
   ) {
-    return runRecipeAction(action, args, caller, workspace, (request, timeoutMs) =>
+    return runRecipeAction(action, args, caller, workspace, deps, (request, timeoutMs) =>
       send(request, timeoutMs),
     );
   }
@@ -554,6 +570,7 @@ async function runRecipeAction(
   args: Record<string, unknown>,
   caller: RemoteToolCaller,
   workspace: RemoteWorkspaceInfo,
+  deps: RemoteToolDeps,
   send: (request: RemoteRequest, timeoutMs: number) => Promise<RemoteResponse>,
 ): Promise<RemoteToolResult> {
   const projectId = workspace.remoteProjectId;
@@ -683,6 +700,18 @@ async function runRecipeAction(
   if (name === "") {
     return fail("recipe 要带 recipe（做法的名字，用 ffpane_remote_view 的 recipes 看有哪些）");
   }
+  // §9.3：执行者只能用自己当前任务里管理者允许的做法；不问人、不弹窗，直接拒并让它汇报
+  const task = await deps.taskOf?.(caller.projectId, caller.id);
+  const allowed = (task?.allow?.recipes ?? []).map((r) => r.trim().toLowerCase());
+  if (!allowed.includes(name.toLowerCase())) {
+    return fail(
+      task === undefined
+        ? `你现在没有派给你的任务：按做法跑程序要管理者在任务里允许（ffpane_tasks 的 allow）。不要换着法子绕过，汇报给管理者。`
+        : `你的任务「${task.title}」（${task.id}）没有允许做法「${name}」${
+            allowed.length > 0 ? `（允许的：${task.allow?.recipes?.join("、")}）` : ""
+          }。要的话汇报给管理者，请它在任务里允许；不要换着法子绕过。`,
+    );
+  }
   const raw = args["params"];
   const params: Record<string, string> = {};
   if (raw !== undefined) {
@@ -804,11 +833,14 @@ async function runTransferAction(
     );
   }
   try {
+    // §9.3：可执行文件只有当前任务里允许的类型能传
+    const allowTypes = (await deps.taskOf?.(caller.projectId, caller.id))?.allow?.fileTypes;
     const record = await transfers.start({
       workspaceId: workspace.id,
       direction: action === "send" ? "push" : "pull",
       path,
       caller: remoteCaller,
+      ...(allowTypes !== undefined && allowTypes.length > 0 ? { allowTypes } : {}),
     });
     audit(action === "send" ? "transfer.begin" : "transfer.pull", `${record.id} ${path}`, true);
     return {
@@ -841,7 +873,8 @@ export function remoteRoleNote(list: readonly RemoteWorkspaceInfo[]): string | u
     "- 在对方那里能做什么，取你窗口的档和对方给这个项目的上限里低的那个。被拒、对方暂停了，照结果里说的办，不要换着法子绕过。",
     "- 对方的主人可能手动操作过（结果里的【对方的提示】会写），动手前先看一眼现状。",
     "- 管理者派活时在任务里写明在哪个工作区做；汇报时写明在哪个工作区改了什么。",
-    `- 必须出沙盒的事（比如跑 Unity）只能用对方登记的「做法」：${REMOTE_VIEW_TOOL_NAME} 的 recipes 看有哪些，${REMOTE_TOOL_NAME} 的 recipe 跑（只能填登记过的参数），recipe_status 查。不要用 shell 自己去跑这些程序。碰了保护的目录会被停，停了就汇报，不要再跑。`,
+    `- 管理者：派要出沙盒的活（跑 Unity 这类）或要传可执行文件时，先用 ${REMOTE_VIEW_TOOL_NAME} 的 recipes 看清每个做法的风险（占哪把锁、最长多久、要多少内存、保护哪些目录），再用 ffpane_tasks 的 allow 在那条任务里写明允许哪些做法、哪些文件类型；执行者只能用自己当前任务里允许的。`,
+    `- 必须出沙盒的事（比如跑 Unity）只能用对方登记的「做法」：${REMOTE_VIEW_TOOL_NAME} 的 recipes 看有哪些，${REMOTE_TOOL_NAME} 的 recipe 跑（只能填登记过的参数），recipe_status 查。不要用 shell 自己去跑这些程序。只能用你当前任务里管理者允许的做法，没允许的会被拒，要用就汇报给管理者。碰了保护的目录会被停，停了就汇报，不要再跑。`,
     `- 大文件、二进制文件、整个目录用传文件：${REMOTE_TOOL_NAME} 的 send（本机 → 对方）、fetch（对方 → 本机），后台传、马上回编号；先进收件区，用 ${REMOTE_VIEW_TOOL_NAME} 的 transfers 查，到了再用 place 放进项目。要对方的主人开了「传文件」才能传；可执行文件（.exe、.dll、.bat、.ps1、.sh 这类）不收。`,
   ].join("\n");
 }

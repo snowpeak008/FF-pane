@@ -2041,7 +2041,8 @@
         "failed": "failed",
         "progress": "progress"
       },
-      "notePendingHint": "\"Waiting to be delivered\": {{device}} picks it up on its next sync and hands it to that project's manager; that project needs a manager window open on that computer."
+      "notePendingHint": "\"Waiting to be delivered\": {{device}} picks it up on its next sync and hands it to that project's manager; that project needs a manager window open on that computer.",
+      "allow": "Allowed by the manager: {{what}}"
     },
     "transfer": {
       "tab": "Transfers",

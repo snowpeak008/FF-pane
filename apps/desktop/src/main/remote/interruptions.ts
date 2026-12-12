@@ -18,11 +18,22 @@ export const INTERRUPT_CHOICES = ["重跑", "先放着", "取消这个任务"] a
 
 /** 工作台那边给的（查任务、记中断、告诉管理者、请用户决定），远程这边不直接碰工作台。 */
 export interface InterruptBridge {
+  /** 这个窗口现在的任务；allow 是管理者在任务里允许的事（七-2 §9.3）。 */
   readonly taskOfWindow: (input: {
     readonly projectId: string;
     readonly windowId: string;
   }) => Promise<
-    { readonly id: string; readonly title: string; readonly status: string } | undefined
+    | {
+        readonly id: string;
+        readonly title: string;
+        readonly status: string;
+        readonly allow?: {
+          readonly recipes?: readonly string[];
+          readonly fileTypes?: readonly string[];
+          readonly downloads?: string;
+        };
+      }
+    | undefined
   >;
   readonly markTaskInterrupted: (input: {
     readonly projectId: string;

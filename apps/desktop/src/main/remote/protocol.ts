@@ -392,6 +392,8 @@ export type RemoteRequest =
       readonly transferId: string;
       readonly files: readonly TransferFileWire[];
       readonly caller: RemoteCaller;
+      /** A 的管理者在任务里允许传的可执行文件类型（§9.3）。 */
+      readonly allowTypes?: readonly string[];
     }
   | {
       /** 传文件 A→B：一块。位置要正好接上；位置对不上 B 回现在收到哪了。 */
@@ -995,7 +997,24 @@ function parseTransfer(
       if (files === undefined) {
         return { ok: false, error: `文件清单不对（1 到 ${TRANSFER_FILES_MAX} 个文件）` };
       }
-      return { ok: true, request: { op, projectId, transferId, files, caller } };
+      const allow = Array.isArray(raw["allowTypes"])
+        ? raw["allowTypes"]
+            .filter(
+              (ext): ext is string => typeof ext === "string" && /^\.[a-z0-9]{1,10}$/.test(ext),
+            )
+            .slice(0, 20)
+        : [];
+      return {
+        ok: true,
+        request: {
+          op,
+          projectId,
+          transferId,
+          files,
+          caller,
+          ...(allow.length > 0 ? { allowTypes: allow } : {}),
+        },
+      };
     }
     case "transfer.chunk": {
       const fileIndex = raw["fileIndex"];

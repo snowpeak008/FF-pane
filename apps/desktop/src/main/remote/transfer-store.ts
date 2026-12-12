@@ -60,6 +60,12 @@ const EXECUTABLE_EXT = new Set([
   ".jar",
 ]);
 
+export function extensionOf(name: string): string {
+  const lower = name.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  return dot >= 0 ? lower.slice(dot) : "";
+}
+
 export function isExecutableName(name: string): boolean {
   const lower = name.toLowerCase();
   const dot = lower.lastIndexOf(".");
@@ -215,7 +221,8 @@ export function checkIncoming(
   limits: {
     readonly fileMax: number;
     readonly dailyRemaining: number;
-    readonly allowExecutables: boolean;
+    /** 管理者在任务里允许传的可执行文件类型（扩展名，带点，小写，§9.3）。 */
+    readonly allowedTypes: readonly string[];
   },
 ): TransferCheck {
   if (files.length === 0 || files.length > TRANSFER_MAX_FILES) {
@@ -239,7 +246,7 @@ export function checkIncoming(
         error: `${file.path} 超过单个文件上限（${Math.round(limits.fileMax / 1024 / 1024)} MB）`,
       };
     }
-    if (!limits.allowExecutables && isExecutableName(clean)) {
+    if (isExecutableName(clean) && !limits.allowedTypes.includes(extensionOf(clean))) {
       return {
         ok: false,
         reason: "executable",

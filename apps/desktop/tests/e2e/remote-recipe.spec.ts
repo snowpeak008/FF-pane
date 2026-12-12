@@ -111,7 +111,8 @@ test("做法：B 从模板登记、A 的 AI 只能按登记的做法跑、拿到
       ].join("\n"),
     );
     const bProject = await createProject(hostApp, bDir, "B Server");
-    const aProject = await createProject(clientApp, e2eTempDir("ffpane-e2e-recipe-a-"), "A Game");
+    const aDir = e2eTempDir("ffpane-e2e-recipe-a-");
+    const aProject = await createProject(clientApp, aDir, "A Game");
 
     await invoke(b, "remote:set-port", { port: sshPort });
     await invoke(b, "remote:set-enabled", { enabled: true });
@@ -203,6 +204,34 @@ test("做法：B 从模板登记、A 的 AI 只能按登记的做法跑、拿到
     const win = a.getByTestId("workbench-window").first();
     await expect(win).toBeVisible();
     const windowId = (await win.getAttribute("data-window-id")) ?? "";
+    // §9.3：没有任务时跑不了
+    await expect
+      .poll(async () => readReplayForWindow(a, windowId), { timeout: 90_000 })
+      .toContain("FFPANE_RECIPE_NOTASK=");
+    expect(await readReplayForWindow(a, windowId)).toContain("FFPANE_RECIPE_NOTASK=denied");
+    // 管理者把任务派给这个窗口、在任务里允许了「E2E Tests」（直接写账本，和管理者用 ffpane_tasks 的结果一样）
+    mkdirSync(join(aDir, ".ffpane", "tasks"), { recursive: true });
+    const now = Date.now();
+    writeFileSync(
+      join(aDir, ".ffpane", "tasks", "active.json"),
+      JSON.stringify({
+        tasks: [
+          {
+            id: "t-sea",
+            title: "Run the sea tests",
+            detail: "",
+            acceptance: "tests pass",
+            status: "doing",
+            createdAt: now,
+            updatedAt: now,
+            createdBy: { windowId: "m1", title: "Manager", role: "manager" },
+            assignee: { windowId, title: "Worker", role: "worker" },
+            allow: { recipes: ["E2E Tests"] },
+            events: [],
+          },
+        ],
+      }),
+    );
     await expect
       .poll(async () => readReplayForWindow(a, windowId), { timeout: 120_000 })
       .toContain("FFPANE_RECIPE_DONE=1");

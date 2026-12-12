@@ -82,12 +82,13 @@ describe("收件区", () => {
 
   it("收之前查：可执行文件默认不收、单个太大、今天不够、路径重复", () => {
     const file = (path: string, size = 1) => ({ path, size, sha256: "a".repeat(64) });
-    const limits = { fileMax: 100, dailyRemaining: 150, allowExecutables: false };
+    const limits = { fileMax: 100, dailyRemaining: 150, allowedTypes: [] as string[] };
     expect(checkIncoming([file("x.bin")], limits).ok).toBe(true);
     for (const exe of ["run.exe", "a/b.DLL", "go.bat", "x.ps1", "y.sh", "z.msi", "w.cmd"]) {
       expect(checkIncoming([file(exe)], limits)).toMatchObject({ ok: false, reason: "executable" });
     }
-    expect(checkIncoming([file("run.exe")], { ...limits, allowExecutables: true }).ok).toBe(true);
+    expect(checkIncoming([file("run.exe")], { ...limits, allowedTypes: [".exe"] }).ok).toBe(true);
+    expect(checkIncoming([file("run.bat")], { ...limits, allowedTypes: [".exe"] }).ok).toBe(false);
     expect(checkIncoming([file("big", 101)], limits)).toMatchObject({ reason: "too-large" });
     expect(checkIncoming([file("a", 100), file("b", 51)], limits)).toMatchObject({
       reason: "quota",
@@ -392,6 +393,42 @@ describe("A 端后台传", () => {
     await expect(start("tools")).rejects.toThrow("可执行文件");
     await expect(start("../x")).rejects.toThrow("本项目里");
     await expect(start(".")).rejects.toThrow("整个项目");
+  });
+
+  it("管理者在任务里允许了的可执行文件类型：两边都收（只进收件区）；没允许的类型还是拒", async () => {
+    const aRoot = tempDir();
+    const bRoot = tempDir();
+    mkdirSync(join(aRoot, "plugins"));
+    writeFileSync(join(aRoot, "plugins", "native.dll"), "MZ fake dll");
+    writeFileSync(join(aRoot, "plugins", "readme.txt"), "x");
+    const runner = new TransferRunner({
+      file: join(tempDir(), "transfers.json"),
+      request: fakeLink(bRoot).request,
+      projectRoot: async () => aRoot,
+      deviceName: async () => "B",
+      now: () => Date.now(),
+    });
+    closers.push(() => runner.close());
+    const start = (allowTypes: string[]) =>
+      runner.start({
+        direction: "push",
+        workspaceId: "w1",
+        deviceId: "bbbb-2222",
+        projectId: "ap",
+        remoteProjectId: "bp",
+        path: "plugins",
+        caller: { permission: "edit" },
+        allowTypes,
+      });
+    await expect(start([".exe"])).rejects.toThrow("可执行文件");
+    const record = await start([".dll"]);
+    await until(
+      () => runner.find(record.id),
+      (r) => r?.status === "arrived",
+    );
+    expect(
+      readFileSync(join(inboxDir(bRoot, record.id), "files", "plugins", "native.dll"), "utf8"),
+    ).toBe("MZ fake dll");
   });
 });
 

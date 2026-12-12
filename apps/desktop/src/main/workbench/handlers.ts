@@ -227,7 +227,7 @@ import {
   createSupervisorHandleWatch,
 } from "./supervisor-handle-watch";
 import { createTaskBoardWatcher, readTaskBoard } from "./task-board";
-import { applyTransition } from "./task-ledger";
+import { applyTransition, type TaskAllow } from "./task-ledger";
 import { readOpenLedger, updateLedger } from "./task-ledger-store";
 import { ledgerListForManager, returnTasksOfClosedWindow } from "./task-tools";
 import { createTeamDigest, digestRelativePath } from "./team-digest";
@@ -312,7 +312,13 @@ export interface WorkbenchCliLayer {
       readonly projectId: string;
       readonly windowId: string;
     }) => Promise<
-      { readonly id: string; readonly title: string; readonly status: string } | undefined
+      | {
+          readonly id: string;
+          readonly title: string;
+          readonly status: string;
+          readonly allow?: TaskAllow;
+        }
+      | undefined
     >;
     readonly markTaskInterrupted: (input: {
       readonly projectId: string;
@@ -3510,7 +3516,12 @@ export async function createWorkbenchCliLayer(
         mine.find((t) => t.status === "blocked");
       return task === undefined
         ? undefined
-        : { id: task.id, title: task.title, status: task.status };
+        : {
+            id: task.id,
+            title: task.title,
+            status: task.status,
+            ...(task.allow !== undefined ? { allow: task.allow } : {}),
+          };
     },
     markTaskInterrupted: async ({ projectId, taskId, note }) => {
       await updateLedger(await projectRootOf(projectId), (open) => ({

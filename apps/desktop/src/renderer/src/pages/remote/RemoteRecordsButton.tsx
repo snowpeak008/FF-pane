@@ -185,6 +185,22 @@ export function RemoteRecordsButton({
                                   {item.progress !== undefined ? (
                                     <p className="line-clamp-2 text-fg-muted">{item.progress}</p>
                                   ) : null}
+                                  {item.allow !== undefined ? (
+                                    <p
+                                      className="text-warning-text"
+                                      data-testid="remote-records-task-allow"
+                                    >
+                                      {t("remote.records.allow", {
+                                        what: [
+                                          ...(item.allow.recipes ?? []),
+                                          ...(item.allow.fileTypes ?? []),
+                                          ...(item.allow.downloads !== undefined
+                                            ? [item.allow.downloads]
+                                            : []),
+                                        ].join(t("remote.featureSep")),
+                                      })}
+                                    </p>
+                                  ) : null}
                                 </li>
                               ))}
                             </ul>

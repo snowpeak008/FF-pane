@@ -27,6 +27,8 @@ import {
   REMOTE_TOOL_NAME,
   REMOTE_VIEW_TOOL_NAME,
 } from "../src/main/remote/remote-tool";
+import { readOpenLedger } from "../src/main/workbench/task-ledger-store";
+import { executeTasksTool, type TaskToolDeps } from "../src/main/workbench/task-tools";
 
 const dirs: string[] = [];
 const closers: (() => Promise<void> | void)[] = [];
@@ -138,6 +140,60 @@ describe("做法的规则", () => {
     expect(loose).toMatchObject({ ok: true });
     expect(loose.ok && loose.args.at(-1)).toBe("a & b; c");
     expect(findRecipe([r], "unity 跑 editmode 测试")?.id).toBe("r-test-1");
+  });
+});
+
+describe("管理者在任务里允许（§9.3）", () => {
+  it("只有现任管理者能写；每次给完整的一份，给空的就收回；记一笔；扩展名整理成带点小写", async () => {
+    const root = tempDir();
+    const deps: TaskToolDeps = {
+      now: () => 1000,
+      isManagerGranted: () => true,
+      describe: async () => undefined,
+    };
+    const manager = { id: "m1", title: "管理者", role: "manager", projectRoot: root };
+    const worker = { id: "w1", title: "执行者 1", role: "worker", projectRoot: root };
+    const added = await executeTasksTool(
+      manager,
+      { action: "add", title: "跑海面测试", acceptance: "测试全过", force: true },
+      deps,
+    );
+    const id = (JSON.parse(added.text) as { created: string }).created;
+    const denied = await executeTasksTool(
+      worker,
+      { action: "allow", taskId: id, recipes: ["Unity 跑 EditMode 测试"] },
+      deps,
+    );
+    expect(denied.isError).toBe(true);
+    const allowed = await executeTasksTool(
+      manager,
+      {
+        action: "allow",
+        taskId: id,
+        recipes: ["Unity 跑 EditMode 测试"],
+        fileTypes: ["DLL", ".exe"],
+        downloads: "Unity 的测试包",
+      },
+      deps,
+    );
+    expect(allowed.isError).toBeUndefined();
+    let task = (await readOpenLedger(root)).tasks.find((t) => t.id === id);
+    expect(task?.allow).toEqual({
+      recipes: ["Unity 跑 EditMode 测试"],
+      fileTypes: [".dll", ".exe"],
+      downloads: "Unity 的测试包",
+    });
+    expect(task?.events.at(-1)?.note).toContain("允许：做法 Unity 跑 EditMode 测试");
+    const bad = await executeTasksTool(
+      manager,
+      { action: "allow", taskId: id, fileTypes: ["../x"] },
+      deps,
+    );
+    expect(bad.isError).toBe(true);
+    await executeTasksTool(manager, { action: "allow", taskId: id }, deps);
+    task = (await readOpenLedger(root)).tasks.find((t) => t.id === id);
+    expect(task?.allow).toBeUndefined();
+    expect(task?.events.at(-1)?.note).toBe("收回了允许的事");
   });
 });
 
@@ -379,6 +435,22 @@ describe("真的走一遍：A 的执行者按 B 登记的做法跑程序", () =>
     });
     await a.start();
     closers.push(() => a.close());
+    // 工作台那边是假的：执行者 1 的当前任务，管理者在里面允许了哪些做法（§9.3）
+    let allow: { recipes?: string[] } | undefined;
+    a.setInterruptBridge({
+      taskOfWindow: async ({ windowId }) =>
+        windowId === "w-exec"
+          ? {
+              id: "t-sea",
+              title: "跑海面测试",
+              status: "doing",
+              ...(allow !== undefined ? { allow } : {}),
+            }
+          : undefined,
+      markTaskInterrupted: async () => {},
+      notifyManager: async () => true,
+      requestDecision: async () => undefined,
+    });
     const probed = await a.probe("127.0.0.1", port);
     const device = await a.pair({
       host: "127.0.0.1",
@@ -408,6 +480,21 @@ describe("真的走一遍：A 的执行者按 B 登记的做法跑程序", () =>
     // 程序路径、固定参数不给 AI 看
     expect(listed.text).not.toContain("fake-unity");
 
+    // §9.3：任务里没允许，不能跑，让它汇报
+    const notAllowed = await tool(REMOTE_TOOL_NAME, {
+      action: "recipe",
+      recipe: "Unity 跑 EditMode 测试",
+    });
+    expect(notAllowed.isError).toBe(true);
+    expect(notAllowed.text).toContain("没有允许做法");
+    expect(notAllowed.text).toContain("汇报给管理者");
+    const noTask = await tool(
+      REMOTE_TOOL_NAME,
+      { action: "recipe", recipe: "Unity 跑 EditMode 测试" },
+      { ...exec, id: "w-other" },
+    );
+    expect(noTask.text).toContain("没有派给你的任务");
+    allow = { recipes: ["Unity 跑 EditMode 测试", "碰存档", "随便跑个程序"] };
     const missing = await tool(REMOTE_TOOL_NAME, { action: "recipe", recipe: "随便跑个程序" });
     expect(missing.isError).toBe(true);
     expect(missing.text).toContain("没登记");
@@ -421,7 +508,7 @@ describe("真的走一遍：A 的执行者按 B 登记的做法跑程序", () =>
 
     const ran = await tool(REMOTE_TOOL_NAME, {
       action: "recipe",
-      recipe: "unity 跑 editmode 测试",
+      recipe: "Unity 跑 EditMode 测试",
       params: { testFilter: "Sea.Tests" },
       waitSec: 20,
     });

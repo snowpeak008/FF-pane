@@ -1922,6 +1922,8 @@ export class RemoteService {
         },
         ack: async (id, windowId) => (await this.interruptions.ack(id, windowId)) !== undefined,
       },
+      taskOf: async (projectId, windowId) =>
+        this.interruptBridge?.taskOfWindow({ projectId, windowId }).catch(() => undefined),
       transfers: {
         start: (input) => this.startTransfer(input),
         list: async (projectId) =>
@@ -1963,6 +1965,7 @@ export class RemoteService {
     readonly direction: "push" | "pull";
     readonly path: string;
     readonly caller: RemoteCaller;
+    readonly allowTypes?: readonly string[];
   }): Promise<TransferRecord> {
     const target = await this.workspaceTarget(input.workspaceId);
     // 开关在 B 那边随时会改：先打个招呼拿到现在的样子，关着就马上告诉 AI，不登记一条注定失败的
@@ -1985,6 +1988,7 @@ export class RemoteService {
       remoteProjectId: target.remoteProjectId,
       path: input.path,
       caller: input.caller,
+      ...(input.allowTypes !== undefined ? { allowTypes: input.allowTypes } : {}),
     });
   }
 

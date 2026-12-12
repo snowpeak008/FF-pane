@@ -74,7 +74,22 @@ export interface LedgerTask {
   readonly lease?: TaskLease;
   /** 外链最近一次按固定格式的回报（不可信输入，只供检查和判定参考）。 */
   readonly linkReport?: LinkReport;
+  /** 管理者允许的做法、文件类型、下载（§9.3）。 */
+  readonly allow?: TaskAllow;
   readonly events: readonly TaskEvent[];
+}
+
+/**
+ * 管理者在任务里允许的、出沙盒或有风险的事（七-2 第 3 步，docs/远程多平台与联机方式计划.md §9.3）。
+ * 执行者只能用自己当前任务里允许的；没允许的工具直接拒，让它汇报。
+ */
+export interface TaskAllow {
+  /** 允许用的做法（B 的主人登记的名字）。 */
+  readonly recipes?: readonly string[];
+  /** 允许传的可执行文件类型（扩展名，带点，小写），比如 .dll。 */
+  readonly fileTypes?: readonly string[];
+  /** 允许下载什么（写给执行者和 B 的主人看的说明，平台不拦）。 */
+  readonly downloads?: string;
 }
 
 export interface TaskLease {

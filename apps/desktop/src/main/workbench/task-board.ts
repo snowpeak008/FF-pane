@@ -30,6 +30,7 @@ export function toItem(task: LedgerTask): TaskBoardItem {
       ? { progress: task.progress }
       : {}),
     ...(task.parentId !== undefined ? { parentId: task.parentId } : {}),
+    ...(task.allow !== undefined ? { allow: task.allow } : {}),
   };
 }
 

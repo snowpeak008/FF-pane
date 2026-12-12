@@ -179,7 +179,8 @@ export function createTransferHost(deps: TransferHostDeps) {
           const check = checkIncoming(request.files, {
             fileMax: limits.fileMax,
             dailyRemaining: await deps.quota.remaining(approved.peer.deviceId, limits.dailyMax),
-            allowExecutables: false,
+            // A 的管理者在任务里允许的类型（§9.3）：只进收件区，不会自动运行
+            allowedTypes: request.allowTypes ?? [],
           });
           if (!check.ok) {
             audit(false, { error: check.error });

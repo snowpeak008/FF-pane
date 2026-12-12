@@ -270,16 +270,28 @@ async function main() {
     process.stdout.write(
       `FFPANE_RECIPE_LIST=${listed.text.includes("testFilter") ? "ok" : "bad"}\n`,
     );
+    // §9.3：还没有任务、任务里没允许，跑不了；测试那边给这个窗口派一条允许了的任务以后再跑
+    const blocked = await tool("ffpane_remote", { action: "recipe", recipe: "E2E Tests" });
+    process.stdout.write(
+      `FFPANE_RECIPE_NOTASK=${blocked.isError && blocked.text.includes("任务") ? "denied" : `bad:${blocked.text.slice(0, 200)}`}\n`,
+    );
+    let ran;
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      ran = await tool("ffpane_remote", {
+        action: "recipe",
+        recipe: "E2E Tests",
+        params: { testFilter: "Sea.Tests" },
+        waitSec: 60,
+      });
+      if (!ran.isError || !ran.text.includes("任务")) {
+        break;
+      }
+    }
     const missing = await tool("ffpane_remote", { action: "recipe", recipe: "rm -rf" });
     process.stdout.write(`FFPANE_RECIPE_MISSING=${missing.isError ? "denied" : "allowed"}\n`);
-    const ran = await tool("ffpane_remote", {
-      action: "recipe",
-      recipe: "E2E Tests",
-      params: { testFilter: "Sea.Tests" },
-      waitSec: 60,
-    });
     process.stdout.write(
-      `FFPANE_RECIPE_RUN=${ran.text.includes("RECIPE_RAN Sea.Tests") ? "ok" : `bad:${ran.text.slice(0, 300)}`}\n`,
+      `FFPANE_RECIPE_RUN=${ran?.text.includes("RECIPE_RAN Sea.Tests") ? "ok" : `bad:${(ran?.text ?? "").slice(0, 300)}`}\n`,
     );
     process.stdout.write("FFPANE_RECIPE_DONE=1\n");
     keepAlive();

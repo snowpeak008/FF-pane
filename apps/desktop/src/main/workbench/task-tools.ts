@@ -14,6 +14,7 @@ import {
   newTaskId,
   rollupParentStatus,
   sortForManager,
+  type TaskAllow,
   type TaskParty,
   type TaskStatus,
   type TaskVerdict,
@@ -28,6 +29,7 @@ export const TASK_ACTIONS = [
   "verdict",
   "close",
   "cancel",
+  "allow",
 ] as const;
 type TaskAction = (typeof TASK_ACTIONS)[number];
 
@@ -111,7 +113,7 @@ type Outcome = { readonly tasks: LedgerTask[]; readonly result: unknown };
 
 class TaskError extends Error {}
 
-const WRITE_ACTIONS: readonly TaskAction[] = ["add", "split", "assign", "close", "cancel"];
+const WRITE_ACTIONS: readonly TaskAction[] = ["add", "split", "assign", "close", "cancel", "allow"];
 /** 免检直接结束时，先补走到待检查的几步。 */
 const TO_SUBMITTED: Partial<Record<TaskStatus, readonly TaskStatus[]>> = {
   submitted: [],
@@ -233,8 +235,58 @@ function view(task: LedgerTask): Record<string, unknown> {
     ...(task.progress !== undefined ? { progress: task.progress } : {}),
     ...(task.after !== undefined ? { after: task.after } : {}),
     ...(task.verdict !== undefined ? { verdict: task.verdict } : {}),
+    ...(task.allow !== undefined ? { allow: task.allow } : {}),
     updatedAt: task.updatedAt,
   };
+}
+
+/**
+ * 管理者在任务里允许出沙盒或有风险的事（§9.3）：做法、可执行文件类型、下载。
+ * 每次给的是完整的一份（给空的就是收回）；记一笔，执行者和 B 的主人都看得到。
+ */
+function allowTask(
+  caller: TaskToolCaller,
+  args: Args,
+  open: readonly LedgerTask[],
+  now: number,
+): Outcome {
+  const task = pick(open, need(text(args["taskId"], 40), "taskId"));
+  const list = (value: unknown, max: number): string[] =>
+    Array.isArray(value)
+      ? value
+          .filter((item): item is string => typeof item === "string" && item.trim() !== "")
+          .map((item) => item.trim().slice(0, max))
+          .slice(0, 20)
+      : [];
+  const recipes = list(args["recipes"], 80);
+  const fileTypes = list(args["fileTypes"], 12).map((ext) =>
+    (ext.startsWith(".") ? ext : `.${ext}`).toLowerCase(),
+  );
+  if (fileTypes.some((ext) => !/^\.[a-z0-9]{1,10}$/.test(ext))) {
+    throw new TaskError("fileTypes 写扩展名，比如 .dll、.exe");
+  }
+  const downloads = text(args["downloads"], 300);
+  const allow: TaskAllow = {
+    ...(recipes.length > 0 ? { recipes } : {}),
+    ...(fileTypes.length > 0 ? { fileTypes } : {}),
+    ...(downloads !== undefined ? { downloads } : {}),
+  };
+  const empty = Object.keys(allow).length === 0;
+  const note = empty
+    ? "收回了允许的事"
+    : `允许：${[
+        ...(recipes.length > 0 ? [`做法 ${recipes.join("、")}`] : []),
+        ...(fileTypes.length > 0 ? [`传 ${fileTypes.join(" ")}`] : []),
+        ...(downloads !== undefined ? [`下载 ${downloads}`] : []),
+      ].join("；")}`;
+  const { allow: _old, ...rest } = task;
+  const next: LedgerTask = {
+    ...rest,
+    ...(empty ? {} : { allow }),
+    updatedAt: now,
+    events: [...task.events, { at: now, by: caller.title, to: task.status, note }],
+  };
+  return { tasks: replace(open, next), result: { taskId: task.id, ...(empty ? {} : { allow }) } };
 }
 
 function add(
@@ -519,6 +571,7 @@ async function change(
         verdict: () => verdict(caller, args, open, now),
         close: () => close(caller, args, open, now),
         cancel: () => cancel(caller, args, open, now),
+        allow: () => allowTask(caller, args, open, now),
       };
       const done = (handlers[action] ?? (() => ({ tasks: [...open], result: {} })))();
       outcome.value = done.result;

@@ -80,6 +80,8 @@ export interface TransferRecord {
   readonly updatedAt: number;
   /** 谁发起的。 */
   readonly caller: RemoteCaller;
+  /** 任务里允许传的可执行文件类型（§9.3）。 */
+  readonly allowTypes?: readonly string[];
   readonly placedTo?: string;
   readonly placed?: readonly string[];
 }
@@ -208,6 +210,7 @@ export class TransferRunner {
     readonly remoteProjectId: string;
     readonly path: string;
     readonly caller: RemoteCaller;
+    readonly allowTypes?: readonly string[];
   }): Promise<TransferRecord> {
     await this.load();
     const path = input.path.trim();
@@ -245,7 +248,7 @@ export class TransferRunner {
       const check = checkIncoming(collected, {
         fileMax: TRANSFER_FILE_MAX_BYTES,
         dailyRemaining: Number.POSITIVE_INFINITY,
-        allowExecutables: false,
+        allowedTypes: input.allowTypes ?? [],
       });
       if (!check.ok) {
         throw new Error(check.error);
@@ -269,6 +272,9 @@ export class TransferRunner {
       createdAt: now,
       updatedAt: now,
       caller: input.caller,
+      ...(input.allowTypes !== undefined && input.allowTypes.length > 0
+        ? { allowTypes: input.allowTypes }
+        : {}),
     };
     this.records.push(record);
     await this.save();
@@ -314,6 +320,7 @@ export class TransferRunner {
       remoteProjectId: record.remoteProjectId,
       path: record.source,
       caller: record.caller,
+      ...(record.allowTypes !== undefined ? { allowTypes: record.allowTypes } : {}),
     });
   }
 
@@ -520,6 +527,7 @@ export class TransferRunner {
             op: "transfer.begin",
             ...base,
             files: record.files.map((f) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+            ...(record.allowTypes !== undefined ? { allowTypes: record.allowTypes } : {}),
           },
           60_000,
         ),
@@ -639,7 +647,7 @@ export class TransferRunner {
       const check = checkIncoming(files, {
         fileMax: TRANSFER_FILE_MAX_BYTES,
         dailyRemaining: Number.POSITIVE_INFINITY,
-        allowExecutables: false,
+        allowedTypes: record.allowTypes ?? [],
       });
       if (!check.ok) {
         await this.update(id, { status: "failed", error: check.error });
