@@ -328,6 +328,8 @@ function IncomingTab(): ReactElement {
 
 function OutgoingTab(): ReactElement {
   const { t } = useTranslation();
+  /** §15.2：停 AI 起的命令前，先说清楚是哪个任务、哪个执行者，人再点一次才停。 */
+  const [stopWarning, setStopWarning] = useState<string | undefined>();
   const [workspaces, setWorkspaces] = useState<readonly RemoteWorkspaceView[]>([]);
   /** 每台设备两边都会的功能（设计 §5.10）；不在里面的就不显示。 */
   const [features, setFeatures] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
@@ -481,16 +483,53 @@ function OutgoingTab(): ReactElement {
             <Button
               size="sm"
               variant="secondary"
-              onClick={() =>
-                void invokeQuery("remote:client-session-interrupt", {
+              data-testid="remote-client-interrupt"
+              onClick={() => {
+                const stop = (): void => {
+                  setStopWarning(undefined);
+                  void invokeQuery("remote:client-session-interrupt", {
+                    workspaceId: current.id,
+                  }).then(() => {
+                    void poll();
+                  });
+                };
+                if (stopWarning !== undefined) {
+                  stop();
+                  return;
+                }
+                void invokeQuery("remote:client-interrupt-preview", {
                   workspaceId: current.id,
-                }).then(() => {
-                  void poll();
-                })
-              }
+                }).then((settled) => {
+                  const ai = settled.status === "success" ? settled.data.ai : undefined;
+                  if (ai === undefined) {
+                    stop();
+                    return;
+                  }
+                  const minutes = Math.max(0, Math.round((Date.now() - ai.startedAt) / 60_000));
+                  setStopWarning(
+                    ai.taskTitle !== undefined
+                      ? t("remote.session.stopAiTask", {
+                          task: ai.taskTitle,
+                          window: ai.windowTitle,
+                          minutes,
+                        })
+                      : t("remote.session.stopAi", { window: ai.windowTitle, minutes }),
+                  );
+                });
+              }}
             >
-              {t("remote.session.interrupt")}
+              {stopWarning !== undefined
+                ? t("remote.session.stopConfirm")
+                : t("remote.session.interrupt")}
             </Button>
+          ) : null}
+          {stopWarning !== undefined && state.busy ? (
+            <p
+              className="basis-full text-xs text-warning-text"
+              data-testid="remote-client-interrupt-warning"
+            >
+              {stopWarning}
+            </p>
           ) : null}
         </form>
       ) : null}

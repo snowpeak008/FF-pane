@@ -1923,7 +1923,10 @@
       "badgeHint": "远程会话：点开看在做什么",
       "badgeDeveloped": "「{{project}}」正被 {{device}} 远程开发",
       "badgeDevelopedMany": "{{count}} 台电脑正在远程开发本机的项目",
-      "developedBy": "「{{project}}」正被 {{device}} 远程开发。断开后对方的 AI 不能自己连回来，要对方那边的人点「重新连接」；这台电脑在本机跑着的命令会停掉。"
+      "developedBy": "「{{project}}」正被 {{device}} 远程开发。断开后对方的 AI 不能自己连回来，要对方那边的人点「重新连接」；这台电脑在本机跑着的命令会停掉。",
+      "stopAiTask": "这是任务「{{task}}」里执行者「{{window}}」起的命令（{{minutes}} 分钟前开始）。停掉后这个任务会中断，转给你决定（重跑 / 先放着 / 取消）。再点一次才停。",
+      "stopAi": "这是执行者「{{window}}」起的命令（{{minutes}} 分钟前开始）。停掉后它要先确认才能接着干，再跑命令要等你决定。再点一次才停。",
+      "stopConfirm": "确定停止"
     },
     "sandbox": {
       "title": "沙盒",

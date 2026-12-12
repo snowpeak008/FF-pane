@@ -483,6 +483,8 @@ async function bootstrap(): Promise<void> {
     if (remoteService !== undefined) {
       const layer = workbenchCliLayer;
       remoteService.setOwnerNoteDelivery((input) => layer.deliverOwnerNote(input));
+      // 人手动停了 AI 起的命令以后的来回确认（§15）
+      remoteService.setInterruptBridge(layer.interrupts);
     }
     const canvasImages = workbenchCliLayer.handleCanvasImage;
     protocol.handle(CANVAS_IMAGE_SCHEME, (request) => canvasImages(request));

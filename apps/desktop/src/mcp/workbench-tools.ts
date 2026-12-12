@@ -779,17 +779,21 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_remote",
     description:
-      "在本项目挂在别的电脑上的远程工作区里干活（命令经 FF-pane 的 SSH 发过去，输出原文传回来）。action=shell 在对方的常驻 PowerShell（或 cmd）会话里执行 command，当前目录和变量会保留，最多等 waitSec 秒（默认 30，最多 120），没跑完返回「还在跑」；poll 取还在跑的命令后来的输出；interrupt 停掉（会话重启、回到原目录）；write 写对方项目里的文件（path、content，二进制传 base64: true）。能做什么取你窗口的档和对方上限里低的那个。你自带的执行命令、改文件工具只作用于本机。",
+      "在本项目挂在别的电脑上的远程工作区里干活（命令经 FF-pane 的 SSH 发过去，输出原文传回来）。结果最前面如果写着你的命令被用户手动停了，先用 action=ack、interruption=中断编号 回一声知道了，不要重试。action=shell 在对方的常驻 PowerShell（或 cmd）会话里执行 command，当前目录和变量会保留，最多等 waitSec 秒（默认 30，最多 120），没跑完返回「还在跑」；poll 取还在跑的命令后来的输出；interrupt 停掉（会话重启、回到原目录）；write 写对方项目里的文件（path、content，二进制传 base64: true）。能做什么取你窗口的档和对方上限里低的那个。你自带的执行命令、改文件工具只作用于本机。",
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["shell", "poll", "interrupt", "write"] },
+        action: { type: "string", enum: ["shell", "poll", "interrupt", "write", "ack"] },
         workspace: { type: "string", description: "远程工作区的名字。项目只有一个时可不填。" },
         command: { type: "string", description: "shell：要执行的命令。" },
         waitSec: { type: "number", description: "shell / poll：最多等几秒（0 到 120）。" },
         path: { type: "string", description: "write：相对对方项目根目录的路径。" },
         content: { type: "string", description: "write：文件内容。" },
         base64: { type: "boolean", description: "write：content 是 base64。" },
+        interruption: {
+          type: "string",
+          description: "ack：被用户手动停了时结果里给的中断编号，回一声知道了。",
+        },
       },
       required: ["action"],
       additionalProperties: false,

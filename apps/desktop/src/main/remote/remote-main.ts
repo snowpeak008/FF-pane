@@ -263,6 +263,8 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
           throw new Error(response.error);
         }
       }),
+    "remote:client-interrupt-preview": ({ workspaceId }) =>
+      service.clientInterruptPreview(String(workspaceId)).catch(() => ({})),
     "remote:client-session-interrupt": ({ workspaceId }) =>
       simple(async () => {
         const response = await service.clientInterrupt(String(workspaceId));

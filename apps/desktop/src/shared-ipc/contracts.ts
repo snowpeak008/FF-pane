@@ -2552,6 +2552,18 @@ export interface IpcInvokeContracts {
     request: { readonly workspaceId: string };
     response: { readonly ok: boolean; readonly error?: string };
   };
+  /** 停之前先看停的是谁的（§15.2）：AI 起的写清楚哪个执行者、哪个任务、多久以前起的。 */
+  "remote:client-interrupt-preview": {
+    request: { readonly workspaceId: string };
+    response: {
+      readonly ai?: {
+        readonly windowTitle: string;
+        readonly command: string;
+        readonly startedAt: number;
+        readonly taskTitle?: string;
+      };
+    };
+  };
   /** T11.20：Claude 版本够不够、Windows 沙盒装没装。 */
   "claude-sandbox:status": { request: undefined; response: ClaudeSandboxStatusView };
   /** T11.20：`claude sandbox install`（界面先确认；会弹一次 UAC）。 */
@@ -2882,6 +2894,7 @@ export const INVOKE_CHANNELS = [
   "remote:client-session",
   "remote:client-session-run",
   "remote:client-session-interrupt",
+  "remote:client-interrupt-preview",
   "runtimes:reasoning-effort-levels",
   "secrets:masked-tail",
   "config:get",

@@ -1923,7 +1923,10 @@
       "badgeHint": "Remote sessions: click to see what is going on",
       "badgeDeveloped": "\"{{project}}\" is being developed remotely by {{device}}",
       "badgeDevelopedMany": "{{count}} computers are developing projects here remotely",
-      "developedBy": "\"{{project}}\" is being developed remotely by {{device}}. After you disconnect, their AI can't reconnect by itself — someone on their side has to click Reconnect; the commands it is running here stop."
+      "developedBy": "\"{{project}}\" is being developed remotely by {{device}}. After you disconnect, their AI can't reconnect by itself — someone on their side has to click Reconnect; the commands it is running here stop.",
+      "stopAiTask": "This command was started by executor \"{{window}}\" for task \"{{task}}\" ({{minutes}} min ago). Stopping it interrupts the task and hands it to you to decide (rerun / hold / cancel). Click again to stop.",
+      "stopAi": "This command was started by executor \"{{window}}\" ({{minutes}} min ago). After you stop it, the executor must acknowledge before continuing, and can't run commands until you decide. Click again to stop.",
+      "stopConfirm": "Stop it"
     },
     "sandbox": {
       "title": "Sandbox",

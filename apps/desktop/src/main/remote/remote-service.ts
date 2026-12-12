@@ -76,6 +76,13 @@ import {
   loadOrCreateIdentity,
   renameIdentity,
 } from "./identity";
+import {
+  checkInterruptions,
+  decisionOf,
+  INTERRUPT_CHOICES,
+  type InterruptBridge,
+  InterruptionBook,
+} from "./interruptions";
 import { MsgLedger } from "./msg-ledger";
 import { PairingCodes } from "./pairing";
 import {
@@ -226,6 +233,24 @@ export class RemoteService {
   private readonly readHashes = new ReadHashes();
   private readonly lastOnline = new Map<string, number>();
   private readonly lastState = new Map<string, string>();
+  /** A 端：人手动停了 AI 起的命令以后的来回确认（§15）。 */
+  private readonly interruptions: InterruptionBook;
+  private interruptBridge: InterruptBridge | undefined;
+  /** A 端：每个（设备、对方项目）上正在跑的命令是哪个 AI 窗口起的（人起的不记）。 */
+  private readonly aiRunning = new Map<
+    string,
+    {
+      readonly windowId: string;
+      readonly windowTitle: string;
+      readonly command: string;
+      readonly at: number;
+    }
+  >();
+
+  setInterruptBridge(bridge: InterruptBridge): void {
+    this.interruptBridge = bridge;
+  }
+
   /** A 端：B 的主人留言送到管理者那里（工作台起来以后接上，§6.4）。 */
   private ownerNoteDelivery:
     | ((input: {
@@ -267,6 +292,9 @@ export class RemoteService {
     this.log = options.log ?? ((message) => console.log(`[remote] ${message}`));
     this.pairing = new PairingCodes(this.now);
     this.audit = createAuditLogger(auditFile(options.globalRoot));
+    this.interruptions = new InterruptionBook(
+      join(options.globalRoot, "remote", "interruptions.json"),
+    );
     this.recordsSyncer = new RecordsSyncer({
       targets: () => this.recordsTargets(),
       canSync: (deviceId) =>
@@ -1345,6 +1373,28 @@ export class RemoteService {
     });
     this.notePeerDisconnected(deviceId, response);
     this.readHashes.observe(deviceId, request, response);
+    // §15：记下正在跑的命令是哪个 AI 窗口起的（人在界面上停的时候要知道停的是谁的）
+    if (request.op === "shell.exec") {
+      if (
+        request.caller.windowId !== undefined &&
+        response.ok &&
+        response["status"] === "running"
+      ) {
+        this.aiRunning.set(key, {
+          windowId: request.caller.windowId,
+          windowTitle: request.caller.windowTitle ?? request.caller.windowId,
+          command: request.command,
+          at: this.now(),
+        });
+      } else {
+        this.aiRunning.delete(key);
+      }
+    } else if (
+      (request.op === "shell.poll" && response.ok && response["status"] === "done") ||
+      (request.op === "shell.interrupt" && response.ok)
+    ) {
+      this.aiRunning.delete(key);
+    }
     if (
       response.ok &&
       (request.op === "shell.exec" || request.op === "shell.poll") &&
@@ -1403,6 +1453,19 @@ export class RemoteService {
     return {
       workspaces: (projectId) => this.workspaceInfos(projectId),
       request: (deviceId, request, timeoutMs) => this.request(deviceId, request, timeoutMs),
+      interruptions: {
+        check: async (projectId, windowId, action) => {
+          const items = await this.interruptions.forWindow(projectId, windowId);
+          if (items.length === 0) {
+            return { prefix: "" };
+          }
+          const task = await this.interruptBridge
+            ?.taskOfWindow({ projectId, windowId })
+            .catch(() => undefined);
+          return checkInterruptions(items, action, task?.id);
+        },
+        ack: async (id, windowId) => (await this.interruptions.ack(id, windowId)) !== undefined,
+      },
       audit: this.audit,
       now: this.now,
     };
@@ -1411,7 +1474,7 @@ export class RemoteService {
   /** A 端：找远程工作区对应的设备和对方项目。 */
   private async workspaceTarget(
     workspaceId: string,
-  ): Promise<{ deviceId: string; remoteProjectId: string; label: string }> {
+  ): Promise<{ deviceId: string; remoteProjectId: string; label: string; projectId: string }> {
     const config = await readClientConfig(this.clientFile);
     const workspace = config.workspaces.find((w) => w.id === workspaceId);
     if (workspace === undefined) {
@@ -1421,7 +1484,96 @@ export class RemoteService {
       deviceId: workspace.deviceId,
       remoteProjectId: workspace.remoteProjectId,
       label: workspace.label,
+      projectId: workspace.projectId,
     };
+  }
+
+  /** A 端：停之前先说清楚停的是什么（§15.2）：是哪个执行者、哪个任务、多久以前起的。人起的不说。 */
+  async clientInterruptPreview(workspaceId: string): Promise<{
+    readonly ai?: {
+      readonly windowTitle: string;
+      readonly command: string;
+      readonly startedAt: number;
+      readonly taskTitle?: string;
+    };
+  }> {
+    const target = await this.workspaceTarget(workspaceId);
+    const running = this.aiRunning.get(`${target.deviceId}|${target.remoteProjectId}`);
+    if (running === undefined) {
+      return {};
+    }
+    const task = await this.interruptBridge
+      ?.taskOfWindow({ projectId: target.projectId, windowId: running.windowId })
+      .catch(() => undefined);
+    return {
+      ai: {
+        windowTitle: running.windowTitle,
+        command: running.command,
+        startedAt: running.at,
+        ...(task !== undefined ? { taskTitle: task.title } : {}),
+      },
+    };
+  }
+
+  /** A 端：人停了 AI 起的命令（§15.2）：记下来、任务转给用户定、告诉管理者。 */
+  private async registerInterruption(
+    target: { readonly deviceId: string; readonly projectId: string },
+    running: { readonly windowId: string; readonly windowTitle: string; readonly command: string },
+  ): Promise<void> {
+    const bridge = this.interruptBridge;
+    const task = await bridge
+      ?.taskOfWindow({ projectId: target.projectId, windowId: running.windowId })
+      .catch(() => undefined);
+    const deviceName =
+      (await readClientConfig(this.clientFile)).devices.find((d) => d.deviceId === target.deviceId)
+        ?.name ?? target.deviceId;
+    const at = this.now();
+    const id = `i-${at.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    await this.interruptions.add({
+      id,
+      at,
+      projectId: target.projectId,
+      windowId: running.windowId,
+      windowTitle: running.windowTitle,
+      deviceName,
+      command: running.command,
+      ...(task !== undefined ? { taskId: task.id, taskTitle: task.title } : {}),
+      acked: false,
+      decision: "pending",
+    });
+    if (bridge === undefined) {
+      return;
+    }
+    const what = `执行者「${running.windowTitle}」${task !== undefined ? `在任务「${task.title}」里` : ""}在 ${deviceName} 上起的命令「${running.command.slice(0, 120)}」`;
+    if (task !== undefined) {
+      await bridge
+        .markTaskInterrupted({
+          projectId: target.projectId,
+          taskId: task.id,
+          note: `被用户中断：${what}被用户手动停了（中断编号 ${id}），等用户决定：${INTERRUPT_CHOICES.join(" / ")}`,
+        })
+        .catch(() => undefined);
+    }
+    await bridge
+      .notifyManager({
+        projectId: target.projectId,
+        fromTitle: "用户",
+        text: `${what}被用户手动停了（中断编号 ${id}）。已经请用户决定（${INTERRUPT_CHOICES.join(" / ")}），定之前这个执行者在这个任务里不能再跑命令；用户的决定会再告诉你。`,
+      })
+      .catch(() => false);
+    const decisionId = await bridge
+      .requestDecision({
+        projectId: target.projectId,
+        question: `${what}被你停了，接下来怎么办？`,
+        options: INTERRUPT_CHOICES,
+        onAnswer: (choice) => {
+          void this.interruptions.decide(id, decisionOf(choice));
+        },
+      })
+      .catch(() => undefined);
+    if (decisionId !== undefined) {
+      await this.interruptions.setDecisionId(id, decisionId);
+    }
   }
 
   /** A 端的人在界面上敲命令、看会话时用的身份：档报全放开，由 B 的上限说了算。 */
@@ -1464,11 +1616,16 @@ export class RemoteService {
 
   async clientInterrupt(workspaceId: string): Promise<RemoteResponse> {
     const target = await this.workspaceTarget(workspaceId);
-    return this.request(target.deviceId, {
+    const running = this.aiRunning.get(`${target.deviceId}|${target.remoteProjectId}`);
+    const response = await this.request(target.deviceId, {
       op: "shell.interrupt",
       projectId: target.remoteProjectId,
       caller: this.humanCaller(),
     });
+    if (response.ok && running !== undefined) {
+      await this.registerInterruption(target, running);
+    }
+    return response;
   }
 
   async close(): Promise<void> {

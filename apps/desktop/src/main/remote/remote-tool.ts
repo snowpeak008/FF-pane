@@ -76,6 +76,17 @@ export interface RemoteToolDeps {
   ) => Promise<RemoteResponse>;
   readonly audit?: AuditLogger;
   readonly now: () => number;
+  /** 人手动停了这个窗口起的命令以后的来回确认（§15）。 */
+  readonly interruptions?: {
+    /** 这次调用要不要拦；prefix 是结果最前面要写的话。 */
+    readonly check: (
+      projectId: string,
+      windowId: string,
+      action: string,
+    ) => Promise<{ readonly block?: string; readonly prefix: string }>;
+    /** 执行者回「知道了」。 */
+    readonly ack: (id: string, windowId: string) => Promise<boolean>;
+  };
 }
 
 export interface RemoteToolResult {
@@ -163,6 +174,36 @@ function shellText(response: Record<string, unknown>, workspace: RemoteWorkspace
 
 /** 执行 ffpane_remote / ffpane_remote_view。 */
 export async function executeRemoteTool(
+  name: string,
+  caller: RemoteToolCaller,
+  args: Record<string, unknown>,
+  deps: RemoteToolDeps,
+): Promise<RemoteToolResult> {
+  const action = str(args, "action") ?? "";
+  // §15：人手动停了这个窗口起的命令。先回「知道了」才能接着改东西；用户定之前不能跑命令。
+  if (name === REMOTE_TOOL_NAME && action === "ack") {
+    const id = str(args, "interruption")?.trim() ?? "";
+    if (id === "" || deps.interruptions === undefined) {
+      return fail("ack 要带 interruption（结果里给的中断编号）");
+    }
+    return (await deps.interruptions.ack(id, caller.id))
+      ? {
+          text: `知道了，已记下（中断编号 ${id}）。可以接着读文件、写文件；跑命令要等用户决定（选「重跑」以后才行）。先把情况汇报给管理者。`,
+        }
+      : fail(`没有这个中断编号，或者不是你的：${id}`);
+  }
+  const gate =
+    deps.interruptions === undefined
+      ? { prefix: "" }
+      : await deps.interruptions.check(caller.projectId, caller.id, action);
+  if (gate.block !== undefined) {
+    return fail(gate.block);
+  }
+  const result = await runRemoteTool(name, caller, args, deps);
+  return gate.prefix === "" ? result : { ...result, text: `${gate.prefix}\n\n${result.text}` };
+}
+
+async function runRemoteTool(
   name: string,
   caller: RemoteToolCaller,
   args: Record<string, unknown>,

@@ -227,6 +227,8 @@ import {
   createSupervisorHandleWatch,
 } from "./supervisor-handle-watch";
 import { createTaskBoardWatcher, readTaskBoard } from "./task-board";
+import { applyTransition } from "./task-ledger";
+import { readOpenLedger, updateLedger } from "./task-ledger-store";
 import { ledgerListForManager, returnTasksOfClosedWindow } from "./task-tools";
 import { createTeamDigest, digestRelativePath } from "./team-digest";
 import {
@@ -301,6 +303,32 @@ export interface WorkbenchCliLayer {
     /** 留言的那台电脑的名字。 */
     readonly deviceName: string;
   }) => Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
+  /**
+   * 远程开发时人手动停了 AI 起的东西（docs/远程多平台与联机方式计划.md §15）：
+   * 查这个窗口在做哪条任务、把任务记成被用户中断、给管理者发消息、请用户决定（答了回调）。
+   */
+  readonly interrupts: {
+    readonly taskOfWindow: (input: {
+      readonly projectId: string;
+      readonly windowId: string;
+    }) => Promise<{ readonly id: string; readonly title: string } | undefined>;
+    readonly markTaskInterrupted: (input: {
+      readonly projectId: string;
+      readonly taskId: string;
+      readonly note: string;
+    }) => Promise<void>;
+    readonly notifyManager: (input: {
+      readonly projectId: string;
+      readonly text: string;
+      readonly fromTitle: string;
+    }) => Promise<boolean>;
+    readonly requestDecision: (input: {
+      readonly projectId: string;
+      readonly question: string;
+      readonly options: readonly string[];
+      readonly onAnswer: (choice: string) => void;
+    }) => Promise<string | undefined>;
+  };
   readonly dispose: () => Promise<void>;
 }
 
@@ -2925,6 +2953,15 @@ export async function createWorkbenchCliLayer(
         });
       }
       await deliverDecisionAnswer(decision, choice);
+      const hook = decisionHooks.get(request.id);
+      if (hook !== undefined) {
+        decisionHooks.delete(request.id);
+        try {
+          hook(choice);
+        } catch {
+          // 回调出错不影响这次回答
+        }
+      }
       return { ok: true as const };
     },
     "workbench:list-briefs": async (request) => {
@@ -3362,17 +3399,14 @@ export async function createWorkbenchCliLayer(
     });
   };
 
-  /** 远程开发时 B 的主人留言送给这个项目的管理者（§6.4）。 */
-  const deliverOwnerNote = async (input: {
-    readonly projectId: string;
-    readonly text: string;
-    readonly deviceName: string;
-  }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> => {
-    // 找这个项目的现任管理者：有授权、不是候补的优先，其次任何一个管理者窗口。
+  /** 这个项目的现任管理者：有授权、不是候补的优先，其次任何一个管理者窗口。 */
+  const findProjectManager = async (
+    projectId: string,
+  ): Promise<{ readonly id: string; readonly title: string } | undefined> => {
     let managerId: string | undefined;
     let managerTitle = "";
     for (const current of Object.values(await layouts.readAll())) {
-      if (current.projectId !== input.projectId) {
+      if (current.projectId !== projectId) {
         continue;
       }
       for (const [id, window] of Object.entries(current.windows)) {
@@ -3391,13 +3425,26 @@ export async function createWorkbenchCliLayer(
         }
       }
     }
-    if (managerId === undefined) {
+    return managerId === undefined ? undefined : { id: managerId, title: managerTitle };
+  };
+
+  /** 以「用户」的身份给这个项目的管理者送一条消息（和用户本人发的一样处理）。 */
+  const deliverToManager = async (input: {
+    readonly projectId: string;
+    readonly text: string;
+    readonly fromTitle: string;
+    readonly fileTag: string;
+  }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> => {
+    const manager = await findProjectManager(input.projectId);
+    if (manager === undefined) {
       return { ok: false, error: "这个项目现在没有管理者窗口" };
     }
+    const managerId = manager.id;
+    const managerTitle = manager.title;
+    const fromTitle = input.fromTitle;
     const projectRoot = await projectRootOf(input.projectId);
     const date = new Date();
     const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-    const fromTitle = `远程电脑 ${input.deviceName} 的主人`;
     const record: ThreadRecord = {
       v: 1,
       id: `m-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`,
@@ -3407,8 +3454,8 @@ export async function createWorkbenchCliLayer(
       from: { windowId: USER_PARTY_ID, title: fromTitle, role: "none" },
       to: { windowId: managerId, title: managerTitle, role: "manager" },
       kind: "message",
-      text: `（${fromTitle}在远程开发记录里留言）\n${input.text}`,
-      threadFile: `${day}-${teamFileSlug("远程留言", managerId)}.md`,
+      text: input.text,
+      threadFile: `${day}-${teamFileSlug(input.fileTag, managerId)}.md`,
     };
     await appendThreadRecord(projectRoot, record, date);
     const deps = toolDeps();
@@ -3430,6 +3477,72 @@ export async function createWorkbenchCliLayer(
     const cursor = await cursors.get(to);
     deps.publishInbox({ windowId: to, unread: recordsAddressedTo(records, to, cursor).length });
     return { ok: true };
+  };
+
+  /** 远程开发时 B 的主人留言送给这个项目的管理者（§6.4）。 */
+  const deliverOwnerNote = (input: {
+    readonly projectId: string;
+    readonly text: string;
+    readonly deviceName: string;
+  }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> => {
+    const fromTitle = `远程电脑 ${input.deviceName} 的主人`;
+    return deliverToManager({
+      projectId: input.projectId,
+      text: `（${fromTitle}在远程开发记录里留言）\n${input.text}`,
+      fromTitle,
+      fileTag: "远程留言",
+    });
+  };
+
+  /** 用户的决定交回给发起的那一方（§15：远程开发时人停了 AI 的东西，用户定了以后解锁或取消）。 */
+  const decisionHooks = new Map<string, (choice: string) => void>();
+
+  const interrupts: WorkbenchCliLayer["interrupts"] = {
+    taskOfWindow: async ({ projectId, windowId }) => {
+      const { tasks } = await readOpenLedger(await projectRootOf(projectId));
+      const mine = tasks.filter((task) => task.assignee?.windowId === windowId);
+      const task =
+        mine.find((t) => t.status === "doing") ??
+        mine.find((t) => t.status === "rework") ??
+        mine.find((t) => t.status === "blocked");
+      return task === undefined ? undefined : { id: task.id, title: task.title };
+    },
+    markTaskInterrupted: async ({ projectId, taskId, note }) => {
+      await updateLedger(await projectRootOf(projectId), (open) => ({
+        tasks: open.map((task) => {
+          if (task.id !== taskId) {
+            return task;
+          }
+          const moved = applyTransition(task, "blocked", "用户", note, Date.now());
+          return moved.ok ? { ...moved.task, progress: note } : task;
+        }),
+      }));
+    },
+    notifyManager: async ({ projectId, text, fromTitle }) =>
+      (await deliverToManager({ projectId, text, fromTitle, fileTag: "远程中断" })).ok,
+    requestDecision: async ({ projectId, question, options: choices, onAnswer }) => {
+      const manager = await findProjectManager(projectId);
+      if (manager === undefined) {
+        return undefined;
+      }
+      const id = `d-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
+      const decision = {
+        id,
+        projectId: projectId as ProjectId,
+        windowId: manager.id,
+        windowTitle: manager.title,
+        question,
+        options: [...choices],
+        createdAt: Date.now(),
+      };
+      decisions.set(id, { ...decision, projectRoot: await projectRootOf(projectId) });
+      decisionHooks.set(id, onAnswer);
+      const browser = options.getWindow();
+      if (browser !== null && !browser.isDestroyed()) {
+        publishEvent(browser.webContents, "workbench:decision-requested", decision);
+      }
+      return id;
+    },
   };
 
   const toolDeps = (): WorkbenchToolDeps => ({
@@ -4163,6 +4276,7 @@ export async function createWorkbenchCliLayer(
     rolePromptTemps,
     releaseConfigHub: disposeConfigHub,
     deliverOwnerNote,
+    interrupts,
     handleCanvasImage: createCanvasImageHandler({
       projectRootOf,
       cacheDir: join(layout.rootDir, "cache", "canvas-thumbs"),
