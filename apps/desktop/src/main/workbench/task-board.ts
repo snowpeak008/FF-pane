@@ -143,6 +143,8 @@ export interface TaskBoardRead {
   readonly items: readonly TaskBoardItem[];
   /** active.json 坏了，这份是从备份恢复的（或者备份也不行，只能当空账本）。 */
   readonly recovered: boolean;
+  /** 坏了、备份也读不了（清单是空的不代表没有任务）。 */
+  readonly unreadable?: boolean;
 }
 
 export async function readTaskBoard(
@@ -155,7 +157,11 @@ export async function readTaskBoard(
     doneLimit,
     new Set(open.tasks.map((task) => task.id)),
   );
-  return { items: [...open.tasks.map(toItem), ...closed], recovered: open.recovered };
+  return {
+    items: [...open.tasks.map(toItem), ...closed],
+    recovered: open.recovered,
+    ...(open.unreadable === true ? { unreadable: true } : {}),
+  };
 }
 
 const NOTIFY_DEBOUNCE_MS = 300;

@@ -148,7 +148,8 @@ export async function handleMcpMessage(
       return ok(id, {
         protocolVersion: version,
         // 只声明 tools：本服务端没有 resources / prompts / 日志订阅，声明了就是撒谎
-        capabilities: { tools: { listChanged: false } },
+        // 按窗口给的工具清单会变（挂上远程工作区、改了权限档），变了会发 notifications/tools/list_changed
+        capabilities: { tools: { listChanged: true } },
         serverInfo: { name: options.name, version: options.version },
       });
     }

@@ -5,7 +5,8 @@
  *   两边都存进系统的加密存储。
  * - 以后每个请求带上 A 的时间和那一段（30 秒）的滚动密钥：用共享密钥对「时间除以 30 秒取整」
  *   算 HMAC-SHA256，取前 8 个字节。和手机验证器一个原理，两边各算各的。
- * - B 核对：时间差不超过 90 秒；密钥是请求时间那一段的；同一条连接上时间不往回走。
+ * - B 核对：时间差不超过 90 秒；密钥是请求时间那一段的；同一条连接上时间不往回走（允许差 30 秒：
+ *   几个请求一起发时，先签的大请求可能后到）。
  *   （计划写的是「B 的前一段、当前段、后一段」；按请求时间那一段核对，再加 90 秒的时间差，
  *   一样严，而且两边时钟差几十秒时不会误判。）
  * - 时间差超过 90 秒时直接写「两台电脑的时间差了 N 秒」，不只回一句认证失败。
@@ -17,6 +18,8 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 export const ROLLING_STEP_MS = 30 * 1000;
 export const CLOCK_SKEW_MAX_MS = 90 * 1000;
+/** 同一条连接上的请求可以比上一条早多少（几个请求一起发、大的后到）。 */
+export const REORDER_SLACK_MS = 30 * 1000;
 const SECRET_BYTES = 32;
 const KEY_BYTES = 8;
 
@@ -99,8 +102,9 @@ export function checkRequestAuth(
   if (Math.abs(diff) > CLOCK_SKEW_MAX_MS) {
     return { ok: false, code: "clock", error: clockSkewMessage(diff) };
   }
-  if (auth.ts < lastTs) {
-    return { ok: false, code: "denied", error: "请求的时间比同一连接上的上一条还早，拒绝" };
+  // 同一条连接上几个请求一起发时，先签的大请求可能后到：差一点不算往回走（重放由 SSH 本身防住）
+  if (auth.ts < lastTs - REORDER_SLACK_MS) {
+    return { ok: false, code: "denied", error: "请求的时间比同一连接上的上一条早太多，拒绝" };
   }
   const expected = Buffer.from(rollingKey(secret, auth.ts), "hex");
   const given = Buffer.from(auth.rk, "hex");

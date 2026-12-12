@@ -87,6 +87,9 @@ export async function sendReliably(
  * 读了以后记下来；同一个窗口写这个文件时自动带上，读过以后被人改了 B 会拒绝；
  * 写成功了记成新的样子（接着写不用再读）；被拒了忘掉，要它重新读。没读过就写（比如新文件）不带。
  */
+/** 「被拒了、要先重新读」的记号：不会和任何文件的 SHA-256 一样。 */
+const MUST_REREAD = "0".repeat(64);
+
 export class ReadHashes {
   private readonly hashes = new Map<string, string>();
 
@@ -117,7 +120,9 @@ export class ReadHashes {
     if (response.ok && typeof response["sha256"] === "string") {
       this.hashes.set(key, response["sha256"]);
     } else if (!response.ok && response.code === "conflict") {
-      this.hashes.delete(key);
+      // 要它重新读：在读到新样子之前，这个窗口再写这个文件也带上一个对不上的样子，B 照样拒，
+      // 不会因为忘了旧样子就不带检查直接覆盖别人改的（§15.2）。
+      this.hashes.set(key, MUST_REREAD);
     }
   }
 }

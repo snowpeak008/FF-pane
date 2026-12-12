@@ -103,11 +103,12 @@ import {
   ackOwnerNotes,
   addOwnerNote,
   appendRecords,
+  findRecordsFolder,
   listOwnerNotes,
+  listRecordsFolders,
   markRecordsSynced,
   putRecordsChunk,
   type RecordsResult,
-  recordsFolderName,
   recordsRoot,
   recordsSizes,
 } from "./records-store";
@@ -155,7 +156,11 @@ export const PEER_DISCONNECTED_MESSAGE =
 
 /** 七-1 以前配对的，没有共享密钥（§4.3）。 */
 export const OLD_PAIRING_MESSAGE =
-  "这两台电脑是旧版 FF-pane 配对的，没有共享密钥：在对方的 FF-pane 上生成配对码，重新配对一次";
+  "这两台电脑是旧版 FF-pane 配对的，没有共享密钥：在对方的 FF-pane 上生成配对码，在本机设置 → 远程 → 添加设备里用这个码重新配对一次";
+
+/** 重新配对时对方认得这台电脑、没用上配对码（§4.3）。 */
+export const ALREADY_KNOWN_MESSAGE =
+  "对方已经认得这台电脑，这次没用上配对码：要重新配对，先在对方 FF-pane 的「已配对的电脑」里移除这台，再生成配对码";
 
 interface HelloInfo {
   readonly name: string;
@@ -249,6 +254,31 @@ export class RemoteService {
 
   setInterruptBridge(bridge: InterruptBridge): void {
     this.interruptBridge = bridge;
+    // 上次没定完的（A 重启了，请用户决定的那件事只在内存里）：重新请用户决定
+    void this.reissueDecisions().catch(() => undefined);
+  }
+
+  private async reissueDecisions(): Promise<void> {
+    const bridge = this.interruptBridge;
+    if (bridge === undefined) {
+      return;
+    }
+    for (const item of await this.interruptions.pending()) {
+      const what = `执行者「${item.windowTitle}」${item.taskTitle !== undefined ? `在任务「${item.taskTitle}」里` : ""}在 ${item.deviceName} 上起的命令「${item.command.slice(0, 120)}」`;
+      const decisionId = await bridge
+        .requestDecision({
+          projectId: item.projectId,
+          question: `${what}被你停了，接下来怎么办？`,
+          options: INTERRUPT_CHOICES,
+          onAnswer: (choice) => {
+            void this.interruptions.decide(item.id, decisionOf(choice));
+          },
+        })
+        .catch(() => undefined);
+      if (decisionId !== undefined) {
+        await this.interruptions.setDecisionId(item.id, decisionId);
+      }
+    }
   }
 
   /** A 端：B 的主人留言送到管理者那里（工作台起来以后接上，§6.4）。 */
@@ -581,6 +611,12 @@ export class RemoteService {
     return readRemoteRecords(project.rootPath, projectId, audit);
   }
 
+  /** B 端：这个项目有没有别的电脑同步来的记录（只看目录，便宜）。 */
+  async hasRecords(projectId: string): Promise<boolean> {
+    const project = (await this.options.listProjects()).find((p) => p.id === projectId);
+    return project === undefined ? false : (await listRecordsFolders(project.rootPath)).length > 0;
+  }
+
   /** B 端：B 的主人在「远程开发记录」里给那台 A 的管理者留言（§6.4）。A 下次同步时取走。 */
   async addRecordsNote(projectId: string, folder: string, text: string): Promise<void> {
     const project = (await this.options.listProjects()).find((p) => p.id === projectId);
@@ -597,7 +633,10 @@ export class RemoteService {
     project: { readonly rootPath: string },
     request: Extract<RemoteRequest, { op: `records.${string}` }>,
   ): Promise<RemoteResponse> {
-    const root = recordsRoot(project.rootPath, recordsFolderName(peer.name, peer.deviceId));
+    const root = recordsRoot(
+      project.rootPath,
+      await findRecordsFolder(project.rootPath, peer.name, peer.deviceId),
+    );
     const answer = (result: RecordsResult): RemoteResponse =>
       result.ok
         ? { ok: true, size: result.size }
@@ -898,6 +937,12 @@ export class RemoteService {
     const chosen = [...new Set(projectIds)].filter((id) => shared.has(id));
     if (chosen.length !== 1) {
       throw new Error("一次配对给对方一个项目（项目对项目，一对一）");
+    }
+    const owner = projectOwner(config, chosen[0] as string);
+    if (owner !== undefined) {
+      throw new Error(
+        `这个项目已经给了 ${owner.name}（一个项目只给一台电脑）：要给新的电脑，先在「已配对的电脑」里把它从那台拿下来`,
+      );
     }
     this.pairing.create(chosen);
   }
@@ -1225,6 +1270,11 @@ export class RemoteService {
     if (!isDeviceId(deviceId)) {
       throw new Error("对方没报设备 ID");
     }
+    // 对方会滚动密钥却没给共享密钥：它认得这台电脑的钥匙、直接放进来了，配对码没用上（§4.3）。
+    // 不登记、不动原来的密钥，说清楚怎么办。
+    if (secret === undefined && this.agreementFrom(response).shared.includes("pair.rolling")) {
+      throw new Error(ALREADY_KNOWN_MESSAGE);
+    }
     const device: KnownDevice = {
       deviceId,
       name: typeof response["name"] === "string" ? response["name"].slice(0, 40) : input.host,
@@ -1242,7 +1292,11 @@ export class RemoteService {
       (d) => d.deviceId === deviceId,
     );
     await this.updateClient((c) => withDevice(c, device));
-    if (before?.secretRef !== undefined && before.secretRef !== device.secretRef) {
+    if (
+      before?.secretRef !== undefined &&
+      device.secretRef !== undefined &&
+      before.secretRef !== device.secretRef
+    ) {
       await this.options.vault.forgetSecret?.(before.secretRef);
     }
     if (secret !== undefined) {
@@ -1355,7 +1409,9 @@ export class RemoteService {
     const ack = this.hellos.get(deviceId)?.agreement.shared.includes("msg.ack") === true;
     const channel = "projectId" in request ? request.projectId : "";
     const key = `${deviceId}|${channel}`;
-    const from = this.pollFrom.get(key);
+    // 按行号取输出：每个窗口（界面上的人算一个）各记各的，不拿别人的行号去取
+    const pollKey = `${key}|${"caller" in request ? (request.caller.windowId ?? "human") : ""}`;
+    const from = this.pollFrom.get(pollKey);
     const outgoing: RemoteRequest =
       ack && request.op === "shell.poll" && request.from === undefined && from !== undefined
         ? { ...request, from }
@@ -1363,7 +1419,9 @@ export class RemoteService {
           this.readHashes.outgoing(deviceId, request);
     const response = await sendReliably(outgoing, {
       send: (r) => this.pool.request(device, r, timeoutMs),
-      reset: () => this.pool.disconnect(deviceId),
+      // 不主动断开：断了的连接池会自己丢掉、下次重连；半死的连接靠心跳（10 秒 × 3）发现。
+      // 主动断开会把同一台设备上别的、正在等回复的请求一起掐掉（§7）。
+      reset: () => {},
       ack,
       makeMsgId: () => {
         this.msgSeq += 1;
@@ -1374,12 +1432,9 @@ export class RemoteService {
     this.notePeerDisconnected(deviceId, response);
     this.readHashes.observe(deviceId, request, response);
     // §15：记下正在跑的命令是哪个 AI 窗口起的（人在界面上停的时候要知道停的是谁的）
-    if (request.op === "shell.exec") {
-      if (
-        request.caller.windowId !== undefined &&
-        response.ok &&
-        response["status"] === "running"
-      ) {
+    // 只在命令真的起了、或者真的结束了的时候改；别的窗口被拒（「还在跑」）不动它。
+    if (request.op === "shell.exec" && response.ok) {
+      if (request.caller.windowId !== undefined && response["status"] === "running") {
         this.aiRunning.set(key, {
           windowId: request.caller.windowId,
           windowTitle: request.caller.windowTitle ?? request.caller.windowId,
@@ -1387,6 +1442,7 @@ export class RemoteService {
           at: this.now(),
         });
       } else {
+        // 人起的命令、或者马上跑完了：现在跑着的不是 AI 的
         this.aiRunning.delete(key);
       }
     } else if (
@@ -1400,7 +1456,7 @@ export class RemoteService {
       (request.op === "shell.exec" || request.op === "shell.poll") &&
       typeof response["next"] === "number"
     ) {
-      this.pollFrom.set(key, response["next"]);
+      this.pollFrom.set(pollKey, response["next"]);
     }
     if (!response.ok && response.code === "offline") {
       const at = this.lastOnline.get(deviceId);
@@ -1462,7 +1518,7 @@ export class RemoteService {
           const task = await this.interruptBridge
             ?.taskOfWindow({ projectId, windowId })
             .catch(() => undefined);
-          return checkInterruptions(items, action, task?.id);
+          return checkInterruptions(items, action, task);
         },
         ack: async (id, windowId) => (await this.interruptions.ack(id, windowId)) !== undefined,
       },
@@ -1614,9 +1670,17 @@ export class RemoteService {
     return response;
   }
 
-  async clientInterrupt(workspaceId: string): Promise<RemoteResponse> {
+  async clientInterrupt(workspaceId: string, expectStartedAt?: number): Promise<RemoteResponse> {
     const target = await this.workspaceTarget(workspaceId);
     const running = this.aiRunning.get(`${target.deviceId}|${target.remoteProjectId}`);
+    // §15.2：人看到的是那一条才停；这期间换成别的命令（或者那条已经跑完）就不停，让人重新看
+    if (expectStartedAt !== undefined && running?.at !== expectStartedAt) {
+      return {
+        ok: false,
+        code: "busy",
+        error: "要停的那条命令已经跑完或换了一条，没停：再点一次停止，看清楚现在跑的是谁的",
+      };
+    }
     const response = await this.request(target.deviceId, {
       op: "shell.interrupt",
       projectId: target.remoteProjectId,

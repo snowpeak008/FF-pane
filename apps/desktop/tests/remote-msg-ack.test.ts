@@ -713,7 +713,7 @@ describe("写文件带读到的样子（§15.2）", () => {
       caller: caller(windowId),
     }) as const;
 
-  it("同一个窗口读过再写自动带上；别的窗口、别的设备、没读过的不带；写成功记新的样子；被拒忘掉", () => {
+  it("同一个窗口读过再写自动带上；别的窗口、别的设备、没读过的不带；写成功记新的样子；被拒了要先重新读", () => {
     const hashes = new ReadHashes();
     expect(hashes.outgoing("B", write("w1"))).not.toHaveProperty("expectSha256");
     hashes.observe("B", read("w1"), { ok: true, sha256: "a".repeat(64) });
@@ -726,7 +726,11 @@ describe("写文件带读到的样子（§15.2）", () => {
     expect(hashes.outgoing("C", write("w1"))).not.toHaveProperty("expectSha256");
     hashes.observe("B", write("w1"), { ok: true, sha256: "b".repeat(64) });
     expect(hashes.outgoing("B", write("w1"))).toMatchObject({ expectSha256: "b".repeat(64) });
+    // 被拒了：没重新读之前再写，带一个对不上的样子，B 照样拒（不会不带检查直接覆盖）
     hashes.observe("B", write("w1"), { ok: false, code: "conflict", error: "被改了" });
-    expect(hashes.outgoing("B", write("w1"))).not.toHaveProperty("expectSha256");
+    expect(hashes.outgoing("B", write("w1"))).toMatchObject({ expectSha256: "0".repeat(64) });
+    // 重新读了：带新的样子
+    hashes.observe("B", read("w1"), { ok: true, sha256: "c".repeat(64) });
+    expect(hashes.outgoing("B", write("w1"))).toMatchObject({ expectSha256: "c".repeat(64) });
   });
 });

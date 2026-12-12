@@ -61,10 +61,12 @@ export function RemoteSessionsBadge(): ReactElement | null {
   const only = connected.length === 1 ? connected[0] : undefined;
   const label =
     only !== undefined
-      ? t("remote.session.badgeDeveloped", {
-          project: only.projects.join(t("remote.featureSep")) || "?",
-          device: only.name,
-        })
+      ? only.projects.length > 0
+        ? t("remote.session.badgeDeveloped", {
+            project: only.projects.join(t("remote.featureSep")),
+            device: only.name,
+          })
+        : t("remote.session.connectedNoProject", { device: only.name })
       : connected.length > 1
         ? t("remote.session.badgeDevelopedMany", { count: connected.length })
         : incoming.count > 0

@@ -13,7 +13,7 @@ import {
   type WorkbenchPermissionLevel,
 } from "@ff-pane/shared";
 import { RefreshCw, Search } from "lucide-react";
-import { type ReactElement, useCallback, useEffect, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type {
@@ -81,6 +81,7 @@ function useCountdown(until: number | undefined): number {
     if (until === undefined) {
       return undefined;
     }
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [until]);
@@ -170,6 +171,9 @@ function ThisDevicePanel(): ReactElement {
   const [addProject, setAddProject] = useState("");
   const [pairPick, setPairPick] = useState<readonly string[]>([]);
   const [removePeer, setRemovePeer] = useState<string | undefined>();
+  const [disconnectPeer, setDisconnectPeer] = useState<
+    { readonly deviceId: string; readonly name: string } | undefined
+  >();
   const [busy, setBusy] = useState(false);
   const [enabledShown, setEnabledShown] = useState<boolean | undefined>();
 
@@ -209,6 +213,28 @@ function ThisDevicePanel(): ReactElement {
   };
 
   const countdown = useCountdown(view?.pairing?.rotatesAt);
+  const closesIn = useCountdown(view?.pairing?.endsAt);
+  // 选过的项目已经给了别的电脑（刚配对完、或者在别处给了）：不再算选中，免得把它从那台电脑拿走
+  useEffect(() => {
+    if (view === undefined) {
+      return;
+    }
+    const given = new Set(
+      view.shares.filter((s) => s.givenTo !== undefined).map((s) => s.projectId),
+    );
+    setPairPick((prev) =>
+      prev.some((id) => given.has(id)) ? prev.filter((id) => !given.has(id)) : prev,
+    );
+  }, [view]);
+  // 配对自己关了（10 分钟没配上）：说一声
+  const hadPairing = useRef(false);
+  useEffect(() => {
+    const has = view?.pairing !== undefined;
+    if (hadPairing.current && !has && view !== undefined) {
+      toast.message(t("remote.pairing.closed"));
+    }
+    hadPairing.current = has;
+  }, [view, t]);
   const pausedFor = useCountdown(view?.pairing?.pausedUntil);
   // 码到点就换：倒数到 0 时马上取新码，不等下一次 3 秒的刷新。
   useEffect(() => {
@@ -433,10 +459,18 @@ function ThisDevicePanel(): ReactElement {
                 {view.pairing.code}
               </span>
               <span className="text-xs text-fg-muted" data-testid="remote-pairing-status">
-                {t("remote.pairing.status", {
-                  seconds: countdown,
-                  fp: shortFp(view.fingerprint),
+                {t("remote.pairing.forProject", {
+                  project: view.pairing.projectIds
+                    .map((id) => view.shares.find((s) => s.projectId === id)?.projectName ?? id)
+                    .join(t("remote.featureSep")),
                 })}
+                {view.pairing.rotatesAt >= view.pairing.endsAt
+                  ? t("remote.pairing.endingIn", { seconds: countdown })
+                  : t("remote.pairing.status", {
+                      seconds: countdown,
+                      minutes: Math.max(1, Math.ceil(closesIn / 60)),
+                    })}
+                {t("remote.pairing.checkFp", { fp: shortFp(view.fingerprint) })}
               </span>
               {view.pairing.pausedUntil !== undefined && pausedFor > 0 ? (
                 <span className="text-xs text-warning-text" data-testid="remote-pairing-paused">
@@ -552,11 +586,7 @@ function ThisDevicePanel(): ReactElement {
                   size="sm"
                   variant="ghost"
                   data-testid={`remote-peer-${peer.deviceId}-disconnect`}
-                  onClick={() =>
-                    void apply(() =>
-                      invokeQuery("remote:peer-disconnect", { deviceId: peer.deviceId }),
-                    )
-                  }
+                  onClick={() => setDisconnectPeer({ deviceId: peer.deviceId, name: peer.name })}
                 >
                   {t("remote.peers.disconnect")}
                 </Button>
@@ -589,6 +619,11 @@ function ThisDevicePanel(): ReactElement {
                       share.givenTo !== undefined && share.givenTo.deviceId !== peer.deviceId
                     }
                     checked={peer.projectIds.includes(share.projectId)}
+                    aria-describedby={
+                      share.givenTo !== undefined && share.givenTo.deviceId !== peer.deviceId
+                        ? `given-${peer.deviceId}-${share.projectId}`
+                        : undefined
+                    }
                     onChange={(e) => {
                       const projectIds = e.target.checked
                         ? [...peer.projectIds, share.projectId]
@@ -602,12 +637,39 @@ function ThisDevicePanel(): ReactElement {
                     }}
                   />
                   {share.projectName}
+                  {share.givenTo !== undefined && share.givenTo.deviceId !== peer.deviceId ? (
+                    <span
+                      id={`given-${peer.deviceId}-${share.projectId}`}
+                      className="text-fg-subtle"
+                    >
+                      {t("remote.pairing.givenTo", { name: share.givenTo.name })}
+                    </span>
+                  ) : null}
                 </label>
               ))}
             </div>
           </div>
         ))}
       </div>
+      <ConfirmDialog
+        open={disconnectPeer !== undefined}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDisconnectPeer(undefined);
+          }
+        }}
+        title={t("remote.peers.disconnectTitle", { device: disconnectPeer?.name ?? "" })}
+        description={t("remote.peers.disconnectBody")}
+        tone="primary"
+        confirmLabel={t("remote.peers.disconnect")}
+        onConfirm={() => {
+          const target = disconnectPeer;
+          setDisconnectPeer(undefined);
+          if (target !== undefined) {
+            void apply(() => invokeQuery("remote:peer-disconnect", { deviceId: target.deviceId }));
+          }
+        }}
+      />
       <ConfirmDialog
         open={removePeer !== undefined}
         onOpenChange={(open) => {
@@ -888,52 +950,63 @@ function ShareMount({
         {" · "}
         {t(`remote.shell.${share.shell}`)}
       </span>
-      <select
-        className={cn(inputVariants({}), "w-44 cursor-pointer")}
-        value={projectId}
-        aria-label={t("remote.workspaces.pickProject")}
-        data-testid={`remote-mount-project-${share.projectId}`}
-        onChange={(e) => setProjectId(e.target.value)}
-      >
-        <option value="">{t("remote.workspaces.pickProject")}</option>
-        {projects.map((p) => (
-          <option key={String(p.id)} value={String(p.id)}>
-            {p.name}
-          </option>
-        ))}
-      </select>
-      <Input
-        className="w-40"
-        value={label}
-        aria-label={t("remote.workspaces.label")}
-        data-testid={`remote-mount-label-${share.projectId}`}
-        onChange={(e) => setLabel(e.target.value)}
-      />
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={projectId === "" || label.trim() === ""}
-        data-testid={`remote-mount-add-${share.projectId}`}
-        onClick={() =>
-          void act<RemoteClientResult>(
-            () =>
-              invokeQuery("remote:workspace-add", {
-                projectId,
-                deviceId: device.deviceId,
-                remoteProjectId: share.projectId,
-                label,
-              }),
-            t("remote.saveFailed"),
-          ).then((result) => {
-            if (result?.ok === true) {
-              setProjectId("");
-              onDone(result.client);
+      {projects.length === 0 ? (
+        <span
+          className="text-xs text-fg-muted"
+          data-testid={`remote-mount-none-${share.projectId}`}
+        >
+          {t("remote.workspaces.noFreeProject")}
+        </span>
+      ) : (
+        <>
+          <select
+            className={cn(inputVariants({}), "w-44 cursor-pointer")}
+            value={projectId}
+            aria-label={t("remote.workspaces.pickProject")}
+            data-testid={`remote-mount-project-${share.projectId}`}
+            onChange={(e) => setProjectId(e.target.value)}
+          >
+            <option value="">{t("remote.workspaces.pickProject")}</option>
+            {projects.map((p) => (
+              <option key={String(p.id)} value={String(p.id)}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <Input
+            className="w-40"
+            value={label}
+            aria-label={t("remote.workspaces.label")}
+            data-testid={`remote-mount-label-${share.projectId}`}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={projectId === "" || label.trim() === ""}
+            data-testid={`remote-mount-add-${share.projectId}`}
+            onClick={() =>
+              void act<RemoteClientResult>(
+                () =>
+                  invokeQuery("remote:workspace-add", {
+                    projectId,
+                    deviceId: device.deviceId,
+                    remoteProjectId: share.projectId,
+                    label,
+                  }),
+                t("remote.saveFailed"),
+              ).then((result) => {
+                if (result?.ok === true) {
+                  setProjectId("");
+                  onDone(result.client);
+                }
+              })
             }
-          })
-        }
-      >
-        {t("remote.workspaces.mount")}
-      </Button>
+          >
+            {t("remote.workspaces.mount")}
+          </Button>
+        </>
+      )}
     </div>
   );
 }

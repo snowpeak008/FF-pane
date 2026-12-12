@@ -24,6 +24,8 @@ export const RECORDS_TICK_BUDGET = 8 * 1024 * 1024;
 const TAIL_BYTES = 4096;
 /** 对方离线时多久再试。 */
 const OFFLINE_BACKOFF_MS = 30_000;
+/** 对方不给（项目收回、断开、功能对不上）时多久再试。 */
+const REFUSED_BACKOFF_MS = 5 * 60_000;
 
 const CALLER = { permission: "read-only" as const, windowTitle: "管理记录同步" };
 
@@ -296,6 +298,19 @@ export class RecordsSyncer {
         response.code === "unconfirmed")
     ) {
       this.offlineUntil.set(target.deviceId, this.deps.now() + OFFLINE_BACKOFF_MS);
+      this.invalidate(target.deviceId);
+      return undefined;
+    }
+    // 对方不给了（项目收回、给了别的电脑、主人断开、功能对不上）：过 5 分钟再看，别每 5 秒问一次
+    if (
+      !response.ok &&
+      (response.code === "no-project" ||
+        response.code === "denied" ||
+        response.code === "disconnected" ||
+        response.code === "missing-required" ||
+        response.code === "unsupported")
+    ) {
+      this.offlineUntil.set(target.deviceId, this.deps.now() + REFUSED_BACKOFF_MS);
       this.invalidate(target.deviceId);
       return undefined;
     }

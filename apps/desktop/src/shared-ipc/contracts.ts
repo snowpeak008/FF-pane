@@ -2226,7 +2226,11 @@ export interface IpcInvokeContracts {
   /** 画板左边的任务清单（只读）：未完成的加最近结束的，并开始监听账本，变了发 workbench:tasks-changed。 */
   "workbench:get-task-board": {
     request: { readonly projectId: ProjectId };
-    response: { readonly items: readonly TaskBoardItem[]; readonly recovered: boolean };
+    response: {
+      readonly items: readonly TaskBoardItem[];
+      readonly recovered: boolean;
+      readonly unreadable?: boolean;
+    };
   };
   /** 画板待检查数（T11.0c）。画板按钮一出来就取一次，之后跟着 workbench:canvas-pending 变。 */
   "workbench:get-canvas-pending": {
@@ -2459,6 +2463,11 @@ export interface IpcInvokeContracts {
     request: { readonly projectId: string };
     response: RemoteRecordsView;
   };
+  /** B 端：本机这个项目有没有别的电脑同步来的管理记录（工作台标题栏的按钮要不要显示；便宜）。 */
+  "remote:records-has": {
+    request: { readonly projectId: string };
+    response: { readonly has: boolean };
+  };
   /** B 端：B 的主人给那台 A 的管理者留言（§6.4）。 */
   "remote:records-note": {
     request: { readonly projectId: string; readonly folder: string; readonly text: string };
@@ -2549,7 +2558,8 @@ export interface IpcInvokeContracts {
     response: { readonly ok: boolean; readonly error?: string };
   };
   "remote:client-session-interrupt": {
-    request: { readonly workspaceId: string };
+    /** expectStartedAt：停之前看到的那条 AI 命令什么时候起的；现在跑的不是它就不停（§15.2）。 */
+    request: { readonly workspaceId: string; readonly expectStartedAt?: number };
     response: { readonly ok: boolean; readonly error?: string };
   };
   /** 停之前先看停的是谁的（§15.2）：AI 起的写清楚哪个执行者、哪个任务、多久以前起的。 */
@@ -2562,6 +2572,8 @@ export interface IpcInvokeContracts {
         readonly startedAt: number;
         readonly taskTitle?: string;
       };
+      /** 查不出来（出错了）：界面当可能是 AI 的，先警告再停。 */
+      readonly unknown?: true;
     };
   };
   /** T11.20：Claude 版本够不够、Windows 沙盒装没装。 */
@@ -2875,6 +2887,7 @@ export const INVOKE_CHANNELS = [
   "remote:device-remove",
   "remote:device-reconnect",
   "remote:records-view",
+  "remote:records-has",
   "remote:records-note",
   "remote:workspace-add",
   "remote:workspace-remove",

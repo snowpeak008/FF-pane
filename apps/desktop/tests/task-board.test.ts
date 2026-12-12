@@ -208,6 +208,19 @@ describe("清单的排法和时间", () => {
     ]);
   });
 
+  it("账本被直接改成两层、或者互相指着：每条都还在，挂不上的当顶层", () => {
+    const rows = nestTaskGroup([
+      item("top", "submitted", 1),
+      sub("mid", "top", 2),
+      sub("deep", "mid", 3),
+      sub("x", "y", 4),
+      sub("y", "x", 5),
+    ]);
+    expect(rows.map((row) => row.item.id).sort()).toEqual(["deep", "mid", "top", "x", "y"]);
+    expect(rows.find((row) => row.item.id === "mid")?.depth).toBe(1);
+    expect(rows.find((row) => row.item.id === "deep")?.depth).toBe(0);
+  });
+
   it("多久以前：刚刚、分钟、小时、天；将来的当刚刚", () => {
     const now = 10 * 24 * 3_600_000;
     expect(taskAgeOf(now - 30_000, now)).toEqual({ unit: "now" });

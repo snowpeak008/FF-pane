@@ -144,6 +144,9 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
     "remote:device-remove": ({ deviceId }) => client(() => service.removeDevice(String(deviceId))),
     "remote:device-reconnect": ({ deviceId }) => client(() => service.reconnect(String(deviceId))),
     "remote:records-view": ({ projectId }) => service.recordsView(String(projectId)),
+    "remote:records-has": async ({ projectId }) => ({
+      has: await service.hasRecords(String(projectId)).catch(() => false),
+    }),
     "remote:records-note": async ({ projectId, folder, text }) => {
       try {
         await service.addRecordsNote(String(projectId), String(folder), String(text));
@@ -264,10 +267,13 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
         }
       }),
     "remote:client-interrupt-preview": ({ workspaceId }) =>
-      service.clientInterruptPreview(String(workspaceId)).catch(() => ({})),
-    "remote:client-session-interrupt": ({ workspaceId }) =>
+      service.clientInterruptPreview(String(workspaceId)).catch(() => ({ unknown: true as const })),
+    "remote:client-session-interrupt": ({ workspaceId, expectStartedAt }) =>
       simple(async () => {
-        const response = await service.clientInterrupt(String(workspaceId));
+        const response = await service.clientInterrupt(
+          String(workspaceId),
+          typeof expectStartedAt === "number" ? expectStartedAt : undefined,
+        );
         if (!response.ok) {
           throw new Error(response.error);
         }

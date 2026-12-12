@@ -58,36 +58,60 @@ const item = (over: Partial<Interruption> = {}): Interruption => ({
 });
 
 describe("中断的规则", () => {
+  const stuck = { id: "t1", status: "blocked" };
   it("没确认：跑命令、写文件、停命令都拦，读的放行但最前面写上", () => {
     for (const action of ["shell", "write", "interrupt"]) {
-      expect(checkInterruptions([item()], action, "t1").block).toContain("被用户手动停了");
+      expect(checkInterruptions([item()], action, stuck).block).toContain("被用户手动停了");
     }
-    const read = checkInterruptions([item()], "read", "t1");
+    const read = checkInterruptions([item()], "read", stuck);
     expect(read.block).toBeUndefined();
     expect(read.prefix).toContain("interruption=i-1");
   });
 
-  it("确认了、用户还没定（或先放着）：同一个任务里跑命令还拦，写文件放行；换了任务不拦；重跑、取消不拦", () => {
-    expect(checkInterruptions([item({ acked: true })], "shell", "t1").block).toContain(
-      "等用户决定",
-    );
-    expect(checkInterruptions([item({ acked: true })], "write", "t1").block).toBeUndefined();
+  it("确认了：任务还卡在被中断那里才锁跑命令，写文件放行；任务被接着派了、换了任务、重跑、取消都不锁", () => {
+    const acked = item({ acked: true });
+    expect(checkInterruptions([acked], "shell", stuck).block).toContain("等用户决定");
+    expect(checkInterruptions([acked], "write", stuck).block).toBeUndefined();
     expect(
-      checkInterruptions([item({ acked: true, decision: "hold" })], "shell", "t1").block,
+      checkInterruptions([item({ acked: true, decision: "hold" })], "shell", stuck).block,
     ).toBeDefined();
-    expect(checkInterruptions([item({ acked: true })], "shell", "t2").block).toBeUndefined();
+    // 管理者按用户的意思把任务接着派了（不再卡住）：解锁，不会因为决定丢了一直锁着
     expect(
-      checkInterruptions([item({ acked: true, decision: "rerun" })], "shell", "t1").block,
+      checkInterruptions([acked], "shell", { id: "t1", status: "doing" }).block,
     ).toBeUndefined();
     expect(
-      checkInterruptions([item({ acked: true, decision: "cancel" })], "shell", "t1").block,
+      checkInterruptions([acked], "shell", { id: "t2", status: "doing" }).block,
+    ).toBeUndefined();
+    expect(checkInterruptions([acked], "shell", undefined).block).toBeUndefined();
+    expect(
+      checkInterruptions([item({ acked: true, decision: "rerun" })], "shell", stuck).block,
+    ).toBeUndefined();
+    expect(
+      checkInterruptions([item({ acked: true, decision: "cancel" })], "shell", stuck).block,
     ).toBeUndefined();
   });
 
-  it("用户选的话 → 怎么办", () => {
+  it("没有任务的：只在真的在等用户决定时锁（请不了用户决定、或者先放着的，不锁死）", () => {
+    const noTask = (over: Partial<Interruption> = {}): Interruption => {
+      const { taskId: _id, taskTitle: _title, ...rest } = item({ acked: true, ...over });
+      return rest;
+    };
+    expect(
+      checkInterruptions([noTask({ decisionId: "d-1" })], "shell", undefined).block,
+    ).toBeDefined();
+    expect(checkInterruptions([noTask()], "shell", undefined).block).toBeUndefined();
+    expect(
+      checkInterruptions([noTask({ decisionId: "d-1", decision: "hold" })], "shell", undefined)
+        .block,
+    ).toBeUndefined();
+  });
+
+  it("用户选的话 → 怎么办：只认原样的选项，写了别的当先放着", () => {
     expect(decisionOf("重跑")).toBe("rerun");
+    expect(decisionOf(" 重跑 ")).toBe("rerun");
     expect(decisionOf("取消这个任务")).toBe("cancel");
     expect(decisionOf("先放着")).toBe("hold");
+    expect(decisionOf("先不要重跑")).toBe("hold");
     expect(decisionOf("我等会儿再说")).toBe("hold");
   });
 
@@ -199,13 +223,15 @@ describe("真的走一遍：A 的人停了执行者在 B 上跑的命令", () =>
     closers.push(() => a.close());
     // 工作台那边是假的：记下中断、管理者的消息、请用户决定
     const marked: string[] = [];
+    let taskStatus = "doing";
     const toManager: string[] = [];
     const decisions: { question: string; onAnswer: (choice: string) => void }[] = [];
     a.setInterruptBridge({
       taskOfWindow: async ({ windowId }) =>
-        windowId === "w-exec" ? { id: "t-sea", title: "重做海面" } : undefined,
+        windowId === "w-exec" ? { id: "t-sea", title: "重做海面", status: taskStatus } : undefined,
       markTaskInterrupted: async ({ taskId, note }) => {
         marked.push(`${taskId}：${note}`);
+        taskStatus = "blocked";
       },
       notifyManager: async ({ text }) => {
         toManager.push(text);

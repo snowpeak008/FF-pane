@@ -21,7 +21,9 @@ export interface InterruptBridge {
   readonly taskOfWindow: (input: {
     readonly projectId: string;
     readonly windowId: string;
-  }) => Promise<{ readonly id: string; readonly title: string } | undefined>;
+  }) => Promise<
+    { readonly id: string; readonly title: string; readonly status: string } | undefined
+  >;
   readonly markTaskInterrupted: (input: {
     readonly projectId: string;
     readonly taskId: string;
@@ -60,12 +62,13 @@ export interface Interruption {
   readonly decisionId?: string;
 }
 
-/** 用户选的那一项 → 怎么办（写了别的话当「先放着」）。 */
+/** 用户选的那一项 → 怎么办。只认原样的选项；写了别的话（比如「先不要重跑」）当「先放着」。 */
 export function decisionOf(choice: string): InterruptDecision {
-  if (choice.includes("重跑")) {
+  const picked = choice.trim();
+  if (picked === INTERRUPT_CHOICES[0]) {
     return "rerun";
   }
-  if (choice.includes("取消")) {
+  if (picked === INTERRUPT_CHOICES[2]) {
     return "cancel";
   }
   return "hold";
@@ -155,6 +158,12 @@ export class InterruptionBook {
     await this.save();
   }
 
+  /** 还在等用户决定的（A 重启后要重新请用户决定：上次的决定只在内存里）。 */
+  async pending(): Promise<readonly Interruption[]> {
+    await this.load();
+    return this.items.filter((item) => item.decision === "pending");
+  }
+
   /** 用户定了。 */
   async decide(id: string, decision: InterruptDecision): Promise<Interruption | undefined> {
     await this.load();
@@ -178,7 +187,7 @@ export class InterruptionBook {
 export function checkInterruptions(
   items: readonly Interruption[],
   action: string,
-  currentTaskId: string | undefined,
+  currentTask: { readonly id: string; readonly status: string } | undefined,
 ): { readonly block?: string; readonly prefix: string } {
   const unacked = items.filter((item) => !item.acked);
   const prefix = unacked.map(interruptNotice).join("\n");
@@ -187,11 +196,17 @@ export function checkInterruptions(
     return { block: prefix, prefix };
   }
   if (action === "shell") {
-    const locked = items.find(
-      (item) =>
-        (item.decision === "pending" || item.decision === "hold") &&
-        (item.taskId === undefined || item.taskId === currentTaskId),
-    );
+    // 锁跟着任务走：任务还卡在被中断那里才锁；管理者按用户的意思把任务接着派（不再卡住）就解了，
+    // 不会因为决定丢了（比如 A 重启）一直锁着。没有任务的，只在真的在等用户决定时锁。
+    const locked = items.find((item) => {
+      if (item.decision !== "pending" && item.decision !== "hold") {
+        return false;
+      }
+      if (item.taskId !== undefined) {
+        return currentTask?.id === item.taskId && currentTask.status === "blocked";
+      }
+      return item.decision === "pending" && item.decisionId !== undefined;
+    });
     if (locked !== undefined) {
       return { block: lockedText(locked), prefix };
     }

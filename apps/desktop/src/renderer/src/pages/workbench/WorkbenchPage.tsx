@@ -425,7 +425,7 @@ export function WorkbenchPage(): ReactElement {
           </div>
         )}
         <WorkbenchDrawer projectId={entry.id} />
-        <WorkbenchCanvasPanel projectId={entry.id} />
+        <WorkbenchCanvasPanel key={entry.id} projectId={entry.id} />
       </div>
       <ConfirmDialog
         open={confirmCloseTabId !== null}

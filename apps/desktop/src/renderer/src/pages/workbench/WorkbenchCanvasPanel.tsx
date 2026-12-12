@@ -87,6 +87,15 @@ function readTaskListOpen(): boolean {
   }
 }
 
+/** 画板上面又开了一个对话框（比如彻底删除的确认）：键盘交给它。 */
+export function overlayDialogOpen(): boolean {
+  return (
+    document.querySelector(
+      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+    ) !== null
+  );
+}
+
 function isTypingTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLInputElement ||
@@ -122,8 +131,16 @@ export function WorkbenchCanvasPanel({
   const [page, setPageState] = useState(0);
   /** 离开第一页时冻住的格子（行号）；回到第一页就放开。 */
   const [frozen, setFrozen] = useState<ReadonlySet<string> | null>(null);
+  /**
+   * 「只看待检查」时，这次开着大图看过的行（看了就不算待检查了）先留在格子里，
+   * 不然大图里的前一张、后一张找不到当前这张、格子也一张张往前挪。关了大图才放掉。
+   */
+  const [keptRows, setKeptRows] = useState<ReadonlySet<string>>(() => new Set());
 
+  /** 每次拿到画板都记一个号：先发的读取晚到，不盖掉后来的编辑结果。 */
+  const boardSeq = useRef(0);
   const adopt = (data: WorkbenchGetCanvasResponse): CanvasBoard => {
+    boardSeq.current += 1;
     const next = data.board;
     setBoard(next);
     setTrash(data.trash);
@@ -146,8 +163,10 @@ export function WorkbenchCanvasPanel({
   openRef.current = open;
 
   const reload = useCallback(async () => {
+    boardSeq.current += 1;
+    const mine = boardSeq.current;
     const settled = await invokeQuery("workbench:get-canvas", { projectId });
-    if (!openRef.current) {
+    if (!openRef.current || mine !== boardSeq.current) {
       return;
     }
     if (settled.status === "error") {
@@ -178,7 +197,7 @@ export function WorkbenchCanvasPanel({
       reloading.current = true;
       void reload().finally(() => {
         reloading.current = false;
-        if (reloadAgain.current) {
+        if (reloadAgain.current && openRef.current) {
           reloadAgain.current = false;
           scheduleReload();
         }
@@ -214,6 +233,9 @@ export function WorkbenchCanvasPanel({
 
   useEffect(() => {
     setViewerOpen(viewerPath !== null);
+    if (viewerPath === null) {
+      setKeptRows((before) => (before.size === 0 ? before : new Set()));
+    }
   }, [setViewerOpen, viewerPath]);
 
   useSubscription("workbench:canvas-changed", (payload) => {
@@ -248,8 +270,11 @@ export function WorkbenchCanvasPanel({
   );
   const pendingCount = pendingRows.size;
   const filtered = useMemo(
-    () => (pendingOnly ? allEntries.filter((entry) => pendingRows.has(entry.rowId)) : allEntries),
-    [allEntries, pendingOnly, pendingRows],
+    () =>
+      pendingOnly
+        ? allEntries.filter((entry) => pendingRows.has(entry.rowId) || keptRows.has(entry.rowId))
+        : allEntries,
+    [allEntries, pendingOnly, pendingRows, keptRows],
   );
   const { shown, newCount } = useMemo(() => freezeEntries(filtered, frozen), [filtered, frozen]);
   const pageCount = pageCountOf(shown.length, pageSize);
@@ -258,6 +283,12 @@ export function WorkbenchCanvasPanel({
     () => pageSlice(shown, currentPage, pageSize),
     [shown, currentPage, pageSize],
   );
+  // 不管怎么回到第一页的（换每页张数、删了图页数变少），都放开冻住，新图照常排进来。
+  useEffect(() => {
+    if (currentPage === 0 && frozen !== null) {
+      setFrozen(null);
+    }
+  }, [currentPage, frozen]);
 
   /** 翻页：离开第一页时冻住当前的格子，回到第一页放开。 */
   const goToPage = (next: number, total = shown.length): void => {
@@ -297,7 +328,9 @@ export function WorkbenchCanvasPanel({
     }
     const inAll = pageOfPath(allEntries, path, pageSize);
     setPendingOnly(false);
-    setFrozen(null);
+    setFrozen(
+      inAll !== undefined && inAll > 0 ? new Set(allEntries.map((entry) => entry.rowId)) : null,
+    );
     setPageState(inAll ?? 0);
   };
 
@@ -351,6 +384,10 @@ export function WorkbenchCanvasPanel({
     setSelectedPath(path);
     setViewerPath(path);
     setViewerPendingOnly(pendingQueue);
+    const row = allEntries.find((entry) => entry.versions.includes(path))?.rowId;
+    if (row !== undefined && pendingRows.has(row)) {
+      setKeptRows((before) => new Set(before).add(row));
+    }
     if (needsTonyReview(notes[path])) {
       void applyEdit({ kind: "review", path, state: "seen" });
     }
@@ -422,7 +459,16 @@ export function WorkbenchCanvasPanel({
       return;
     }
     const onKey = (event: KeyboardEvent): void => {
-      if (isTypingTarget(event.target)) {
+      if (
+        isTypingTarget(event.target) ||
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        purging !== null ||
+        overlayDialogOpen()
+      ) {
         return;
       }
       if (viewerPath !== null) {

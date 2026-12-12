@@ -94,6 +94,8 @@ export interface LedgerReadResult {
   readonly tasks: readonly LedgerTask[];
   /** active.json 坏了，这份是从备份恢复的。 */
   readonly recovered: boolean;
+  /** active.json 坏了，备份也都读不了：只能当空账本。 */
+  readonly unreadable?: boolean;
 }
 
 /** 读未完成账本。文件不存在是空账本；坏了依次试备份，都不行才当空账本并标 recovered。 */
@@ -113,7 +115,7 @@ export async function readOpenLedger(projectRoot: string): Promise<LedgerReadRes
       return { tasks: restored, recovered: true };
     }
   }
-  return { tasks: [], recovered: true };
+  return { tasks: [], recovered: true, unreadable: true };
 }
 
 /** 人读视图：未完成的任务按管理者的顺序列出。 */

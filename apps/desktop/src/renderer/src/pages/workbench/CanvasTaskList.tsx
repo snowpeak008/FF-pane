@@ -14,6 +14,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,7 +27,6 @@ import {
   type TaskBoardItem,
   type TaskBoardStatus,
   taskAgeOf,
-  taskGroupOf,
 } from "../../../../shared/workbench/task-board";
 import { invokeQuery } from "../../ipc/query";
 import { useSubscription } from "../../ipc/useSubscription";
@@ -86,6 +86,10 @@ export function CanvasTaskList({ projectId }: { readonly projectId: ProjectId })
   const [items, setItems] = useState<readonly TaskBoardItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [recovered, setRecovered] = useState(false);
+  const [unreadable, setUnreadable] = useState(false);
+  /** 换了项目以后，上一个项目晚到的结果不要。 */
+  const projectRef = useRef(projectId);
+  projectRef.current = projectId;
   /** 折起来的组；已完成默认折起来。 */
   const [folded, setFolded] = useState<ReadonlySet<TaskBoardGroupKey>>(() => new Set(["done"]));
   /** 展开看完整执行情况的那几条。 */
@@ -95,6 +99,9 @@ export function CanvasTaskList({ projectId }: { readonly projectId: ProjectId })
 
   const reload = useCallback(async () => {
     const settled = await invokeQuery("workbench:get-task-board", { projectId });
+    if (projectRef.current !== projectId) {
+      return;
+    }
     if (settled.status === "error") {
       // 清单只是看的：读不到不弹提示，在清单里写一行。
       setFailed(true);
@@ -103,6 +110,7 @@ export function CanvasTaskList({ projectId }: { readonly projectId: ProjectId })
     setFailed(false);
     setItems(settled.data.items);
     setRecovered(settled.data.recovered);
+    setUnreadable(settled.data.unreadable === true);
   }, [projectId]);
 
   useEffect(() => {
@@ -118,7 +126,9 @@ export function CanvasTaskList({ projectId }: { readonly projectId: ProjectId })
 
   const groups = groupTaskBoard(items ?? []);
   const titles = new Map((items ?? []).map((item) => [item.id, item.title]));
-  const openCount = (items ?? []).filter((item) => taskGroupOf(item.status) !== "done").length;
+  const openCount = groups
+    .filter((group) => group.key !== "done")
+    .reduce((sum, group) => sum + group.items.length, 0);
 
   const ageText = (age: TaskAge): string =>
     age.unit === "now"
@@ -247,7 +257,9 @@ export function CanvasTaskList({ projectId }: { readonly projectId: ProjectId })
         ) : null}
         {recovered ? (
           <p className="px-1 pb-1 text-xs text-warning-text">
-            {t("workbench.canvas.tasks.recovered")}
+            {unreadable
+              ? t("workbench.canvas.tasks.unreadable")
+              : t("workbench.canvas.tasks.recovered")}
           </p>
         ) : null}
         {items !== null && items.length === 0 && !failed ? (

@@ -411,6 +411,74 @@ describe("按窗口给工具（省 token）", () => {
         params: { name: "ffpane_remote", arguments: {} },
       });
       expect(call.result.content?.[0]?.text).toBe("ran ffpane_remote");
+      // 同一批里既列清单又调用被藏起来的工具：调用照样认
+      const both = (await (
+        await fetch(server.url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            Authorization: `Bearer ${plain}`,
+          },
+          body: JSON.stringify([
+            { jsonrpc: "2.0", id: 3, method: "tools/list" },
+            {
+              jsonrpc: "2.0",
+              id: 4,
+              method: "tools/call",
+              params: { name: "ffpane_remote", arguments: {} },
+            },
+          ]),
+        })
+      ).json()) as { id: number; result?: { content?: { text: string }[] } }[];
+      expect(both.find((r) => r.id === 4)?.result?.content?.[0]?.text).toBe("ran ffpane_remote");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("窗口能用的工具变了（比如挂上了远程工作区）：下一次流式调用的回复里先告诉它清单变了，只说一次", async () => {
+    const tokens = createWindowTokenRegistry();
+    const token = tokens.issue("win-a");
+    let remote = false;
+    const server = await createWorkbenchMcpHttpServer({
+      tokens,
+      name: "ffpane-workbench",
+      version: "1.0.0",
+      tools: WORKBENCH_MCP_TOOLS,
+      toolsFor: async () => workbenchToolsFor({ remote, runOutside: false }),
+      execute: async (_windowId, name): Promise<McpToolResult> => ({ text: `ran ${name}` }),
+    });
+    const send = async (body: unknown, stream: boolean) =>
+      (
+        await fetch(server.url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: stream ? "application/json, text/event-stream" : "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(body),
+        })
+      ).text();
+    const call = {
+      jsonrpc: "2.0",
+      id: 9,
+      method: "tools/call",
+      params: { name: "ffpane_tasks", arguments: {} },
+    };
+    try {
+      const initialized = JSON.parse(
+        await send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, false),
+      ) as { result: { capabilities: { tools: { listChanged: boolean } } } };
+      expect(initialized.result.capabilities.tools.listChanged).toBe(true);
+      await send({ jsonrpc: "2.0", id: 2, method: "tools/list" }, false);
+      expect(await send(call, true)).not.toContain("list_changed");
+      remote = true;
+      const first = await send(call, true);
+      expect(first).toContain("notifications/tools/list_changed");
+      expect(first.indexOf("list_changed")).toBeLessThan(first.indexOf("ran ffpane_tasks"));
+      expect(await send(call, true)).not.toContain("list_changed");
     } finally {
       await server.close();
     }

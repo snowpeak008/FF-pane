@@ -16,6 +16,8 @@ import { writeTextAtomic } from "@ff-pane/storage";
 import { type RemoteResponse, remoteError } from "./protocol";
 
 export const MSG_KEEP_MS = 24 * 60 * 60 * 1000;
+/** 记多少条整理一次文件。 */
+const COMPACT_EVERY = 500;
 
 export type MsgState = "received" | "running" | "done";
 
@@ -61,6 +63,7 @@ export class MsgLedger {
   private readonly entries = new Map<string, MsgEntry>();
   private readonly inflight = new Map<string, Promise<RemoteResponse>>();
   private writing: Promise<void> = Promise.resolve();
+  private recorded = 0;
 
   private constructor(
     private readonly file: string,
@@ -143,11 +146,27 @@ export class MsgLedger {
 
   private record(entry: MsgEntry): Promise<void> {
     this.entries.set(entry.id, entry);
+    this.recorded += 1;
     const line = `${JSON.stringify(entry)}\n`;
-    this.writing = this.writing.then(
-      () => appendFile(this.file, line, "utf8"),
-      () => appendFile(this.file, line, "utf8"),
-    );
+    // 每记 COMPACT_EVERY 条整理一次：去掉 24 小时以前的，每个编号只留最后一行（一直开着也不会越攒越多）
+    const compact = this.recorded % COMPACT_EVERY === 0;
+    const write = async (): Promise<void> => {
+      if (!compact) {
+        await appendFile(this.file, line, "utf8");
+        return;
+      }
+      const cutoff = this.now() - MSG_KEEP_MS;
+      for (const [id, kept] of this.entries) {
+        if (kept.at < cutoff && !this.inflight.has(id)) {
+          this.entries.delete(id);
+        }
+      }
+      await writeTextAtomic(
+        this.file,
+        [...this.entries.values()].map((kept) => `${JSON.stringify(kept)}\n`).join(""),
+      );
+    };
+    this.writing = this.writing.then(write, write);
     return this.writing;
   }
 }

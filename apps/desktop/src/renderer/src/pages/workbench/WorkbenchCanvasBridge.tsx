@@ -6,6 +6,7 @@
 import { type ReactElement, useEffect } from "react";
 import { useSubscription } from "../../ipc/useSubscription";
 import { useWorkbenchCanvasStore } from "../../stores/workbench-canvas";
+import { overlayDialogOpen } from "./WorkbenchCanvasPanel";
 
 export function WorkbenchCanvasBridge(): ReactElement | null {
   useSubscription("workbench:canvas-pending", (payload) => {
@@ -16,7 +17,8 @@ export function WorkbenchCanvasBridge(): ReactElement | null {
     const onKey = (event: KeyboardEvent): void => {
       const state = useWorkbenchCanvasStore.getState();
       // 大图开着时 Esc 由画板自己关大图。
-      if (event.key !== "Escape" || !state.open || state.viewerOpen) {
+      // 画板上又开了对话框（比如彻底删除的确认）：Esc 先关那个对话框。
+      if (event.key !== "Escape" || !state.open || state.viewerOpen || overlayDialogOpen()) {
         return;
       }
       useWorkbenchCanvasStore.getState().closeCanvas();

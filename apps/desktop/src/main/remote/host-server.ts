@@ -163,7 +163,13 @@ export async function startHostServer(
           const known = config.peers.find(
             (p) => p.deviceId === ctx.username && sameKey(p.publicKey, ctx.key.algo, ctx.key.data),
           );
-          if (known !== undefined) {
+          // 以前（2.3.0 以前）配对的、没有共享密钥的电脑，在本机正显示配对码时来连：要它用码重新配对，
+          // 这样「重新配对一次」不用先移除（§4.3）。
+          const repairing =
+            known !== undefined &&
+            known.secretRef === undefined &&
+            deps.pairing.current() !== undefined;
+          if (known !== undefined && !repairing) {
             peer = known;
             ctx.accept();
             return;

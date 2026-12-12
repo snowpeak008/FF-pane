@@ -206,7 +206,7 @@ export function createHostHandler(deps: HostHandlerDeps) {
       }
       const msgId = "msgId" in request ? request.msgId : undefined;
       return msgId !== undefined && deps.ledger !== undefined
-        ? deps.ledger.run(msgId, () => records(peer, project, request))
+        ? deps.ledger.run(`${peer.deviceId}|${msgId}`, () => records(peer, project, request))
         : records(peer, project, request);
     }
     // 按编号查（§7.2）：只读，由消息账回。
@@ -214,7 +214,8 @@ export function createHostHandler(deps: HostHandlerDeps) {
       if (deps.ledger === undefined) {
         return remoteError("unsupported", "对方的 FF-pane 没有消息账");
       }
-      const entry = deps.ledger.status(request.msgId);
+      // 消息账按电脑分开：一台 A 查不到、也重放不了另一台 A 的消息
+      const entry = deps.ledger.status(`${peer.deviceId}|${request.msgId}`);
       return entry === undefined
         ? {
             ok: true,
@@ -277,7 +278,7 @@ export function createHostHandler(deps: HostHandlerDeps) {
     const msgId = "msgId" in request ? request.msgId : undefined;
     const response =
       msgId !== undefined && deps.ledger !== undefined && MUTATING_OPS.has(request.op)
-        ? await deps.ledger.run(msgId, run)
+        ? await deps.ledger.run(`${peer.deviceId}|${msgId}`, run)
         : await run();
     return withNotes(response, deps.takeNotes?.(peer.deviceId) ?? []);
   };

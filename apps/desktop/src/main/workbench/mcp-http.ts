@@ -175,6 +175,17 @@ export function createWorkbenchMcpHttpServer(
   };
   let port = 0;
 
+  /**
+   * 每个窗口上次 tools/list 拿到的是哪些工具（名字连起来）。后来能用的工具变了（比如项目挂上了远程工作区），
+   * 下一次流式的 tools/call 回复里先带一条 notifications/tools/list_changed，窗口会重新要清单。
+   */
+  const served = new Map<string, string>();
+  const namesOf = (tools: readonly McpToolDefinition[]): string =>
+    tools
+      .map((tool) => tool.name)
+      .sort()
+      .join(",");
+
   const toolsOf = async (windowId: string): Promise<readonly McpToolDefinition[]> => {
     if (options.toolsFor === undefined) {
       return options.tools;
@@ -224,7 +235,21 @@ export function createWorkbenchMcpHttpServer(
       log("client closed before the tool call returned");
       return;
     }
-    res.end(response === null ? "" : `event: message\ndata: ${JSON.stringify(response)}\n\n`);
+    const before = served.get(windowId);
+    const changed =
+      before !== undefined &&
+      options.toolsFor !== undefined &&
+      namesOf(await toolsOf(windowId)) !== before;
+    const notice = changed
+      ? `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/tools/list_changed" })}\n\n`
+      : "";
+    if (changed) {
+      // 发过一次就算这次的；窗口重新要清单时会更新
+      served.delete(windowId);
+    }
+    res.end(
+      `${notice}${response === null ? "" : `event: message\ndata: ${JSON.stringify(response)}\n\n`}`,
+    );
   };
 
   const handlePost = async (
@@ -269,11 +294,17 @@ export function createWorkbenchMcpHttpServer(
       await streamCall(res, single, windowId);
       return;
     }
-    const tools = requests.some((message) => message.method === "tools/list")
+    // 列清单按窗口给；调用不受清单限制（同一批里既列清单又调用时，调用照全部工具认）
+    const listed = requests.some((message) => message.method === "tools/list")
       ? await toolsOf(windowId)
-      : options.tools;
+      : undefined;
+    if (listed !== undefined) {
+      served.set(windowId, namesOf(listed));
+    }
     const responses: JsonRpcResponse[] = [];
     for (const message of messages) {
+      const tools =
+        message.method === "tools/list" && listed !== undefined ? listed : options.tools;
       const response = await handleMcpMessage(message, protocolFor(windowId, tools));
       if (response !== null) {
         responses.push(response);

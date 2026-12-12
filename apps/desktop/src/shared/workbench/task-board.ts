@@ -104,11 +104,18 @@ export interface TaskBoardRow {
  * 父任务不在这一组的子任务照常单独排。
  */
 export function nestTaskGroup(items: readonly TaskBoardItem[]): readonly TaskBoardRow[] {
-  const ids = new Set(items.map((item) => item.id));
+  // 只挂一层：父任务本身也是子任务（账本被直接改过、或者互相指着）的，都当顶层，免得哪条显示不出来。
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const isTop = (item: TaskBoardItem | undefined): boolean =>
+    item !== undefined && (item.parentId === undefined || !byId.has(item.parentId));
   const children = new Map<string, TaskBoardItem[]>();
   const tops: TaskBoardItem[] = [];
   for (const item of items) {
-    if (item.parentId !== undefined && item.parentId !== item.id && ids.has(item.parentId)) {
+    if (
+      item.parentId !== undefined &&
+      item.parentId !== item.id &&
+      isTop(byId.get(item.parentId))
+    ) {
       const list = children.get(item.parentId) ?? [];
       list.push(item);
       children.set(item.parentId, list);

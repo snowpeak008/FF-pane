@@ -13,8 +13,19 @@
  */
 
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import {
+  appendFile,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+} from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeTextAtomic } from "@ff-pane/storage";
 
 export const RECORDS_DIRS = ["tasks", "threads", "briefs"] as const;
@@ -33,6 +44,26 @@ export function recordsFolderName(deviceName: string, deviceId: string): string 
       .trim()
       .slice(0, 40) || "A";
   return `${clean}-${deviceId.replace(/[^A-Za-z0-9]/g, "").slice(0, 8)}`;
+}
+
+/** 这台 A 的记录目录：已经有按它的编号建过的就用那个（改了名字也不另起一份），没有按现在的名字建。 */
+export async function findRecordsFolder(
+  projectRoot: string,
+  deviceName: string,
+  deviceId: string,
+): Promise<string> {
+  const suffix = `-${deviceId.replace(/[^A-Za-z0-9]/g, "").slice(0, 8)}`;
+  try {
+    const existing = (await readdir(join(resolve(projectRoot), ".ffpane", "remote"))).find((name) =>
+      name.endsWith(suffix),
+    );
+    if (existing !== undefined) {
+      return existing;
+    }
+  } catch {
+    // 还没有
+  }
+  return recordsFolderName(deviceName, deviceId);
 }
 
 export function recordsRoot(projectRoot: string, folder: string): string {
@@ -75,6 +106,35 @@ function targetOf(root: string, path: string): string | undefined {
   const target = resolve(root, ...clean.split("/"));
   const rel = relative(root, target);
   return rel.startsWith("..") || rel.includes(`..${sep}`) ? undefined : target;
+}
+
+/**
+ * 真正写之前再核一次：路上不能有链接（junction、符号链接）把写入引到记录目录外面去。
+ * 记录是 B 的主进程写的（不在沙盒里），A 的 AI 可能在沙盒里先建一个链接再让同步往里写。
+ * 建好要写的那一层目录，看它的真实路径还在记录目录里；文件本身、写到一半的 .ffpart 也不能是链接。
+ */
+async function safeTarget(root: string, path: string): Promise<string | undefined> {
+  const target = targetOf(root, path);
+  if (target === undefined) {
+    return undefined;
+  }
+  await mkdir(dirname(target), { recursive: true });
+  const realRoot = await realpath(root);
+  const realDir = await realpath(dirname(target));
+  const rel = relative(realRoot, realDir);
+  if (rel.startsWith("..") || isAbsolute(rel)) {
+    return undefined;
+  }
+  for (const file of [target, `${target}.ffpart`]) {
+    try {
+      if ((await lstat(file)).isSymbolicLink()) {
+        return undefined;
+      }
+    } catch {
+      // 还没有：正常
+    }
+  }
+  return target;
 }
 
 async function sizeOf(file: string): Promise<number | undefined> {
@@ -124,8 +184,7 @@ export async function putRecordsChunk(
     readonly sha256: string;
   },
 ): Promise<RecordsResult> {
-  const target = targetOf(root, input.path);
-  if (target === undefined) {
+  if (targetOf(root, input.path) === undefined) {
     return { ok: false, reason: "bad", error: `记录的路径不对：${input.path}` };
   }
   if (input.size > RECORDS_FILE_MAX_BYTES) {
@@ -134,9 +193,12 @@ export async function putRecordsChunk(
   if (input.offset < 0 || input.offset + input.data.length > input.size) {
     return { ok: false, reason: "bad", error: "块的位置不对" };
   }
-  const part = `${target}.ffpart`;
   try {
-    await mkdir(dirname(target), { recursive: true });
+    const target = await safeTarget(root, input.path);
+    if (target === undefined) {
+      return { ok: false, reason: "bad", error: `记录的路径不对（路上有链接）：${input.path}` };
+    }
+    const part = `${target}.ffpart`;
     if (input.offset === 0) {
       await rm(part, { force: true });
     }
@@ -174,11 +236,14 @@ export async function appendRecords(
   root: string,
   input: { readonly path: string; readonly offset: number; readonly data: Buffer },
 ): Promise<RecordsResult> {
-  const target = targetOf(root, input.path);
-  if (target === undefined) {
+  if (targetOf(root, input.path) === undefined) {
     return { ok: false, reason: "bad", error: `记录的路径不对：${input.path}` };
   }
   try {
+    const target = await safeTarget(root, input.path);
+    if (target === undefined) {
+      return { ok: false, reason: "bad", error: `记录的路径不对（路上有链接）：${input.path}` };
+    }
     const have = await sizeOf(target);
     if (have !== input.offset) {
       return {

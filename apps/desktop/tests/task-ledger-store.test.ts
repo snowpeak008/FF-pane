@@ -160,11 +160,11 @@ describe("备份和恢复", () => {
     expect(read.tasks.map((item) => item.id)).toEqual(["old"]);
   });
 
-  it("坏了又没有备份：空账本，仍标 recovered", async () => {
+  it("坏了又没有备份：空账本，标 recovered 和读不了", async () => {
     const root = project();
     mkdirSync(tasksDir(root), { recursive: true });
     writeFileSync(activeLedgerPath(root), "not json", "utf8");
-    expect(await readOpenLedger(root)).toEqual({ tasks: [], recovered: true });
+    expect(await readOpenLedger(root)).toEqual({ tasks: [], recovered: true, unreadable: true });
   });
 
   it("有一条不合格整份都算坏", () => {

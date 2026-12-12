@@ -64,7 +64,9 @@ export const CanvasGrid = memo(function CanvasGrid({
     if (el === null) {
       return;
     }
-    const measure = (): void => setSize({ w: el.clientWidth, h: el.clientHeight });
+    // p-3：上下左右各 12 像素内边距，排格子用里面的地方
+    const measure = (): void =>
+      setSize({ w: Math.max(0, el.clientWidth - 24), h: Math.max(0, el.clientHeight - 24) });
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);

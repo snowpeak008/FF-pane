@@ -8,10 +8,12 @@
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -118,6 +120,28 @@ describe("B 存同步来的记录", () => {
         sha256: sha("x"),
       }),
     ).toMatchObject({ ok: false, reason: "bad" });
+  });
+
+  it("路上有链接（junction）指到记录目录外面：不写", async () => {
+    const root = tempDir();
+    const outside = tempDir();
+    mkdirSync(join(root, "tasks"), { recursive: true });
+    symlinkSync(outside, join(root, "tasks", "x"), "junction");
+    const data = Buffer.from("evil");
+    expect(
+      await putRecordsChunk(root, {
+        path: "tasks/x/evil.bat",
+        offset: 0,
+        data,
+        size: 4,
+        sha256: sha(data),
+      }),
+    ).toMatchObject({ ok: false, reason: "bad" });
+    expect(await appendRecords(root, { path: "tasks/x/evil.bat", offset: 0, data })).toMatchObject({
+      ok: false,
+      reason: "bad",
+    });
+    expect(existsSync(join(outside, "evil.bat"))).toBe(false);
   });
 
   it("追加：B 上的大小必须正好是 offset，重发同一块不会追加两遍", async () => {

@@ -91,6 +91,7 @@ function IncomingTab(): ReactElement {
   const { t } = useTranslation();
   const [sessions, setSessions] = useState<readonly RemoteHostSessionView[]>([]);
   const [connected, setConnected] = useState<readonly ConnectedPeer[]>([]);
+  const [confirmDisconnect, setConfirmDisconnect] = useState<ConnectedPeer | undefined>();
   const [events, setEvents] = useState<readonly RemoteSessionEventView[]>([]);
   const [selected, setSelected] = useState<string | undefined>();
   const [confirmManual, setConfirmManual] = useState(false);
@@ -150,15 +151,22 @@ function IncomingTab(): ReactElement {
     channel: "remote:peer-pause" | "remote:peer-disconnect",
     deviceId: string,
     paused?: boolean,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     const settled =
       channel === "remote:peer-pause"
         ? await invokeQuery(channel, { deviceId, paused: paused === true })
         : await invokeQuery(channel, { deviceId });
+    void poll();
     if (settled.status === "error") {
       toast.error(settled.error.message);
+      return false;
     }
-    void poll();
+    const data = settled.data as { ok: boolean; error?: string };
+    if (!data.ok) {
+      toast.error(data.error ?? t("remote.saveFailed"));
+      return false;
+    }
+    return true;
   };
 
   // §4.4：连着本机的电脑一直列在最上面，随时能断开（还没跑过命令、没有会话时也能断）。
@@ -171,21 +179,54 @@ function IncomingTab(): ReactElement {
             className="flex flex-wrap items-center gap-2 rounded-sm border border-warning bg-warning-surface px-2 py-1 text-xs text-warning-text"
           >
             <span className="min-w-0 flex-1">
-              {t("remote.session.developedBy", {
-                project: peer.projects.join(t("remote.featureSep")) || "?",
-                device: peer.name,
-              })}
+              {peer.projects.length > 0
+                ? t("remote.session.developedBy", {
+                    project: peer.projects.join(t("remote.featureSep")),
+                    device: peer.name,
+                  })
+                : t("remote.session.connectedNoProject", { device: peer.name })}
             </span>
             <Button
               size="sm"
               variant="secondary"
+              data-testid={`remote-incoming-pause-${peer.deviceId}`}
+              onClick={() => void peerAction("remote:peer-pause", peer.deviceId, !peer.paused)}
+            >
+              {peer.paused ? t("remote.peers.resume") : t("remote.peers.pause")}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
               data-testid={`remote-incoming-disconnect-${peer.deviceId}`}
-              onClick={() => void peerAction("remote:peer-disconnect", peer.deviceId)}
+              onClick={() => setConfirmDisconnect(peer)}
             >
               {t("remote.peers.disconnect")}
             </Button>
           </div>
         ))}
+        <ConfirmDialog
+          open={confirmDisconnect !== undefined}
+          onOpenChange={(next) => {
+            if (!next) {
+              setConfirmDisconnect(undefined);
+            }
+          }}
+          title={t("remote.peers.disconnectTitle", { device: confirmDisconnect?.name ?? "" })}
+          description={t("remote.peers.disconnectBody")}
+          tone="primary"
+          confirmLabel={t("remote.peers.disconnect")}
+          onConfirm={() => {
+            const peer = confirmDisconnect;
+            setConfirmDisconnect(undefined);
+            if (peer !== undefined) {
+              void peerAction("remote:peer-disconnect", peer.deviceId).then((ok) => {
+                if (ok) {
+                  toast.message(t("remote.peers.disconnected", { device: peer.name }));
+                }
+              });
+            }
+          }}
+        />
       </div>
     ) : null;
 
@@ -227,27 +268,6 @@ function IncomingTab(): ReactElement {
           </div>
           <Transcript events={shown} testId="remote-incoming-transcript" />
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void peerAction("remote:peer-pause", current.deviceId, true)}
-            >
-              {t("remote.peers.pause")}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void peerAction("remote:peer-pause", current.deviceId, false)}
-            >
-              {t("remote.peers.resume")}
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void peerAction("remote:peer-disconnect", current.deviceId)}
-            >
-              {t("remote.peers.disconnect")}
-            </Button>
             {current.busy ? (
               <Button
                 size="sm"
@@ -328,8 +348,13 @@ function IncomingTab(): ReactElement {
 
 function OutgoingTab(): ReactElement {
   const { t } = useTranslation();
-  /** §15.2：停 AI 起的命令前，先说清楚是哪个任务、哪个执行者，人再点一次才停。 */
-  const [stopWarning, setStopWarning] = useState<string | undefined>();
+  /**
+   * §15.2：停 AI 起的命令前，先说清楚是哪个任务、哪个执行者，人再点「确定停止」才停。
+   * startedAt 是看到的那条命令什么时候起的：停的时候带上，换了别的命令就不停。
+   */
+  const [stopWarning, setStopWarning] = useState<
+    { readonly text: string; readonly startedAt?: number } | undefined
+  >();
   const [workspaces, setWorkspaces] = useState<readonly RemoteWorkspaceView[]>([]);
   /** 每台设备两边都会的功能（设计 §5.10）；不在里面的就不显示。 */
   const [features, setFeatures] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
@@ -406,6 +431,36 @@ function OutgoingTab(): ReactElement {
     return () => clearInterval(timer);
   }, [poll]);
 
+  // 命令跑完了、换了工作区：停止前的警告收起来，下次按停止重新看是谁的
+  const currentId = current?.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只看这两样变没变
+  useEffect(() => {
+    setStopWarning(undefined);
+  }, [state.busy, currentId]);
+
+  /** 真的停。startedAt 是看到的那条命令的开始时间：换了别的命令主进程会拒绝，让人重新看。 */
+  const stopNow = (startedAt: number | undefined): void => {
+    if (currentId === undefined) {
+      return;
+    }
+    setStopWarning(undefined);
+    void invokeQuery("remote:client-session-interrupt", {
+      workspaceId: currentId,
+      ...(startedAt !== undefined ? { expectStartedAt: startedAt } : {}),
+    }).then((settled) => {
+      void poll();
+      const error =
+        settled.status === "error"
+          ? settled.error.message
+          : settled.data.ok
+            ? undefined
+            : (settled.data.error ?? t("remote.saveFailed"));
+      if (error !== undefined) {
+        toast.error(t("remote.session.stopFailed", { error }));
+      }
+    });
+  };
+
   if (current === undefined) {
     return <p className="text-sm text-fg-muted">{t("remote.session.noOutgoing")}</p>;
   }
@@ -479,57 +534,74 @@ function OutgoingTab(): ReactElement {
           >
             {t("remote.session.send")}
           </Button>
-          {state.busy ? (
+          {state.busy && stopWarning === undefined ? (
             <Button
               size="sm"
               variant="secondary"
               data-testid="remote-client-interrupt"
               onClick={() => {
-                const stop = (): void => {
-                  setStopWarning(undefined);
-                  void invokeQuery("remote:client-session-interrupt", {
-                    workspaceId: current.id,
-                  }).then(() => {
-                    void poll();
-                  });
-                };
-                if (stopWarning !== undefined) {
-                  stop();
-                  return;
-                }
                 void invokeQuery("remote:client-interrupt-preview", {
                   workspaceId: current.id,
                 }).then((settled) => {
-                  const ai = settled.status === "success" ? settled.data.ai : undefined;
-                  if (ai === undefined) {
-                    stop();
+                  const preview: {
+                    readonly ai?: (typeof settled & { status: "success" })["data"]["ai"];
+                    readonly unknown?: true;
+                  } = settled.status === "success" ? settled.data : { unknown: true };
+                  const ai = preview.ai;
+                  if (ai === undefined && preview.unknown !== true) {
+                    // 人自己起的：直接停
+                    stopNow(undefined);
                     return;
                   }
-                  const minutes = Math.max(0, Math.round((Date.now() - ai.startedAt) / 60_000));
-                  setStopWarning(
-                    ai.taskTitle !== undefined
-                      ? t("remote.session.stopAiTask", {
-                          task: ai.taskTitle,
-                          window: ai.windowTitle,
-                          minutes,
-                        })
-                      : t("remote.session.stopAi", { window: ai.windowTitle, minutes }),
-                  );
+                  if (ai === undefined) {
+                    setStopWarning({ text: t("remote.session.stopUnknown") });
+                    return;
+                  }
+                  const minutes = Math.round((Date.now() - ai.startedAt) / 60_000);
+                  const age =
+                    minutes < 1
+                      ? t("remote.session.justStarted")
+                      : t("remote.session.startedAgo", { minutes });
+                  setStopWarning({
+                    startedAt: ai.startedAt,
+                    text:
+                      ai.taskTitle !== undefined
+                        ? t("remote.session.stopAiTask", {
+                            task: ai.taskTitle,
+                            window: ai.windowTitle,
+                            age,
+                          })
+                        : t("remote.session.stopAi", { window: ai.windowTitle, age }),
+                  });
                 });
               }}
             >
-              {stopWarning !== undefined
-                ? t("remote.session.stopConfirm")
-                : t("remote.session.interrupt")}
+              {t("remote.session.interrupt")}
             </Button>
           ) : null}
           {stopWarning !== undefined && state.busy ? (
-            <p
-              className="basis-full text-xs text-warning-text"
+            <div
+              className="flex basis-full flex-wrap items-center gap-2 rounded-sm border border-warning bg-warning-surface px-2 py-1 text-xs text-warning-text"
               data-testid="remote-client-interrupt-warning"
             >
-              {stopWarning}
-            </p>
+              <span className="min-w-0 flex-1">{stopWarning.text}</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="remote-client-interrupt-confirm"
+                onClick={() => stopNow(stopWarning.startedAt)}
+              >
+                {t("remote.session.stopConfirm")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="remote-client-interrupt-cancel"
+                onClick={() => setStopWarning(undefined)}
+              >
+                {t("remote.session.stopCancel")}
+              </Button>
+            </div>
           ) : null}
         </form>
       ) : null}
@@ -548,10 +620,13 @@ export function RemoteSessionsDialog({
 }): ReactElement {
   const { t } = useTranslation();
   const [tab, setTab] = useState(initialTab);
+  const wasOpen = useRef(open);
+  // 只在打开的那一下按情况选页签；开着的时候别的电脑连上、断开，不替人换页签
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpen.current) {
       setTab(initialTab);
     }
+    wasOpen.current = open;
   }, [open, initialTab]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

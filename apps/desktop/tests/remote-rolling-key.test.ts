@@ -60,7 +60,11 @@ describe("滚动密钥（纯函数）", () => {
     });
     expect(checkRequestAuth(secret, signRequest(secret, now + 89_000), now, 0).ok).toBe(true);
     // 时间往回走
-    expect(checkRequestAuth(secret, signRequest(secret, now), now, now + 1)).toMatchObject({
+    // 几个请求一起发、先签的后到：差一点放行
+    expect(checkRequestAuth(secret, signRequest(secret, now), now, now + 5_000)).toEqual({
+      ok: true,
+    });
+    expect(checkRequestAuth(secret, signRequest(secret, now), now, now + 31_000)).toMatchObject({
       ok: false,
       code: "denied",
     });
@@ -115,13 +119,24 @@ afterEach(async () => {
 });
 
 /** B：和 RemoteService 一样的做法（配对时生成共享密钥；每个请求核对时间和密钥）。 */
-async function setupHost() {
+async function setupHost(legacyPeerKey?: string) {
   const hostKeys = generateEd25519KeyPair();
   let config: HostConfig = withShare(EMPTY_HOST_CONFIG, {
     projectId: "p1",
     maxPermission: "edit-exec",
     shell: "powershell",
   });
+  if (legacyPeerKey !== undefined) {
+    // 2.3.0 以前配对的：登记了钥匙，没有共享密钥
+    config = withPeer(config, {
+      deviceId: A_ID,
+      name: "A",
+      publicKey: legacyPeerKey,
+      fingerprint: "f",
+      pairedAt: 1,
+      projectIds: ["p1"],
+    });
+  }
   let now = 1_000_000_000;
   const secrets = new Map<string, string>();
   const pairing = new PairingCodes(() => now);
@@ -213,7 +228,7 @@ describe("真的走一遍：配对拿共享密钥、每个请求带滚动密钥"
       const signed = await sendRequest(client, list, 5000, signRequest(secret, host.now()));
       expect(signed).not.toMatchObject({ code: "denied" });
       // 同一连接上时间往回走：拒绝
-      const back = await sendRequest(client, list, 5000, signRequest(secret, host.now() - 1000));
+      const back = await sendRequest(client, list, 5000, signRequest(secret, host.now() - 40_000));
       expect(back).toMatchObject({ ok: false, code: "denied" });
       // A 的时钟慢了 3 分钟：说清楚差了几秒
       const skewed = await sendRequest(
@@ -244,5 +259,26 @@ describe("真的走一遍：配对拿共享密钥、每个请求带滚动密钥"
     } finally {
       client.end();
     }
+  });
+});
+
+describe("旧配对重新配对（§4.3）", () => {
+  it("以前配对过、没有共享密钥的电脑：B 正显示配对码时来连，要它用码，配上后拿到共享密钥", async () => {
+    const a = generateEd25519KeyPair();
+    const host = await setupHost(a.publicKey);
+    const { code } = host.pairing.create(["p1"]);
+    const paired = await pairWithDevice(
+      { host: "127.0.0.1", port: host.server.port },
+      { deviceId: A_ID, privateKey: a.privateKey },
+      {
+        expectedHostKey: host.hostKey,
+        code,
+        myName: "A",
+        features: featureFields(DEFAULT_LOCAL_FEATURES),
+        now: host.now,
+      },
+    );
+    expect(paired.secret).toBeDefined();
+    expect(paired.secret).toBe(host.secrets.get(A_ID));
   });
 });

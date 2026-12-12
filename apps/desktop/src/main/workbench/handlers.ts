@@ -311,7 +311,9 @@ export interface WorkbenchCliLayer {
     readonly taskOfWindow: (input: {
       readonly projectId: string;
       readonly windowId: string;
-    }) => Promise<{ readonly id: string; readonly title: string } | undefined>;
+    }) => Promise<
+      { readonly id: string; readonly title: string; readonly status: string } | undefined
+    >;
     readonly markTaskInterrupted: (input: {
       readonly projectId: string;
       readonly taskId: string;
@@ -2952,7 +2954,7 @@ export async function createWorkbenchCliLayer(
           projectId: decision.projectId,
         });
       }
-      await deliverDecisionAnswer(decision, choice);
+      // 先交给发起的一方（解锁之类），再送给提问窗口：送的时候出错也不会把决定丢了
       const hook = decisionHooks.get(request.id);
       if (hook !== undefined) {
         decisionHooks.delete(request.id);
@@ -2962,6 +2964,7 @@ export async function createWorkbenchCliLayer(
           // 回调出错不影响这次回答
         }
       }
+      await deliverDecisionAnswer(decision, choice);
       return { ok: true as const };
     },
     "workbench:list-briefs": async (request) => {
@@ -3505,7 +3508,9 @@ export async function createWorkbenchCliLayer(
         mine.find((t) => t.status === "doing") ??
         mine.find((t) => t.status === "rework") ??
         mine.find((t) => t.status === "blocked");
-      return task === undefined ? undefined : { id: task.id, title: task.title };
+      return task === undefined
+        ? undefined
+        : { id: task.id, title: task.title, status: task.status };
     },
     markTaskInterrupted: async ({ projectId, taskId, note }) => {
       await updateLedger(await projectRootOf(projectId), (open) => ({

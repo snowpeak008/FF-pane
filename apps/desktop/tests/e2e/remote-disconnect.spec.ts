@@ -28,6 +28,11 @@ test("B 断开后 A 不自己连回去，A 的人点重新连接才行；B 一�
     const disconnect = b.locator('[data-testid^="remote-incoming-disconnect-"]');
     await expect(disconnect).toHaveCount(1);
     await disconnect.click();
+    // 先确认：写清楚断开以后对方要人点重新连接
+    const confirm = b.getByRole("dialog", { name: /^Disconnect .+\?$/ });
+    await expect(confirm).toContainText("Reconnect");
+    await confirm.getByRole("button", { name: "Disconnect" }).click();
+    await expect(b.getByText(/^Disconnected /).first()).toBeVisible();
     await b.keyboard.press("Escape");
     // 断开后没有连着的电脑、会话也停了：标记没了
     await expect(b.getByTestId("remote-sessions-badge")).toHaveCount(0, { timeout: 15_000 });
