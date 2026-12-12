@@ -140,7 +140,11 @@ describe("launchCliWindow DeepSeek", () => {
     expect(args).toContain("--effort");
     expect(args).toContain("high");
     expect(args).toContain("--permission-mode");
-    expect(args).toContain("acceptEdits");
+    expect(args).toContain("dontAsk");
+    // 窗口不弹确认：项目按路径放行读写，上网、技能放行，都在 --allowedTools 里
+    expect(args.some((arg) => arg.startsWith("Edit(//"))).toBe(true);
+    expect(args).toContain("WebSearch");
+    expect(args).toContain("Skill");
     expect(args).toContain("--mcp-config");
     expect(args).toContain("--strict-mcp-config");
     expect(env["ANTHROPIC_BASE_URL"]).toBe(DEEPSEEK_ANTHROPIC_BASE_URL);

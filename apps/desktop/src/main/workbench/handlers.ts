@@ -1733,6 +1733,8 @@ export async function createWorkbenchCliLayer(
       }
     },
     checkClaudeSandbox: claudeSandboxChecker(),
+    // 窗口不弹确认：技能库、技能和手册的挂载目录要能读（技能的 SKILL.md、手册正文都在这里）
+    extraReadDirs: () => [skillsLayout.libraryDir, skillsLayout.mountsDir, manualMountRoot],
     resolveSkillMounts: async ({
       windowId,
       projectRoot,

@@ -68,7 +68,7 @@ export interface BuildInteractiveClaudeArgsInput {
    */
   readonly disallowedTools?: readonly string[];
   /**
-   * 只读档仍能跑查看类命令（监管者）：不禁命令工具，由 plan 模式只放行只读命令。
+   * 只读档仍能跑查看类命令（监管者）：不禁命令工具，dontAsk 下只有 Claude 认得的只看命令能跑（实测 git status 能跑、python 被拒）。
    * 不加 Bash(前缀:*) 放行规则：find -delete、git diff --output 这类前缀也能写盘，放行规则会绕过 plan 的只读判断。
    */
   readonly readOnlyShell?: boolean;
@@ -78,6 +78,11 @@ export interface BuildInteractiveClaudeArgsInput {
    * 和协作工具合成同一个 `--allowedTools`，不出现两次。
    */
   readonly sandboxCommandTools?: readonly string[];
+  /**
+   * 窗口不弹确认（2026-12-12）：这一档预先放行的工具和路径规则（`claude-no-ask.ts` 拼）。
+   * 和协作工具、沙盒命令工具合成同一个 `--allowedTools`。不论有没有 MCP 都要给。
+   */
+  readonly permissionAllowedTools?: readonly string[];
 }
 
 /** 交互式 Codex 启动参数。 */
@@ -155,11 +160,15 @@ export function buildInteractiveClaudeArgs(input: BuildInteractiveClaudeArgsInpu
     args.push("--effort", input.effort.trim());
   }
   const sandboxTools = (input.sandboxCommandTools ?? []).filter((tool) => tool.trim() !== "");
+  const permissionTools = (input.permissionAllowedTools ?? []).filter((tool) => tool.trim() !== "");
   const hasMcp = input.mcpConfigPath !== undefined && input.mcpConfigPath.trim() !== "";
-  // 没有 MCP 时也没有要放行的协作工具，只剩沙盒的命令工具。
+  // 没有 MCP 时也没有要放行的协作工具，只剩这一档放行的和沙盒的命令工具。
   const allowed = [
-    ...(hasMcp ? (input.allowedTools ?? []).filter((tool) => tool.trim() !== "") : []),
-    ...sandboxTools,
+    ...new Set([
+      ...(hasMcp ? (input.allowedTools ?? []).filter((tool) => tool.trim() !== "") : []),
+      ...permissionTools,
+      ...sandboxTools,
+    ]),
   ];
   if (hasMcp) {
     // 可变参数：紧跟 --mcp-config，免得把开场白当成工具名吞掉。

@@ -53,9 +53,11 @@ export const CLAUDE_EDIT_DISALLOWED_TOOLS = [...CLAUDE_COMMAND_TOOL_NAMES] as co
 /**
  * 权限 → CLI 参数映射表。
  *
- * Codex 0.159.2：`-a` 仅 `on-request` | `never`（`untrusted` 已移除）。
- * 产品决策：edit → on-request；edit-exec → never（对齐 Phase10 表「可跑命令」）。
- * Claude edit-exec：`acceptEdits`，不禁 Bash；Windows 上由桌面端另加项目内沙盒（T11.20），命令不再询问。
+ * 窗口不弹权限确认（Tony 2026-12-12，docs/窗口不弹权限确认计划.md）：除全放开外每一档都不问人，
+ * 档里放行的直接做，档外的直接拒并告诉 AI 原因。
+ * - Claude：`--permission-mode dontAsk`（没预先放行的一律拒）。放行清单（读写路径、上网、技能、
+ *   命令工具）跟窗口有关，由桌面端 `claude-no-ask.ts` 拼进 `--allowedTools`；这里只放模式和禁用的工具。
+ * - Codex：所有档 `-a never`。edit 和 edit-exec 在 Codex 上因此一样（workspace-write 本来就禁不了命令）。
  */
 export const WORKBENCH_PERMISSION_MAPPINGS: readonly WorkbenchPermissionMapping[] = [
   // —— Claude ——
@@ -64,40 +66,43 @@ export const WORKBENCH_PERMISSION_MAPPINGS: readonly WorkbenchPermissionMapping[
     cli: "claude-code",
     freshArgs: [
       "--permission-mode",
-      "plan",
+      "dontAsk",
       "--disallowedTools",
       ...CLAUDE_READ_ONLY_DISALLOWED_TOOLS,
     ],
     resumeArgs: [
       "--permission-mode",
-      "plan",
+      "dontAsk",
       "--disallowedTools",
       ...CLAUDE_READ_ONLY_DISALLOWED_TOOLS,
     ],
+    notes:
+      "以前用 plan 模式，做完计划要人批准；改成 dontAsk 后不问，写文件、跑命令的工具直接禁掉（监管者保留命令工具，只有 Claude 认得的只看命令能跑）。",
   },
   {
     level: "edit",
     cli: "claude-code",
     freshArgs: [
       "--permission-mode",
-      "acceptEdits",
+      "dontAsk",
       "--disallowedTools",
       ...CLAUDE_EDIT_DISALLOWED_TOOLS,
     ],
     resumeArgs: [
       "--permission-mode",
-      "acceptEdits",
+      "dontAsk",
       "--disallowedTools",
       ...CLAUDE_EDIT_DISALLOWED_TOOLS,
     ],
+    notes: "改文件靠桌面端按路径放行（项目和项目外可写目录），其余地方直接拒。",
   },
   {
     level: "edit-exec",
     cli: "claude-code",
-    freshArgs: ["--permission-mode", "acceptEdits"],
-    resumeArgs: ["--permission-mode", "acceptEdits"],
+    freshArgs: ["--permission-mode", "dontAsk"],
+    resumeArgs: ["--permission-mode", "dontAsk"],
     notes:
-      "T11.20：Windows 上另加 Claude 自带沙盒（--settings 的 sandbox 段、内部开关、--allowedTools PowerShell,Bash，见 apps/desktop 的 claude-sandbox.ts），命令不问、只能写项目和允许的目录。其他平台照旧，命令由 Claude CLI 询问。",
+      "T11.20：Windows 上另加 Claude 自带沙盒（--settings 的 sandbox 段、内部开关、--allowedTools PowerShell,Bash，见 apps/desktop 的 claude-sandbox.ts），命令不问、只能写项目和允许的目录。没有沙盒的平台不放行命令工具，只有 Claude 认得的只看命令能跑，其余直接拒。",
   },
   {
     level: "yolo",
@@ -111,17 +116,18 @@ export const WORKBENCH_PERMISSION_MAPPINGS: readonly WorkbenchPermissionMapping[
   {
     level: "read-only",
     cli: "codex",
-    freshArgs: ["-s", "read-only"],
-    resumeArgs: ["-c", 'sandbox_mode="read-only"'],
-    notes: "read-only 下命令执行亦受沙箱限制；无法做到「只读文件但自由跑命令」。",
+    freshArgs: ["-s", "read-only", "-a", "never"],
+    resumeArgs: ["-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"'],
+    notes:
+      "read-only 下命令执行亦受沙箱限制；无法做到「只读文件但自由跑命令」。审批明写 never，不靠用户自己的 config.toml。",
   },
   {
     level: "edit",
     cli: "codex",
-    freshArgs: ["-s", "workspace-write", "-a", "on-request"],
-    resumeArgs: ["-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="on-request"'],
+    freshArgs: ["-s", "workspace-write", "-a", "never"],
+    resumeArgs: ["-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="never"'],
     notes:
-      "workspace-write 无法单独禁止 shell；与 edit-exec 的差异主要靠审批（on-request）。untrusted 在 0.159.2 已无效。",
+      "workspace-write 无法单独禁止 shell。以前靠 on-request 每条命令问人；窗口不弹确认（2026-12-12）后改 never，和 edit-exec 一样。",
   },
   {
     level: "edit-exec",
@@ -214,19 +220,23 @@ export const WORKBENCH_PERMISSION_MAPPINGS: readonly WorkbenchPermissionMapping[
   // —— agy（Antigravity CLI 1.5.18；新开和续接同一组参数）——
   // 取值为 `--mode accept-edits | auto | plan`（2026-11-28 `agy --help` 实测）。
   // 命令放行靠 PreToolUse 钩子回 auto_approve（allow 不行，实测），见 agy-hook-config.ts。
+  // 窗口不弹确认（2026-12-12）：只读、可改两档会问人的动作（命令、读项目外、写文件）都由钩子按档裁决，
+  // 回 auto_approve 或 deny，不留给 agy 去问（`apps/desktop/src/mcp/workbench-hook.ts` 的 agyPreToolUseOutput）。
+  // 实测 agy 1.5.29：plan 模式下钩子回 auto_approve 时 write_file 照样写成功，所以只读档的「不写」也靠钩子拒。
   {
     level: "read-only",
     cli: "agy",
     freshArgs: ["--mode", "plan"],
     resumeArgs: ["--mode", "plan"],
-    notes: "plan：只读规划，不改文件、不跑命令。",
+    notes:
+      "plan：只读规划。改文件、跑命令由钩子直接拒，读项目外由钩子按允许的目录放行或拒，都不问人。",
   },
   {
     level: "edit",
     cli: "agy",
     freshArgs: ["--mode", "accept-edits"],
     resumeArgs: ["--mode", "accept-edits"],
-    notes: "accept-edits：改文件自动接受；命令仍逐条询问。",
+    notes: "accept-edits：改文件自动接受（项目外可写目录由钩子放行）；命令由钩子直接拒，不问人。",
   },
   {
     level: "edit-exec",
@@ -234,7 +244,7 @@ export const WORKBENCH_PERMISSION_MAPPINGS: readonly WorkbenchPermissionMapping[
     freshArgs: ["--mode", "accept-edits", "--dangerously-skip-permissions"],
     resumeArgs: ["--mode", "accept-edits", "--dangerously-skip-permissions"],
     notes:
-      "agy 没有只放行命令的一档。不加 --dangerously-skip-permissions 时每条命令都弹确认，管理者派的执行窗口会一直卡着（同 Cursor 真机）。项目外写入仍由 PreToolUse 钩子拦；钩子 deny 在 skip-permissions 下是否仍生效待探针确认（计划 §5 第 10 项）。",
+      "agy 没有只放行命令的一档。不加 --dangerously-skip-permissions 时每条命令都弹确认，管理者派的执行窗口会一直卡着（同 Cursor 真机）。项目外写入、读项目外仍由 PreToolUse 钩子拦；钩子 deny 在 skip-permissions 下照样生效（2026-12-12 agy 1.5.29 实测）。",
   },
   {
     level: "yolo",

@@ -21,7 +21,16 @@ import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkWrite, denyHookOutput, parseWriteRoots, WRITE_ROOTS_ENV } from "./write-guard";
+import {
+  checkWrite,
+  denyHookOutput,
+  isInsideRoots,
+  normalizeWritePath,
+  PERMISSION_LEVEL_ENV,
+  parseWriteRoots,
+  READ_ROOTS_ENV,
+  WRITE_ROOTS_ENV,
+} from "./write-guard";
 
 export const HOOK_REPORT_TIMEOUT_MS = 1500;
 export const INBOX_DIGEST_TIMEOUT_MS = 3000;
@@ -693,25 +702,50 @@ export function extractAgyConversationId(raw: string): string | undefined {
   }
 }
 
-/** 改文件类的 agy 工具名。`run_command` 单独处理。 */
+/**
+ * 改文件类的 agy 工具名。1.5.29 实测是 `write_file`、`edit_file`（参数 `Path`）；
+ * 旧版本的 `write_to_file` 等留着。`run_command` 单独处理。
+ */
 const AGY_FILE_TOOLS = new Set([
+  "write_file",
+  "edit_file",
+  "delete_file",
   "write_to_file",
   "replace_file_content",
   "multi_replace_file_content",
 ]);
 
+/** 读文件的 agy 工具（1.5.29 实测 `read_file`，参数 `Path`）。读项目外时 agy 会问人。 */
+const AGY_READ_TOOLS = new Set(["read_file", "view_file"]);
+
+const AGY_LEVELS = new Set(["read-only", "edit", "edit-exec", "yolo"]);
+
+/** 窗口不弹确认：agy 钩子要知道的这一窗口的档和能读的目录（只有 FF-pane 开的窗口才有）。 */
+export interface AgyNoAskOptions {
+  /** 权限档；不认得（用户自己开的 agy）时不按档裁决，只做项目外写入检查。 */
+  readonly permission?: string;
+  /** 能读的目录（JSON 数组，同 FF_PANE_WRITE_ROOTS 的写法）。 */
+  readonly readRootsEnv?: string;
+}
+
+const agyDeny = (reason: string): string => asciiJson({ decision: "deny", reason });
+const AGY_APPROVE = asciiJson({ decision: "auto_approve" });
+
 /**
- * PreToolUse 的项目外写入检查。agy 的工具名和参数名跟 Claude 不一样：
- * 改文件类看 `TargetFile` / `AbsolutePath` / `path`，命令看 `CommandLine`。
- * 该拒绝返回 agy 的拒绝 JSON，放行返回空串。
+ * agy PreToolUse 的裁决。该拒绝返回 agy 的拒绝 JSON，放行返回 auto_approve，不管返回空串（`{}`）。
  *
- * 放行工作台 MCP：懒加载的调用走内置 `call_mcp_tool`（参数 `ServerName`），直接回 auto_approve。
- * 其余工具不动：返回空串（`{}`）等于不拦，命令仍按权限档走。
+ * - 工作台 MCP：懒加载的调用走内置 `call_mcp_tool`（参数 `ServerName`），直接放行。
+ * - 项目外写入检查（T11.8）：改文件类看 `Path` / `TargetFile` / `AbsolutePath` / `path`，命令看 `CommandLine`。
+ * - 窗口不弹确认（Tony 2026-12-12）：只读、可改两档 agy 会问人的动作都在这里定下来，不留给 agy 去问：
+ *   - 读文件：能读的目录里放行，外面拒（项目外要读，用户在项目卡片里加目录）。全放开不管；
+ *   - 改文件：只读档拒；其他档项目外拒，可改档在允许的目录里放行（项目外可写目录 agy 自己会问）；
+ *   - 命令：只读、可改档拒（这两档本来就不跑命令）；可改可跑、全放开只做项目外写入检查。
  */
 export function agyPreToolUseOutput(
   raw: string,
   rootsEnv: string | undefined,
   workbenchServerName: string,
+  options: AgyNoAskOptions = {},
 ): string {
   let value: { toolCall?: unknown; cwd?: unknown };
   try {
@@ -755,31 +789,71 @@ export function agyPreToolUseOutput(
     name.includes(`mcp_${workbenchServerName}_`) ||
     name.startsWith(`mcp.${workbenchServerName}.`)
   ) {
-    return asciiJson({ decision: "auto_approve" });
+    return AGY_APPROVE;
   }
+  const level =
+    options.permission !== undefined && AGY_LEVELS.has(options.permission)
+      ? options.permission
+      : undefined;
+  const noAsk = level !== undefined && level !== "yolo";
   const roots = parseWriteRoots(rootsEnv);
-  if (roots.length === 0) {
-    return "";
-  }
   const cwd =
     (typeof value.cwd === "string" && value.cwd !== "" ? value.cwd : undefined) ?? process.cwd();
-  let guarded: { toolName: string; toolInput: Record<string, unknown> } | undefined;
+  const filePath = pick("Path", "TargetFile", "AbsolutePath", "path", "file_path", "target_file");
+
+  if (AGY_READ_TOOLS.has(name)) {
+    if (!noAsk || filePath === undefined) {
+      return "";
+    }
+    const readRoots = [...roots, ...parseWriteRoots(options.readRootsEnv)];
+    const normalizedRoots = readRoots
+      .map((root) => normalizeWritePath(root, root, homedir(), tmpdir()))
+      .filter((root): root is string => root !== undefined);
+    const target = normalizeWritePath(filePath, cwd, homedir(), tmpdir());
+    if (target !== undefined && isInsideRoots(target, normalizedRoots)) {
+      return AGY_APPROVE;
+    }
+    return agyDeny(
+      `只能读项目和项目外可写目录里的文件，${filePath} 不在里面。确实要读，就用 ffpane_report 报给上级，由用户在软件里给项目加目录。`,
+    );
+  }
   if (AGY_FILE_TOOLS.has(name)) {
-    const filePath = pick("TargetFile", "AbsolutePath", "path", "file_path", "target_file");
-    guarded =
-      filePath === undefined
-        ? undefined
-        : { toolName: "Write", toolInput: { file_path: filePath } };
-  } else if (name === "run_command") {
+    if (level === "read-only") {
+      return agyDeny("这个窗口是只读档，不能改文件。要改，就用 ffpane_report 报给上级。");
+    }
+    if (filePath === undefined || roots.length === 0) {
+      return "";
+    }
+    const reason = checkWrite(
+      { toolName: "Write", toolInput: { file_path: filePath }, cwd },
+      roots,
+      homedir(),
+      tmpdir(),
+    );
+    if (reason !== undefined) {
+      return agyDeny(reason);
+    }
+    return level === "edit" ? AGY_APPROVE : "";
+  }
+  if (name === "run_command") {
+    if (level === "read-only" || level === "edit") {
+      return agyDeny(
+        `这个窗口是${level === "read-only" ? "只读" : "可改文件"}档，不能跑命令。要跑，就用 ffpane_report 报给上级。`,
+      );
+    }
     const command = pick("CommandLine", "command");
-    guarded =
-      command === undefined ? undefined : { toolName: "PowerShell", toolInput: { command } };
+    if (command === undefined || roots.length === 0) {
+      return "";
+    }
+    const reason = checkWrite(
+      { toolName: "PowerShell", toolInput: { command }, cwd },
+      roots,
+      homedir(),
+      tmpdir(),
+    );
+    return reason === undefined ? "" : agyDeny(reason);
   }
-  if (guarded === undefined) {
-    return "";
-  }
-  const reason = checkWrite({ ...guarded, cwd }, roots, homedir(), tmpdir());
-  return reason === undefined ? "" : asciiJson({ decision: "deny", reason });
+  return "";
 }
 
 /** 读出本窗口的说明并删掉文件，只交给模型一次。没有就返回空串。 */
@@ -809,7 +883,14 @@ async function runAgyHook(event: string, pipePath: string, token: string): Promi
   const workbenchServer = process.env["FF_PANE_WORKBENCH_SERVER"] ?? "ffpane-workbench";
   if (event === "AgyPreToolUse") {
     // 项目外写入检查 + 工作台 MCP 放行。不上报、不需要管道。
-    const out = agyPreToolUseOutput(raw, process.env[WRITE_ROOTS_ENV], workbenchServer);
+    const out = agyPreToolUseOutput(raw, process.env[WRITE_ROOTS_ENV], workbenchServer, {
+      ...(process.env[PERMISSION_LEVEL_ENV] !== undefined
+        ? { permission: process.env[PERMISSION_LEVEL_ENV] }
+        : {}),
+      ...(process.env[READ_ROOTS_ENV] !== undefined
+        ? { readRootsEnv: process.env[READ_ROOTS_ENV] }
+        : {}),
+    });
     if (out !== "") {
       await writeStdoutLine(out);
     }

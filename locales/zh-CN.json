@@ -368,7 +368,7 @@
         "edit-exec": "可改+跑命令",
         "yolo": "YOLO"
       },
-      "windowsNote": "Windows 上：Codex 用系统沙盒，只能写项目和允许的目录。Claude 的「可改+跑命令」用 Claude 自带的沙盒（要 Claude Code 2.1.329 以上，并装好沙盒），命令不问，但只能写项目和允许的目录、只能连允许的域名；不满足时窗口开不了。Claude 的 YOLO 不受限，只有本软件拦改文件工具往项目外写，只在确定时用（比如跑 Unity）。",
+      "windowsNote": "Claude、DeepSeek、Codex、Gemini 窗口都不弹权限确认：档里允许的直接做（都能读项目和允许的目录、都能上网查资料），不允许的直接拒绝并告诉 AI 原因。Windows 上：Codex 用系统沙盒，只能写项目和允许的目录。Claude 的「可改+跑命令」用 Claude 自带的沙盒（要 Claude Code 2.1.329 以上，并装好沙盒），命令不问，但只能写项目和允许的目录、只能连允许的域名；不满足时窗口开不了。Claude 的 YOLO 不受限，只有本软件拦改文件工具往项目外写，只在确定时用（比如跑 Unity）。",
       "openedByUser": "由你开启",
       "openedByWindow": "由 {{name}} 开启",
       "badgeHint": "点击可修改权限（需重启生效）",

@@ -58,6 +58,7 @@ import {
 } from "./agy-hook-config";
 import { agyPluginNote, withAgyPluginNote } from "./agy-plugin-note";
 import type { WorkbenchAuthRegistry } from "./auth-registry";
+import { CLAUDE_NO_ASK_SETTINGS, claudeNoAskAllowedTools } from "./claude-no-ask";
 import {
   buildClaudeProviderSettings,
   CLAUDE_KEY_ENV,
@@ -133,6 +134,8 @@ import {
   claudeWriteRoots,
   cleanOutsideDirs,
   codexWritableRootsOverride,
+  PERMISSION_LEVEL_ENV,
+  READ_ROOTS_ENV,
   WRITE_ROOTS_ENV,
 } from "./write-roots";
 
@@ -237,6 +240,11 @@ export interface LaunchCliWindowDeps {
   readonly outsideWriteDirs?: (projectRoot: string) => Promise<readonly string[]>;
   /** T11.20：项目卡片里给 Claude 沙盒多加的域名（默认名单之外）。缺省没有。 */
   readonly sandboxNetworkDomains?: (projectRoot: string) => Promise<readonly string[]>;
+  /**
+   * 窗口不弹确认（2026-12-12）：FF-pane 自己给窗口挂的、要能读的项目外目录（技能库、技能和手册的挂载目录）。
+   * Claude 拼成 `Read(...)` 放行，agy 的钩子按它放行读。缺省没有。
+   */
+  readonly extraReadDirs?: () => readonly string[];
   /**
    * T11.20：开可改可跑命令的 Claude 窗口前查 Claude 版本和沙盒装没装。缺省不查
    * （单测、e2e 的假 CLI；真开窗由 handlers 接上 claude-sandbox-probe）。
@@ -713,6 +721,15 @@ ${manualMount.index}`;
       moduleDir: deps.moduleDir,
     });
   const cwd = (input.cwd?.trim() || input.projectRoot).trim();
+  // 能写的目录（写入钩子、Claude 的写放行、agy 钩子共用）和只能读的额外目录。
+  const writeRoots = claudeWriteRoots({
+    projectRoot: input.projectRoot,
+    cwd,
+    home: homedir(),
+    tmp: tmpdir(),
+    outsideDirs,
+  });
+  const extraReadDirs = deps.extraReadDirs?.() ?? [];
   // Claude（含 DeepSeek）走中转来源：地址和模型进 `--settings`，盖过用户和项目 settings 里的 env；
   // 密钥只在进程环境，由 apiKeyHelper 读。本机登录不动，照旧用用户自己的 Claude 配置。
   const claudeProvider =
@@ -742,6 +759,7 @@ ${manualMount.index}`;
     ...(claudeSandbox !== undefined ? { claudeSandbox } : {}),
     // T11.20：全放开不靠用户自己的设置跳过启动确认（默认选项是退出）。
     ...(runtime === "claude-code" && permission === "yolo" ? { skipBypassConfirm: true } : {}),
+    ...(runtime === "claude-code" ? { extraSettings: CLAUDE_NO_ASK_SETTINGS } : {}),
   });
   const releaseFailedLaunch = async (): Promise<void> => {
     releaseWindowHooks(input.windowId);
@@ -819,9 +837,20 @@ ${manualMount.index}`;
         ? {
             mcpConfigPath: mcpTemp.path,
             strictMcp: true,
-            allowedTools: [`mcp__${WORKBENCH_MCP_SERVER_NAME}`],
+            // 只有 FF-pane 自己配的服务器（--strict-mcp-config），都放行：dontAsk 下没放行的会被拒
+            allowedTools: [
+              ...new Set([
+                `mcp__${WORKBENCH_MCP_SERVER_NAME}`,
+                ...Object.keys(mcpServers).map((name) => `mcp__${name}`),
+              ]),
+            ],
           }
         : {}),
+      permissionAllowedTools: claudeNoAskAllowedTools({
+        permission,
+        writeDirs: writeRoots,
+        readDirs: extraReadDirs,
+      }),
       ...(role === "supervisor" ? { readOnlyShell: true } : {}),
       ...(sandboxed ? { sandboxCommandTools: CLAUDE_SANDBOX_COMMAND_TOOLS } : {}),
       ...(roleInjection.claudePromptFile !== undefined
@@ -1181,15 +1210,12 @@ ${manualMount.index}`;
   stringEnv[FF_PANE_WINDOW_TOKEN_ENV] = windowToken;
   // Cursor / agy 的项目外写入检查也在钩子里（PreToolUse），用同一份允许目录。
   if (runtime === "claude-code" || runtime === "cursor" || runtime === "agy") {
-    stringEnv[WRITE_ROOTS_ENV] = JSON.stringify(
-      claudeWriteRoots({
-        projectRoot: input.projectRoot,
-        cwd,
-        home: homedir(),
-        tmp: tmpdir(),
-        outsideDirs,
-      }),
-    );
+    stringEnv[WRITE_ROOTS_ENV] = JSON.stringify(writeRoots);
+  }
+  if (runtime === "agy") {
+    // 窗口不弹确认：agy 的钩子按档裁决（拒还是放行），读项目外时按这份目录放行
+    stringEnv[PERMISSION_LEVEL_ENV] = permission;
+    stringEnv[READ_ROOTS_ENV] = JSON.stringify([...writeRoots, ...extraReadDirs]);
   }
   for (const [key, value] of Object.entries(extraProcessEnv)) {
     stringEnv[key] = value;

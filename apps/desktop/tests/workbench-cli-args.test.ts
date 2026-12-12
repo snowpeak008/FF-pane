@@ -42,7 +42,7 @@ describe("buildInteractiveClaudeArgs", () => {
     });
     expect(supervisor).not.toContain("Bash");
     expect(supervisor).not.toContain("PowerShell");
-    expect(supervisor).toContain("plan");
+    expect(supervisor).toContain("dontAsk");
     expect(supervisor).toContain("Edit");
     expect(supervisor).toContain("Write");
     expect(supervisor.some((arg) => arg.startsWith("Bash(") || arg.startsWith("PowerShell("))).toBe(
@@ -136,13 +136,14 @@ describe("buildInteractiveClaudeArgs", () => {
     expect(resumed.slice(-2)).toEqual(["--append-system-prompt-file", file]);
   });
 
-  it("read-only 权限：plan + disallowedTools；续接同样带上", () => {
+  it("read-only 权限：dontAsk（不问人，不再用要批准计划的 plan）+ disallowedTools；续接同样带上", () => {
     const fresh = buildInteractiveClaudeArgs({
       sessionId: "11111111-1111-4111-8111-111111111111",
       permission: "read-only",
     });
     expect(fresh).toContain("--permission-mode");
-    expect(fresh).toContain("plan");
+    expect(fresh).toContain("dontAsk");
+    expect(fresh).not.toContain("plan");
     expect(fresh).toContain("--disallowedTools");
     expect(fresh).toContain("Bash");
     const resumed = buildInteractiveClaudeArgs({
@@ -268,7 +269,14 @@ describe("buildInteractiveCodexArgs", () => {
         cwd: "D:\\repo",
         permission: "edit",
       }),
-    ).toEqual(["-C", "D:\\repo", "-s", "workspace-write", "-a", "on-request", ...MEMORY_OFF]);
+    ).toEqual(["-C", "D:\\repo", "-s", "workspace-write", "-a", "never", ...MEMORY_OFF]);
+    // 窗口不弹确认：只读档也明写 never，不靠用户自己的 config.toml
+    expect(
+      buildInteractiveCodexArgs({
+        cwd: "D:\\repo",
+        permission: "read-only",
+      }),
+    ).toEqual(["-C", "D:\\repo", "-s", "read-only", "-a", "never", ...MEMORY_OFF]);
     expect(
       buildInteractiveCodexArgs({
         cwd: "D:\\repo",

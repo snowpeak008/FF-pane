@@ -90,6 +90,8 @@ export function prepareWindowHooks(input: {
   readonly claudeProvider?: ClaudeProviderSettings;
   readonly claudeSandbox?: Readonly<Record<string, unknown>>;
   readonly skipBypassConfirm?: boolean;
+  /** 窗口不弹确认（2026-12-12）：所有 Claude 窗口都带的设置（见 claude-no-ask.ts）。 */
+  readonly extraSettings?: Readonly<Record<string, unknown>>;
 }): PreparedWindowHooks {
   releaseWindowHooks(input.windowId);
   const nodePath =
@@ -98,14 +100,15 @@ export function prepareWindowHooks(input: {
     nodePath === undefined &&
     input.claudeProvider === undefined &&
     input.claudeSandbox === undefined &&
-    input.skipBypassConfirm !== true
+    input.skipBypassConfirm !== true &&
+    (input.extraSettings === undefined || Object.keys(input.extraSettings).length === 0)
   ) {
     return { notifyArgv: [], files: [] };
   }
   const dir = join(tmpdir(), `ffpane-wb-hooks-${randomBytes(6).toString("hex")}`);
   mkdirSync(dir, { recursive: true });
   dirs.set(input.windowId, dir);
-  const settings: Record<string, unknown> = {};
+  const settings: Record<string, unknown> = { ...input.extraSettings };
   if (nodePath !== undefined) {
     const claudeHooks: Record<string, unknown> = {};
     for (const event of WORKBENCH_HOOK_EVENTS) {

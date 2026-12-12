@@ -12,6 +12,10 @@
 import { win32 } from "node:path";
 
 export const WRITE_ROOTS_ENV = "FF_PANE_WRITE_ROOTS";
+/** agy 窗口的权限档（窗口不弹确认，钩子按档裁决）。与 main/workbench/write-roots.ts 同名。 */
+export const PERMISSION_LEVEL_ENV = "FF_PANE_PERMISSION_LEVEL";
+/** agy 窗口能读的目录。与 main/workbench/write-roots.ts 同名。 */
+export const READ_ROOTS_ENV = "FF_PANE_READ_ROOTS";
 
 /** 写到这些地方等于丢掉输出，不算写文件。 */
 const SINKS = new Set(["/dev/null", "/dev/stdout", "/dev/stderr", "nul", "nul:", "$null", "con"]);

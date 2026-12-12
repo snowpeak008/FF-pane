@@ -368,7 +368,7 @@
         "edit-exec": "Edit + exec",
         "yolo": "YOLO"
       },
-      "windowsNote": "On Windows, Codex uses the OS sandbox and can only write to the project and allowed folders. Claude's \"edit + run commands\" level uses Claude's own sandbox (needs Claude Code 2.1.329 or later with the sandbox installed): commands run without prompts but can only write to the project and allowed folders and only reach allowed domains; the window won't open if those aren't met. Claude's YOLO is unrestricted apart from the in-app check on file-writing tools, so use it only when you're sure (for example, to run Unity).",
+      "windowsNote": "Claude, DeepSeek, Codex and Gemini windows never ask you to approve anything: what the level allows runs (every level can read the project and allowed folders and search the web), and anything else is refused with the reason shown to the AI. On Windows, Codex uses the OS sandbox and can only write to the project and allowed folders. Claude's \"edit + run commands\" level uses Claude's own sandbox (needs Claude Code 2.1.329 or later with the sandbox installed): commands run without prompts but can only write to the project and allowed folders and only reach allowed domains; the window won't open if those aren't met. Claude's YOLO is unrestricted apart from the in-app check on file-writing tools, so use it only when you're sure (for example, to run Unity).",
       "openedByUser": "Opened by you",
       "openedByWindow": "Opened by {{name}}",
       "badgeHint": "Click to change permission (restart required)",

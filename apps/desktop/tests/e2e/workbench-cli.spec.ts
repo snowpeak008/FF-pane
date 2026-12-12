@@ -683,7 +683,11 @@ test("T10.5：只读 Claude 权限参数 + 令牌 env 存在 + 改 yolo 重启",
     const text = await readReplayForWindow(page, windowId);
     const argv = parseArgvJson(text, "FAKE_CLAUDE");
     expect(argv).toContain("--permission-mode");
-    expect(argv).toContain("plan");
+    // 窗口不弹确认（2026-12-12）：只读档用 dontAsk，项目按路径放行读、上网和技能放行
+    expect(argv).toContain("dontAsk");
+    expect(argv).not.toContain("plan");
+    expect(argv.some((arg) => arg.startsWith("Read(//"))).toBe(true);
+    expect(argv).toContain("WebSearch");
     expect(argv).toContain("--disallowedTools");
     expect(argv).toContain("Bash");
     expect(text).toMatch(/FAKE_CLAUDE_ENV_FF_PANE_WINDOW_TOKEN=present/);
@@ -732,7 +736,8 @@ test("T10.5：只读 Claude 权限参数 + 令牌 env 存在 + 改 yolo 重启",
       .toContain("--dangerously-skip-permissions");
     const after = parseArgvJson(await readReplayForWindow(page, windowId), "FAKE_CLAUDE");
     expect(after).toContain("--dangerously-skip-permissions");
-    expect(after).not.toContain("plan");
+    expect(after).not.toContain("dontAsk");
+    expect(after.some((arg) => arg.startsWith("Read(//"))).toBe(false);
   } finally {
     await launched.cleanup();
     rmSync(fakeBinDir, { recursive: true, force: true });

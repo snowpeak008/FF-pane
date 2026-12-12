@@ -291,6 +291,56 @@ describe("钩子载荷", () => {
       expect(agyPreToolUseOutput(call(other), roots, "ffpane-workbench")).toBe("");
     }
   });
+
+  describe("窗口不弹确认（2026-12-12）：只读、可改两档按档裁决，不留给 agy 去问", () => {
+    const tool = (name: string, args: Record<string, unknown>): string =>
+      JSON.stringify({ cwd: "D:\\proj", toolCall: { name, args } });
+    const decide = (raw: string, permission?: string, readRoots?: string[]) => {
+      const out = agyPreToolUseOutput(raw, roots, "ffpane-workbench", {
+        ...(permission !== undefined ? { permission } : {}),
+        ...(readRoots !== undefined ? { readRootsEnv: JSON.stringify(readRoots) } : {}),
+      });
+      return out === "" ? "none" : (JSON.parse(out) as { decision: string }).decision;
+    };
+
+    it("agy 1.5.29 的改文件工具名 write_file / edit_file、参数 Path 也拦项目外写入", () => {
+      for (const name of ["write_file", "edit_file"]) {
+        expect(decide(tool(name, { Path: "C:\\Windows\\evil.txt" }), "edit-exec")).toBe("deny");
+        expect(decide(tool(name, { Path: "C:\\Windows\\evil.txt" }))).toBe("deny");
+        expect(decide(tool(name, { Path: "D:\\proj\\a.txt" }), "edit-exec")).toBe("none");
+      }
+    });
+
+    it("只读档：改文件、跑命令直接拒；读项目和允许的目录放行，读外面拒", () => {
+      expect(decide(tool("write_file", { Path: "D:\\proj\\a.txt" }), "read-only")).toBe("deny");
+      expect(decide(tool("run_command", { CommandLine: "git status" }), "read-only")).toBe("deny");
+      expect(decide(tool("read_file", { Path: "D:\\proj\\in.txt" }), "read-only")).toBe(
+        "auto_approve",
+      );
+      expect(
+        decide(tool("read_file", { Path: "E:\\skills\\x\\SKILL.md" }), "read-only", ["E:\\skills"]),
+      ).toBe("auto_approve");
+      expect(decide(tool("read_file", { Path: "C:\\Users\\me\\.ssh\\id" }), "read-only")).toBe(
+        "deny",
+      );
+    });
+
+    it("可改档：允许的目录里改文件放行，命令拒", () => {
+      expect(decide(tool("edit_file", { Path: "D:\\proj\\a.txt" }), "edit")).toBe("auto_approve");
+      expect(decide(tool("run_command", { CommandLine: "python x.py" }), "edit")).toBe("deny");
+    });
+
+    it("可改可跑：命令照旧只查项目外写入；读外面也拒（都限在沙盒范围）；全放开不管读", () => {
+      expect(decide(tool("run_command", { CommandLine: "python x.py" }), "edit-exec")).toBe("none");
+      expect(decide(tool("read_file", { Path: "C:\\other\\x.txt" }), "edit-exec")).toBe("deny");
+      expect(decide(tool("read_file", { Path: "C:\\other\\x.txt" }), "yolo")).toBe("none");
+    });
+
+    it("不认得的档（用户自己开的 agy）不按档裁决，只做项目外写入检查", () => {
+      expect(decide(tool("run_command", { CommandLine: "git status" }), "weird")).toBe("none");
+      expect(decide(tool("read_file", { Path: "C:\\other\\x.txt" }))).toBe("none");
+    });
+  });
 });
 
 describe("环境与模型", () => {

@@ -15,6 +15,10 @@ import { join, resolve } from "node:path";
 
 /** 和 `mcp/write-guard.ts` 的同名常量一致。hook 单独打包、整份拷进安装目录，不能和主进程共用模块。 */
 export const WRITE_ROOTS_ENV = "FF_PANE_WRITE_ROOTS";
+/** agy 窗口的权限档（钩子按档裁决，窗口不弹确认）。与 mcp/write-guard.ts 同名。 */
+export const PERMISSION_LEVEL_ENV = "FF_PANE_PERMISSION_LEVEL";
+/** agy 窗口能读的目录（能写的 + FF-pane 挂的只读目录）。与 mcp/write-guard.ts 同名。 */
+export const READ_ROOTS_ENV = "FF_PANE_READ_ROOTS";
 
 /** Claude 按工作目录存自己记忆的目录：路径里非字母数字的字符都换成 `-`。 */
 export function claudeProjectDataDir(home: string, cwd: string): string {
