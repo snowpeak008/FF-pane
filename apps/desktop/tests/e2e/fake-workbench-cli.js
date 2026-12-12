@@ -260,6 +260,42 @@ async function main() {
     keepAlive();
     return;
   }
+  if (script === "remote-transfer") {
+    // 七-2 第 1 步：传文件。开关关着先被拒；等 B 的主人打开（测试在界面上点），再发一个目录、查进度、放进项目。
+    const off = await tool("ffpane_remote", { action: "send", path: "art" });
+    process.stdout.write(
+      `FFPANE_XFER_OFF=${off.isError && off.text.includes("传文件") ? "ok" : `bad:${off.text.slice(0, 200)}`}\n`,
+    );
+    let started;
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      started = await tool("ffpane_remote", { action: "send", path: "art" });
+      if (!started.isError) {
+        break;
+      }
+    }
+    const id = /(t-[a-z0-9-]+)/.exec(started?.text ?? "")?.[1];
+    process.stdout.write(
+      `FFPANE_XFER_STARTED=${id ?? `bad:${(started?.text ?? "").slice(0, 200)}`}\n`,
+    );
+    let arrived = false;
+    for (let attempt = 0; id !== undefined && attempt < 120; attempt += 1) {
+      const status = await tool("ffpane_remote_view", { action: "transfers", id });
+      if (status.text.includes("已到收件区")) {
+        arrived = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    process.stdout.write(`FFPANE_XFER_ARRIVED=${arrived ? "ok" : "bad"}\n`);
+    const placed = await tool("ffpane_remote", { action: "place", id, dest: "Assets" });
+    process.stdout.write(
+      `FFPANE_XFER_PLACED=${placed.isError ? `bad:${placed.text.slice(0, 200)}` : "ok"}\n`,
+    );
+    process.stdout.write("FFPANE_XFER_DONE=1\n");
+    keepAlive();
+    return;
+  }
   if (script === "online") {
     // 在线监管：先请用户拍板，再循环 ffpane_wait_events；拍板结果和下线都从等待调用里拿。
     const plan = await tool("ffpane_write_brief", { name: "online-plan.md", content: "# 计划" });

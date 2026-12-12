@@ -65,6 +65,8 @@ export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "msg.ack", version: 1, min: 1, core: true },
   /** 管理记录同步到 B（七-1 第 7 步，§6）。附加功能：对方没有就不同步。 */
   { name: "records.sync", version: 1, min: 1, core: false },
+  /** 传文件（七-2 第 1 步，§8）：分块、断网接着传、先进收件区。附加功能：对方没有就不能传。 */
+  { name: "transfer", version: 1, min: 1, core: false },
   { name: "session.read", version: 1, min: 1, core: false },
   { name: "relay", version: 1, min: 1, core: false },
 ];
@@ -380,7 +382,99 @@ export type RemoteRequest =
       readonly projectId: string;
       readonly path: string;
       readonly caller: RemoteCaller;
+    }
+  | {
+      /** 传文件 A→B：开始（同一个编号再来一次就是接着传，回每个文件收到多少字节，§8）。 */
+      readonly op: "transfer.begin";
+      readonly projectId: string;
+      readonly transferId: string;
+      readonly files: readonly TransferFileWire[];
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** 传文件 A→B：一块。位置要正好接上；位置对不上 B 回现在收到哪了。 */
+      readonly op: "transfer.chunk";
+      readonly projectId: string;
+      readonly transferId: string;
+      readonly fileIndex: number;
+      readonly offset: number;
+      readonly dataBase64: string;
+      readonly sha256: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** 传文件 A→B：都传完了，B 核对每个文件。 */
+      readonly op: "transfer.finish";
+      readonly projectId: string;
+      readonly transferId: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** 传文件：B 上这次传输现在什么样。 */
+      readonly op: "transfer.state";
+      readonly projectId: string;
+      readonly transferId: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** 传文件：取消（B 删掉收件区里这次的东西）。 */
+      readonly op: "transfer.cancel";
+      readonly projectId: string;
+      readonly transferId: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** 传文件：从 B 的收件区放进项目（按执行者的档，和写文件一样，§8.2）。 */
+      readonly op: "transfer.place";
+      readonly projectId: string;
+      readonly transferId: string;
+      /** 放到项目里哪个目录（相对项目根，"." 是项目根）。 */
+      readonly dest: string;
+      readonly caller: RemoteCaller;
+      readonly msgId?: string;
+    }
+  | {
+      /** 传文件 B→A：要 B 项目里的一个文件或目录，B 回文件清单（大小、校验）。 */
+      readonly op: "transfer.pull";
+      readonly projectId: string;
+      readonly transferId: string;
+      readonly path: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** 传文件 B→A：取一个文件的一块（path 相对 B 项目根）。 */
+      readonly op: "transfer.read";
+      readonly projectId: string;
+      readonly path: string;
+      readonly offset: number;
+      readonly length: number;
+      readonly caller: RemoteCaller;
+    }
+  | {
+      /** A 请 B 的主人打开一个开关（§4.5）：只进 B 的远程面板，不弹窗。 */
+      readonly op: "switch.request";
+      readonly projectId: string;
+      readonly name: RemoteSwitchName;
+      readonly caller: RemoteCaller;
     };
+
+/** B 手里、按已配对的电脑记的开关（§4.5）。项目通道和远控电脑另外管。 */
+export const REMOTE_SWITCH_NAMES = ["transfer", "mirror"] as const;
+export type RemoteSwitchName = (typeof REMOTE_SWITCH_NAMES)[number];
+
+export function isRemoteSwitchName(value: unknown): value is RemoteSwitchName {
+  return typeof value === "string" && (REMOTE_SWITCH_NAMES as readonly string[]).includes(value);
+}
+
+/** 传文件的清单里一个文件（线上的样子）。 */
+export interface TransferFileWire {
+  readonly path: string;
+  readonly size: number;
+  readonly sha256: string;
+}
+
+/** 传文件一块最多多大（原始字节）。 */
+export const TRANSFER_READ_MAX_BYTES = 2 * 1024 * 1024;
 
 export type RemoteOp = RemoteRequest["op"];
 
@@ -400,6 +494,15 @@ export const OP_FEATURE: Readonly<Record<Exclude<RemoteOp, "hello">, string>> = 
   "fs.read": "fs",
   "fs.write": "fs",
   "fs.list": "fs",
+  "transfer.begin": "transfer",
+  "transfer.chunk": "transfer",
+  "transfer.finish": "transfer",
+  "transfer.state": "transfer",
+  "transfer.cancel": "transfer",
+  "transfer.place": "transfer",
+  "transfer.pull": "transfer",
+  "transfer.read": "transfer",
+  "switch.request": "transfer",
 };
 
 /** 在这些功能下能用的操作（给 AI 看工作区能做什么）。 */
@@ -502,7 +605,15 @@ export const MUTATING_OPS: ReadonlySet<RemoteOp> = new Set([
   "records.put",
   "records.append",
   "records.notes-ack",
+  "transfer.place",
 ]);
+
+export type TransferRequest = Extract<RemoteRequest, { op: `transfer.${string}` }>;
+
+/** 传文件的操作（§8）：要 B 开了这台电脑的「传文件」开关。 */
+export function isTransferRequest(request: RemoteRequest): request is TransferRequest {
+  return request.op.startsWith("transfer.");
+}
 
 /** 管理记录同步的操作（不是执行者的操作，不受档位和暂停管）。 */
 export function isRecordsOp(op: RemoteOp): boolean {
@@ -704,12 +815,136 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
         },
       };
     }
+    case "transfer.begin":
+    case "transfer.chunk":
+    case "transfer.finish":
+    case "transfer.state":
+    case "transfer.cancel":
+    case "transfer.place":
+    case "transfer.pull":
+      return parseTransfer(op, raw, projectId, caller);
+    case "transfer.read": {
+      const path = str(raw, "path", REMOTE_PATH_MAX_CHARS);
+      const offset = raw["offset"];
+      const length = raw["length"];
+      if (
+        path === undefined ||
+        path === "" ||
+        !isCount(offset) ||
+        !isCount(length) ||
+        length === 0 ||
+        length > TRANSFER_READ_MAX_BYTES
+      ) {
+        return { ok: false, error: "缺路径、位置或长度" };
+      }
+      return { ok: true, request: { op, projectId, path, offset, length, caller } };
+    }
+    case "switch.request": {
+      const name = raw["name"];
+      if (!isRemoteSwitchName(name)) {
+        return { ok: false, error: "没有这个开关" };
+      }
+      return { ok: true, request: { op, projectId, name, caller } };
+    }
     default:
       return {
         ok: false,
         code: "unsupported",
         error: `对方没有这项操作：${String(op).slice(0, 40)}`,
       };
+  }
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+const TRANSFER_ID = /^t-[a-z0-9-]{4,48}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+/** 一次传输的清单最多多少个文件。 */
+const TRANSFER_FILES_MAX = 10_000;
+
+function parseTransferFiles(raw: unknown): readonly TransferFileWire[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > TRANSFER_FILES_MAX) {
+    return undefined;
+  }
+  const out: TransferFileWire[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) {
+      return undefined;
+    }
+    const r = item as Record<string, unknown>;
+    const path = str(r, "path", REMOTE_PATH_MAX_CHARS);
+    const sha256 = str(r, "sha256", 64);
+    const size = r["size"];
+    if (path === undefined || !isCount(size) || sha256 === undefined || !SHA256.test(sha256)) {
+      return undefined;
+    }
+    out.push({ path, size, sha256 });
+  }
+  return out;
+}
+
+function parseTransfer(
+  op:
+    | "transfer.begin"
+    | "transfer.chunk"
+    | "transfer.finish"
+    | "transfer.state"
+    | "transfer.cancel"
+    | "transfer.place"
+    | "transfer.pull",
+  raw: Record<string, unknown>,
+  projectId: string,
+  caller: RemoteCaller,
+): ParseResult {
+  const transferId = raw["transferId"];
+  if (typeof transferId !== "string" || !TRANSFER_ID.test(transferId)) {
+    return { ok: false, error: "缺传输编号" };
+  }
+  switch (op) {
+    case "transfer.begin": {
+      const files = parseTransferFiles(raw["files"]);
+      if (files === undefined) {
+        return { ok: false, error: `文件清单不对（1 到 ${TRANSFER_FILES_MAX} 个文件）` };
+      }
+      return { ok: true, request: { op, projectId, transferId, files, caller } };
+    }
+    case "transfer.chunk": {
+      const fileIndex = raw["fileIndex"];
+      const offset = raw["offset"];
+      const dataBase64 = str(raw, "dataBase64", REMOTE_REQUEST_MAX_BYTES);
+      const sha256 = str(raw, "sha256", 64);
+      if (
+        !isCount(fileIndex) ||
+        !isCount(offset) ||
+        dataBase64 === undefined ||
+        sha256 === undefined ||
+        !SHA256.test(sha256)
+      ) {
+        return { ok: false, error: "缺文件、位置、内容或校验" };
+      }
+      return {
+        ok: true,
+        request: { op, projectId, transferId, fileIndex, offset, dataBase64, sha256, caller },
+      };
+    }
+    case "transfer.place": {
+      const dest = str(raw, "dest", REMOTE_PATH_MAX_CHARS);
+      if (dest === undefined || dest.trim() === "") {
+        return { ok: false, error: "缺放到哪个目录" };
+      }
+      return { ok: true, request: { op, projectId, transferId, dest, caller, ...msgIdOf(raw) } };
+    }
+    case "transfer.pull": {
+      const path = str(raw, "path", REMOTE_PATH_MAX_CHARS);
+      if (path === undefined || path.trim() === "") {
+        return { ok: false, error: "缺路径" };
+      }
+      return { ok: true, request: { op, projectId, transferId, path, caller } };
+    }
+    default:
+      return { ok: true, request: { op, projectId, transferId, caller } };
   }
 }
 

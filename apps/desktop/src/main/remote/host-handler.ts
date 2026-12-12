@@ -6,7 +6,7 @@
 import { minPermissionLevel, type WorkbenchPermissionLevel } from "@ff-pane/shared";
 import type { AuditLogger } from "./audit";
 import type { HostConfig, PairedPeer, RemoteShare } from "./host-config";
-import { peerShares, sameFeatures, sameFeatureVersions } from "./host-config";
+import { peerShares, sameFeatures, sameFeatureVersions, switchOn } from "./host-config";
 import type { ConnectionOrigin } from "./host-server";
 import type { MsgLedger } from "./msg-ledger";
 import {
@@ -14,14 +14,17 @@ import {
   DEFAULT_LOCAL_FEATURES,
   type FeatureVersionsWire,
   featureFields,
+  isTransferRequest,
   type LocalFeatures,
   MUTATING_OPS,
   missingRequiredMessage,
   OP_FEATURE,
   parseFeatureVersions,
+  REMOTE_SWITCH_NAMES,
   type RemoteRequest,
   type RemoteResponse,
   remoteError,
+  type TransferRequest,
 } from "./protocol";
 
 export interface SharedProject {
@@ -71,6 +74,17 @@ export interface HostHandlerDeps {
   ) => Promise<RemoteResponse>;
   /** A 那边的人点了「重新连接」：清掉「主人断开了」（§4.4）。 */
   readonly clearDisconnected?: (deviceId: string) => Promise<void>;
+  /** 传文件（§8）：收件区、分块、B→A 取文件。transfer.place 不走这里，走执行器（和写文件一样）。 */
+  readonly transfer?: (
+    approved: ApprovedRequest,
+    request: Exclude<TransferRequest, { op: "transfer.place" }>,
+  ) => Promise<RemoteResponse>;
+  /** A 请 B 的主人打开开关（§4.5）：记进远程面板，不弹窗。 */
+  readonly requestSwitch?: (
+    peer: PairedPeer,
+    name: (typeof REMOTE_SWITCH_NAMES)[number],
+    by: string | undefined,
+  ) => Promise<void>;
   /** 消息账（§7）：带编号的消息只执行一次、能按编号查。 */
   readonly ledger?: Pick<MsgLedger, "run" | "status">;
   readonly updatePeerFeatures?: (
@@ -133,6 +147,10 @@ export function createHostHandler(deps: HostHandlerDeps) {
         deviceId: self.deviceId,
         name: self.name,
         paused: deps.isPaused(peer.deviceId),
+        // B 给这台电脑开的开关（§4.5）：A 那边看得到，关着的可以「请求打开」
+        switches: Object.fromEntries(
+          REMOTE_SWITCH_NAMES.map((name) => [name, switchOn(peer, name)]),
+        ),
         ...featureFields(local),
         ...(deps.relayPort?.() !== undefined ? { relayPort: deps.relayPort() } : {}),
         shares: peerShares(config, peer)
@@ -231,6 +249,43 @@ export function createHostHandler(deps: HostHandlerDeps) {
             ...(entry.response !== undefined ? { result: entry.response } : {}),
           };
     }
+    // A 请 B 的主人打开开关（§4.5）：只记下来，B 的主人在远程面板里看到，自己决定。
+    if (request.op === "switch.request") {
+      if (switchOn(peer, request.name)) {
+        return { ok: true, already: true };
+      }
+      await deps.requestSwitch?.(peer, request.name, request.caller.windowTitle);
+      audit(true);
+      return { ok: true, requested: true };
+    }
+    const approved: ApprovedRequest = {
+      peer,
+      share,
+      project,
+      permission: minPermissionLevel(request.caller.permission, share.maxPermission),
+      origin,
+    };
+    // 传文件（§8）：B 的主人没开这台电脑的「传文件」开关就一律不收、不给。关掉开关正在传的也马上停。
+    if (isTransferRequest(request)) {
+      if (!switchOn(peer, "transfer")) {
+        audit(false, "传文件开关关着");
+        return remoteError(
+          "denied",
+          "对方（B 的主人）没给这台电脑开「传文件」：要传就请对方在 FF-pane 的设置 → 远程里打开（可以在传输栏里点「请求打开」，请求会出现在对方的远程面板里）",
+        );
+      }
+      const quiet = request.op === "transfer.state" || request.op === "transfer.cancel";
+      if (!quiet && deps.isPaused(peer.deviceId)) {
+        audit(false, "暂停中");
+        return remoteError("paused", "对方（B 的主人）暂停了远程操作，等对方恢复后再传");
+      }
+      if (request.op !== "transfer.place") {
+        if (deps.transfer === undefined) {
+          return remoteError("unsupported", "对方的 FF-pane 不收文件");
+        }
+        return deps.transfer(approved, request);
+      }
+    }
     // 暂停时拦执行和写；看会话记录、读文件、列目录照常。
     const readOnlyOp =
       request.op === "session.read" || request.op === "fs.read" || request.op === "fs.list";
@@ -245,13 +300,6 @@ export function createHostHandler(deps: HostHandlerDeps) {
       audit(false, "还没开放");
       return remoteError("failed", "对方的 FF-pane 还不支持这个操作");
     }
-    const approved: ApprovedRequest = {
-      peer,
-      share,
-      project,
-      permission: minPermissionLevel(request.caller.permission, share.maxPermission),
-      origin,
-    };
     const execute = deps.execute;
     const run = async (): Promise<RemoteResponse> => {
       const notes: string[] = [];

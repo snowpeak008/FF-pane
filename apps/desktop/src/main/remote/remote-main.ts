@@ -22,6 +22,7 @@ import type { KeyVault } from "./identity";
 import {
   DEFAULT_LOCAL_FEATURES,
   type FeatureRange,
+  isRemoteSwitchName,
   type LocalFeatures,
   parseFeatureList,
   REMOTE_BASELINE_FEATURES,
@@ -107,6 +108,39 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
       host(() => service.setPeerPaused(String(deviceId), paused === true)),
     "remote:peer-disconnect": ({ deviceId }) =>
       host(() => service.disconnectPeer(String(deviceId))),
+    "remote:peer-switch": ({ deviceId, name, on }) =>
+      host(() => {
+        if (!isRemoteSwitchName(name)) {
+          throw new Error("没有这个开关");
+        }
+        return service.setPeerSwitch(String(deviceId), name, on === true);
+      }),
+    "remote:peer-switch-dismiss": ({ deviceId, name }) =>
+      host(() => {
+        if (!isRemoteSwitchName(name)) {
+          throw new Error("没有这个开关");
+        }
+        return service.dismissSwitchRequest(String(deviceId), name);
+      }),
+    "remote:switch-request": async ({ deviceId, name }) => {
+      try {
+        if (!isRemoteSwitchName(name)) {
+          throw new Error("没有这个开关");
+        }
+        const result = await service.requestSwitch(String(deviceId), name);
+        return { ok: true, already: result.already };
+      } catch (error) {
+        return { ok: false, error: message(error) };
+      }
+    },
+    "remote:transfers": async () => ({
+      transfers: await service.transfersView().catch(() => []),
+      inbox: await service.inboxView().catch(() => []),
+    }),
+    "remote:transfer-cancel": ({ id }) => simple(() => service.transfers.cancel(String(id))),
+    "remote:transfer-retry": ({ id }) => simple(() => service.transfers.retry(String(id))),
+    "remote:inbox-cancel": ({ projectId, id }) =>
+      simple(() => service.cancelInbox(String(projectId), String(id))),
     "remote:client-view": () => service.clientView(),
     "remote:refresh": async () => {
       await service.refresh();

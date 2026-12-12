@@ -18,8 +18,10 @@ import { cleanDeviceName, fingerprintOf, remoteDir } from "./identity";
 import {
   encodeFeatureVersions,
   type FeatureVersionsWire,
+  isRemoteSwitchName,
   parseFeatureList,
   parseFeatureVersions,
+  type RemoteSwitchName,
 } from "./protocol";
 
 export const DEFAULT_REMOTE_PORT = 47210;
@@ -48,6 +50,19 @@ export interface PairedPeer {
   readonly disconnectedAt?: number;
   /** 这台电脑上次打招呼报的功能版本（§11）；没有就是没报过，当 2.2.x 及以前（全是版本 1）。 */
   readonly featureVersions?: FeatureVersionsWire;
+  /** B 的主人给这台电脑开的开关（§4.5）；没写的是关。 */
+  readonly switches?: PeerSwitches;
+  /** 这台电脑请 B 的主人打开的开关（进远程面板，不弹窗）；开了或主人点了「不开」就清掉。 */
+  readonly switchRequests?: readonly SwitchRequest[];
+}
+
+export type PeerSwitches = Readonly<Partial<Record<RemoteSwitchName, true>>>;
+
+export interface SwitchRequest {
+  readonly name: RemoteSwitchName;
+  readonly at: number;
+  /** 谁请的（A 的哪个窗口，或者 A 的人）。 */
+  readonly by?: string;
 }
 
 export interface HostConfig {
@@ -127,6 +142,119 @@ function parsePeer(raw: unknown): PairedPeer | undefined {
       ? { secretRef: r["secretRef"] }
       : {}),
     ...(typeof r["disconnectedAt"] === "number" ? { disconnectedAt: r["disconnectedAt"] } : {}),
+    ...parseSwitches(r["switches"], r["switchRequests"]),
+  };
+}
+
+function parseSwitches(
+  rawSwitches: unknown,
+  rawRequests: unknown,
+): { switches?: PeerSwitches; switchRequests?: readonly SwitchRequest[] } {
+  const switches: Partial<Record<RemoteSwitchName, true>> = {};
+  if (typeof rawSwitches === "object" && rawSwitches !== null) {
+    for (const [name, on] of Object.entries(rawSwitches)) {
+      if (isRemoteSwitchName(name) && on === true) {
+        switches[name] = true;
+      }
+    }
+  }
+  const requests = Array.isArray(rawRequests)
+    ? rawRequests.flatMap((item): SwitchRequest[] => {
+        if (typeof item !== "object" || item === null) {
+          return [];
+        }
+        const r = item as Record<string, unknown>;
+        return isRemoteSwitchName(r["name"]) && typeof r["at"] === "number"
+          ? [
+              {
+                name: r["name"],
+                at: r["at"],
+                ...(typeof r["by"] === "string" ? { by: r["by"].slice(0, 200) } : {}),
+              },
+            ]
+          : [];
+      })
+    : [];
+  return {
+    ...(Object.keys(switches).length > 0 ? { switches } : {}),
+    ...(requests.length > 0 ? { switchRequests: requests } : {}),
+  };
+}
+
+/** 这台电脑的这个开关开着没有。 */
+export function switchOn(peer: PairedPeer, name: RemoteSwitchName): boolean {
+  return peer.switches?.[name] === true;
+}
+
+/** B 的主人开、关一个开关。开了就清掉这个开关的请求。 */
+export function withPeerSwitch(
+  config: HostConfig,
+  deviceId: string,
+  name: RemoteSwitchName,
+  on: boolean,
+): HostConfig {
+  return {
+    ...config,
+    peers: config.peers.map((p) => {
+      if (p.deviceId !== deviceId) {
+        return p;
+      }
+      const { switches: oldSwitches, switchRequests: oldRequests, ...rest } = p;
+      const switches: Partial<Record<RemoteSwitchName, true>> = { ...oldSwitches };
+      if (on) {
+        switches[name] = true;
+      } else {
+        delete switches[name];
+      }
+      const requests = (oldRequests ?? []).filter((r) => !on || r.name !== name);
+      return {
+        ...rest,
+        ...(Object.keys(switches).length > 0 ? { switches } : {}),
+        ...(requests.length > 0 ? { switchRequests: requests } : {}),
+      };
+    }),
+  };
+}
+
+/** A 请 B 的主人打开开关：同一个开关只留最新的一条；已经开着的不记。 */
+export function withSwitchRequest(
+  config: HostConfig,
+  deviceId: string,
+  request: SwitchRequest,
+): HostConfig {
+  return {
+    ...config,
+    peers: config.peers.map((p) => {
+      if (p.deviceId !== deviceId || switchOn(p, request.name)) {
+        return p;
+      }
+      return {
+        ...p,
+        switchRequests: [
+          ...(p.switchRequests ?? []).filter((r) => r.name !== request.name),
+          request,
+        ],
+      };
+    }),
+  };
+}
+
+/** B 的主人点了「不开」：清掉这个请求。 */
+export function withoutSwitchRequest(
+  config: HostConfig,
+  deviceId: string,
+  name: RemoteSwitchName,
+): HostConfig {
+  return {
+    ...config,
+    peers: config.peers.map((p) => {
+      if (p.deviceId !== deviceId) {
+        return p;
+      }
+      const { switchRequests: old, ...rest } = p;
+      const requests = (old ?? []).filter((r) => r.name !== name);
+      return requests.length > 0 ? { ...rest, switchRequests: requests } : rest;
+    }),
   };
 }
 

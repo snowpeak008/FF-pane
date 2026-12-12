@@ -1840,7 +1840,17 @@
       "disconnectedByMe": "已断开（等对方那边的人点「重新连接」）",
       "disconnectTitle": "断开 {{device}}？",
       "disconnectBody": "断开后对方的 AI 不能自己连回来，要对方那边的人点「重新连接」；它在本机跑着的命令会停掉。",
-      "disconnected": "已断开 {{device}}"
+      "disconnected": "已断开 {{device}}",
+      "switches": "开关：",
+      "transferHint": "对方能不能把大文件、二进制文件、整个目录传进这台电脑开放的项目（先进收件区），或者从这里取走。默认关。",
+      "switch": {
+        "transfer": "传文件",
+        "mirror": "存代码"
+      },
+      "switchUnsupported": "（对方的 FF-pane 不支持，要先更新）",
+      "switchRequested": "{{by}} 请你打开「{{name}}」（{{time}}）",
+      "switchAllow": "打开",
+      "switchDismiss": "不开"
     },
     "devices": {
       "title": "我连的设备",
@@ -1858,7 +1868,11 @@
         "relay": "经云服务器"
       },
       "peerDisconnected": "对方断开了",
-      "reconnect": "重新连接"
+      "reconnect": "重新连接",
+      "switchOn": "对方给本机开了「{{name}}」",
+      "switchOff": "对方没给本机开「{{name}}」",
+      "switchRequest": "请求打开",
+      "switchRequested": "已请求，等对方处理"
     },
     "add": {
       "title": "添加设备",
@@ -2009,7 +2023,13 @@
         "write": "写文件",
         "read": "读文件",
         "list": "看目录",
-        "log": "看会话记录"
+        "log": "看会话记录",
+        "transferIn": "传进收件区",
+        "transferDone": "传完核对",
+        "transferPlace": "放进项目",
+        "transferOut": "从这里取文件",
+        "transferCancel": "取消传输",
+        "switchRequest": "请求打开开关"
       },
       "exitOk": "成功",
       "exitFailed": "失败（代码 {{code}}）",
@@ -2020,6 +2040,40 @@
         "progress": "进展"
       },
       "notePendingHint": "「等送到」：{{device}} 下次同步时取走，送到那个项目的管理者那里；那台电脑上这个项目要开着管理者窗口才送得到。"
+    },
+    "transfer": {
+      "tab": "传输",
+      "intro": "传文件先进收件区（项目里的 .ffpane/transfer/in/），放进项目要再放一次。断网会自己暂停、连上接着传。",
+      "mine": "本机发起的",
+      "noneMine": "还没有传过文件。",
+      "push": "本机 → {{device}}",
+      "pull": "{{device}} → 本机",
+      "files": "{{count}} 个文件，{{size}}",
+      "retry": "重试",
+      "cancel": "取消",
+      "progress": "进度",
+      "placedTo": "放在 {{dest}}",
+      "incoming": "传进本机的",
+      "noneIncoming": "没有别的电脑传进来的文件。",
+      "from": "{{device}} → 本机「{{project}}」",
+      "clear": "取消并清掉",
+      "status": {
+        "queued": "排队",
+        "sending": "传输中",
+        "waiting": "断网暂停",
+        "verifying": "校验中",
+        "arrived": "已到收件区",
+        "placed": "已放入项目",
+        "failed": "失败",
+        "cancelled": "已取消"
+      },
+      "inboxStatus": {
+        "receiving": "传输中",
+        "arrived": "已到收件区",
+        "placed": "已放入项目",
+        "failed": "失败",
+        "cancelled": "已取消"
+      }
     }
   }
 }

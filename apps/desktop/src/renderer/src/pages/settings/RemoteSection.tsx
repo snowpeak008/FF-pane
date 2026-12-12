@@ -648,6 +648,86 @@ function ThisDevicePanel(): ReactElement {
                 </label>
               ))}
             </div>
+            {/* §4.5：B 手里的开关，按这台电脑记，默认关；对方请求打开的也在这里，不弹窗 */}
+            <div
+              className="flex flex-wrap items-center gap-3"
+              data-testid={`remote-peer-${peer.deviceId}-switches`}
+            >
+              <span className="text-2xs text-fg-subtle">{t("remote.peers.switches")}</span>
+              <label
+                className={cn(
+                  "flex items-center gap-1 text-xs",
+                  peer.canTransfer ? "text-fg" : "text-fg-subtle",
+                )}
+                title={peer.canTransfer ? t("remote.peers.transferHint") : undefined}
+              >
+                <input
+                  type="checkbox"
+                  data-testid={`remote-peer-${peer.deviceId}-switch-transfer`}
+                  disabled={busy || (!peer.canTransfer && !peer.switches.transfer)}
+                  checked={peer.switches.transfer}
+                  onChange={(e) =>
+                    void apply(() =>
+                      invokeQuery("remote:peer-switch", {
+                        deviceId: peer.deviceId,
+                        name: "transfer",
+                        on: e.target.checked,
+                      }),
+                    )
+                  }
+                />
+                {t("remote.peers.switch.transfer")}
+                {!peer.canTransfer ? (
+                  <span className="text-fg-subtle">{t("remote.peers.switchUnsupported")}</span>
+                ) : null}
+              </label>
+              {peer.switchRequests.map((request) => (
+                <span
+                  key={request.name}
+                  className="flex flex-wrap items-center gap-1 text-xs text-warning-text"
+                  data-testid={`remote-peer-${peer.deviceId}-request-${request.name}`}
+                >
+                  {t("remote.peers.switchRequested", {
+                    name: t(`remote.peers.switch.${request.name}`),
+                    by: request.by ?? peer.name,
+                    time: new Date(request.at).toLocaleString(),
+                  })}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy || (request.name === "transfer" && !peer.canTransfer)}
+                    data-testid={`remote-peer-${peer.deviceId}-request-${request.name}-allow`}
+                    onClick={() =>
+                      void apply(() =>
+                        invokeQuery("remote:peer-switch", {
+                          deviceId: peer.deviceId,
+                          name: request.name,
+                          on: true,
+                        }),
+                      )
+                    }
+                  >
+                    {t("remote.peers.switchAllow")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    data-testid={`remote-peer-${peer.deviceId}-request-${request.name}-dismiss`}
+                    onClick={() =>
+                      void apply(() =>
+                        invokeQuery("remote:peer-switch-dismiss", {
+                          deviceId: peer.deviceId,
+                          name: request.name,
+                        }),
+                      )
+                    }
+                  >
+                    {t("remote.peers.switchDismiss")}
+                  </Button>
+                </span>
+              ))}
+            </div>
           </div>
         ))}
       </div>
@@ -707,6 +787,59 @@ function stateTone(state: RemoteDeviceView["state"]): "success" | "warning" | "d
     default:
       return "neutral";
   }
+}
+
+/** A 端：对方给本机开的一个开关。关着的可以请对方打开（每次打开设置页只请一次，免得反复点）。 */
+function SwitchLine({
+  device,
+  name,
+}: {
+  readonly device: RemoteDeviceView;
+  readonly name: "transfer" | "mirror";
+}): ReactElement {
+  const { t } = useTranslation();
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const on = device.switches?.[name] === true;
+  return (
+    <p
+      className="flex flex-wrap items-center gap-2 pl-3 text-xs text-fg-muted"
+      data-testid={`remote-device-${device.deviceId}-switch-${name}`}
+      data-on={on ? "true" : "false"}
+    >
+      {t(on ? "remote.devices.switchOn" : "remote.devices.switchOff", {
+        name: t(`remote.peers.switch.${name}`),
+      })}
+      {!on ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={state !== "idle" || device.state !== "online"}
+          data-testid={`remote-device-${device.deviceId}-switch-${name}-request`}
+          onClick={() => {
+            setState("sending");
+            void invokeQuery("remote:switch-request", { deviceId: device.deviceId, name }).then(
+              (settled) => {
+                if (settled.status === "success" && settled.data.ok) {
+                  setState("sent");
+                  return;
+                }
+                setState("idle");
+                toast.error(
+                  settled.status === "error"
+                    ? settled.error.message
+                    : (settled.data.error ?? t("remote.saveFailed")),
+                );
+              },
+            );
+          }}
+        >
+          {state === "sent"
+            ? t("remote.devices.switchRequested")
+            : t("remote.devices.switchRequest")}
+        </Button>
+      ) : null}
+    </p>
+  );
 }
 
 function AddDeviceForm({
@@ -1171,6 +1304,10 @@ function MyDevicesPanel(): ReactElement {
           })}
           {device.shares !== undefined && device.shares.length === 0 ? (
             <p className="pl-3 text-2xs text-fg-muted">{t("remote.devices.noShares")}</p>
+          ) : null}
+          {/* §4.5：对方给本机开的开关，本机只能看、能「请求打开」（进对方的远程面板，不弹窗） */}
+          {device.switches !== undefined && device.features?.includes("transfer") === true ? (
+            <SwitchLine device={device} name="transfer" />
           ) : null}
         </div>
       ))}

@@ -28,6 +28,12 @@ const OP_KEYS: Readonly<Record<string, string>> = {
   "fs.read": "read",
   "fs.list": "list",
   "session.read": "log",
+  "transfer.begin": "transferIn",
+  "transfer.finish": "transferDone",
+  "transfer.place": "transferPlace",
+  "transfer.pull": "transferOut",
+  "transfer.cancel": "transferCancel",
+  "switch.request": "switchRequest",
 };
 const THREAD_STATUS = ["done", "blocked", "failed", "progress"];
 

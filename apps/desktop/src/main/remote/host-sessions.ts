@@ -27,6 +27,7 @@ import type { ApprovedRequest } from "./host-handler";
 import { remoteDir } from "./identity";
 import { type RemoteRequest, type RemoteResponse, remoteError } from "./protocol";
 import { type ExecResult, RemoteSession, type SessionEvent } from "./session";
+import { placeTransfer } from "./transfer-host";
 
 const IDLE_CLOSE_MS = 30 * 60 * 1000;
 const WINDOWS_POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
@@ -407,6 +408,39 @@ export class HostSessions {
           cwd,
           note: `会话已重启，目录回到 ${cwd}；之前在会话里设的变量没了`,
         };
+      }
+      case "transfer.place": {
+        // §8.2：从收件区放进项目是一次正常的写文件：按有效档、路径限制走，带编号只执行一次
+        if (level < rank("edit")) {
+          return deny("可改文件");
+        }
+        if (this.isManual(approved.peer.deviceId, approved.project.id)) {
+          audit(false, { error: "对方在手动操作" });
+          return remoteError(
+            "paused",
+            "对方（B 的主人）正在这个项目里手动操作，A 这边暂停了，等对方交还",
+          );
+        }
+        try {
+          const result = await placeTransfer({
+            projectRoot: approved.project.rootPath,
+            transferId: request.transferId,
+            dest: request.dest,
+            allowOutside: level >= rank("yolo"),
+            now: this.deps.now(),
+          });
+          if (!result.ok) {
+            audit(false, { error: result.error });
+            return remoteError(result.denied === true ? "denied" : "failed", result.error);
+          }
+          audit(true);
+          this.deps.onChanged?.();
+          return { ok: true, placed: result.placed };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          audit(false, { error: message });
+          return remoteError("failed", message);
+        }
       }
       case "msg.status":
         // 由处理请求那一层按消息账回，走不到这里

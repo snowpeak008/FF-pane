@@ -762,15 +762,19 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_remote_view",
     description:
-      "看本项目挂在别的电脑上的远程工作区（对方也装了 FF-pane、对方主人同意过）。只读：action=workspaces 列出远程工作区；read 读对方项目里的一个文件（path 相对对方项目根）；list 列目录；log 看对方会话的记录（after 只看这之后的）；status 按消息编号（msgId）查一条没等到确认的命令执行了没有——网不好时结果会说「可能执行了也可能没执行」并给编号，先查再决定，不要直接重跑。项目只有一个工作区时 workspace 可不填。你自带的读文件工具读不到对方电脑。",
+      "看本项目挂在别的电脑上的远程工作区（对方也装了 FF-pane、对方主人同意过）。只读：action=workspaces 列出远程工作区；read 读对方项目里的一个文件（path 相对对方项目根）；list 列目录；log 看对方会话的记录（after 只看这之后的）；status 按消息编号（msgId）查一条没等到确认的命令执行了没有——网不好时结果会说「可能执行了也可能没执行」并给编号，先查再决定，不要直接重跑；transfers 查传文件的进度（带 id 只看那一次）。项目只有一个工作区时 workspace 可不填。你自带的读文件工具读不到对方电脑。",
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["workspaces", "read", "list", "log", "status"] },
+        action: {
+          type: "string",
+          enum: ["workspaces", "read", "list", "log", "status", "transfers"],
+        },
         workspace: { type: "string", description: "远程工作区的名字（workspaces 列出的）。" },
         path: { type: "string", description: "相对对方项目根目录的路径。" },
         after: { type: "number", description: "log：只看这条之后的记录。" },
         msgId: { type: "string", description: "status：要查的消息编号。" },
+        id: { type: "string", description: "transfers：只看这次传输（传输编号）。" },
       },
       required: ["action"],
       additionalProperties: false,
@@ -779,15 +783,27 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_remote",
     description:
-      "在本项目挂在别的电脑上的远程工作区里干活（命令经 FF-pane 的 SSH 发过去，输出原文传回来）。结果最前面如果写着你的命令被用户手动停了，先用 action=ack、interruption=中断编号 回一声知道了，不要重试。action=shell 在对方的常驻 PowerShell（或 cmd）会话里执行 command，当前目录和变量会保留，最多等 waitSec 秒（默认 30，最多 120），没跑完返回「还在跑」；poll 取还在跑的命令后来的输出；interrupt 停掉（会话重启、回到原目录）；write 写对方项目里的文件（path、content，二进制传 base64: true）。能做什么取你窗口的档和对方上限里低的那个。你自带的执行命令、改文件工具只作用于本机。",
+      "在本项目挂在别的电脑上的远程工作区里干活（命令经 FF-pane 的 SSH 发过去，输出原文传回来）。结果最前面如果写着你的命令被用户手动停了，先用 action=ack、interruption=中断编号 回一声知道了，不要重试。action=shell 在对方的常驻 PowerShell（或 cmd）会话里执行 command，当前目录和变量会保留，最多等 waitSec 秒（默认 30，最多 120），没跑完返回「还在跑」；poll 取还在跑的命令后来的输出；interrupt 停掉（会话重启、回到原目录）；write 写对方项目里的文件（path、content，二进制传 base64: true，2 MB 以内）；大文件、二进制、整个目录用 send（本机项目里的 path → 对方）或 fetch（对方项目里的 path → 本机），后台传、马上回编号，先进收件区，到了再用 place（id、dest）放进项目，要对方开了「传文件」才行。能做什么取你窗口的档和对方上限里低的那个。你自带的执行命令、改文件工具只作用于本机。",
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["shell", "poll", "interrupt", "write", "ack"] },
+        action: {
+          type: "string",
+          enum: ["shell", "poll", "interrupt", "write", "ack", "send", "fetch", "place"],
+        },
         workspace: { type: "string", description: "远程工作区的名字。项目只有一个时可不填。" },
         command: { type: "string", description: "shell：要执行的命令。" },
         waitSec: { type: "number", description: "shell / poll：最多等几秒（0 到 120）。" },
-        path: { type: "string", description: "write：相对对方项目根目录的路径。" },
+        path: {
+          type: "string",
+          description:
+            "write、fetch：相对对方项目根目录的路径；send：相对本机项目根目录的文件或目录。",
+        },
+        id: { type: "string", description: "place：传输编号（send、fetch 回的）。" },
+        dest: {
+          type: "string",
+          description: "place：放到项目里哪个目录（相对项目根，项目根写 .）。",
+        },
         content: { type: "string", description: "write：文件内容。" },
         base64: { type: "boolean", description: "write：content 是 base64。" },
         interruption: {

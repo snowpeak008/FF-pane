@@ -1,10 +1,11 @@
 /**
  * 远程会话窗口（docs/远程主机开发计划.md R2.5、R2.7）。
  *
- * 两页：
+ * 三页：
  * - 「别的电脑在本机做的」（B 端）：实时看会话记录（谁敲了什么、输出），能暂停这台电脑、断开、停止当前命令；
  *   B 的主人也能手动输入，但要先点「我要手动输入」并确认（不推荐：会脱离 A 那边管理者的安排），期间 A 自动暂停。
  * - 「本机在别的电脑上做的」（A 端）：看某个远程工作区的会话，A 的人也能在里面敲命令、停止。
+ * - 「传输」（七-2 §8.3）：本机发起的传文件和别的电脑传进本机收件区的，能取消、重试。
  * 只轮询本机主进程，不弹窗、不抢焦点；打开时才轮询。
  */
 
@@ -23,6 +24,7 @@ import { Dialog, DialogBody, DialogContent, DialogHeader } from "../../component
 import { Input } from "../../components/ui/Input";
 import { invokeQuery } from "../../ipc/query";
 import { cn } from "../../lib/cn";
+import { RemoteTransfersTab } from "./RemoteTransfersTab";
 import { type ConnectedPeer, connectedPeers } from "./remote-connected";
 
 const POLL_MS = 1000;
@@ -616,10 +618,10 @@ export function RemoteSessionsDialog({
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly initialTab?: "incoming" | "outgoing";
+  readonly initialTab?: "incoming" | "outgoing" | "transfers";
 }): ReactElement {
   const { t } = useTranslation();
-  const [tab, setTab] = useState(initialTab);
+  const [tab, setTab] = useState<"incoming" | "outgoing" | "transfers">(initialTab);
   const wasOpen = useRef(open);
   // 只在打开的那一下按情况选页签；开着的时候别的电脑连上、断开，不替人换页签
   useEffect(() => {
@@ -649,9 +651,25 @@ export function RemoteSessionsDialog({
           >
             {t("remote.session.outgoing")}
           </Button>
+          <Button
+            size="sm"
+            variant={tab === "transfers" ? "primary" : "ghost"}
+            data-testid="remote-tab-transfers"
+            onClick={() => setTab("transfers")}
+          >
+            {t("remote.transfer.tab")}
+          </Button>
         </div>
         <DialogBody>
-          {open ? tab === "incoming" ? <IncomingTab /> : <OutgoingTab /> : null}
+          {open ? (
+            tab === "incoming" ? (
+              <IncomingTab />
+            ) : tab === "outgoing" ? (
+              <OutgoingTab />
+            ) : (
+              <RemoteTransfersTab />
+            )
+          ) : null}
         </DialogBody>
       </DialogContent>
     </Dialog>

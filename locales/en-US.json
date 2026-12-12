@@ -1840,7 +1840,17 @@
       "disconnectedByMe": "Disconnected (waiting for the other side to click Reconnect)",
       "disconnectTitle": "Disconnect {{device}}?",
       "disconnectBody": "After disconnecting, their AI can't reconnect by itself — someone on their side has to click Reconnect. The commands it is running here stop.",
-      "disconnected": "Disconnected {{device}}"
+      "disconnected": "Disconnected {{device}}",
+      "switches": "Switches:",
+      "transferHint": "Whether that computer may send large files, binaries or whole folders into the projects you opened to it (they land in an inbox first), or take them from here. Off by default.",
+      "switch": {
+        "transfer": "File transfer",
+        "mirror": "Keep code copy"
+      },
+      "switchUnsupported": " (that computer's FF-pane doesn't support it; update it first)",
+      "switchRequested": "{{by}} asks you to turn on \"{{name}}\" ({{time}})",
+      "switchAllow": "Turn on",
+      "switchDismiss": "Decline"
     },
     "devices": {
       "title": "My devices",
@@ -1858,7 +1868,11 @@
         "relay": "Via relay"
       },
       "peerDisconnected": "The other side disconnected",
-      "reconnect": "Reconnect"
+      "reconnect": "Reconnect",
+      "switchOn": "That computer turned on \"{{name}}\" for this one",
+      "switchOff": "That computer has not turned on \"{{name}}\" for this one",
+      "switchRequest": "Ask to turn on",
+      "switchRequested": "Asked; waiting for the owner"
     },
     "add": {
       "title": "Add a device",
@@ -2009,7 +2023,13 @@
         "write": "Wrote a file",
         "read": "Read a file",
         "list": "Listed a folder",
-        "log": "Read the session log"
+        "log": "Read the session log",
+        "transferIn": "received into inbox",
+        "transferDone": "verified transfer",
+        "transferPlace": "placed into project",
+        "transferOut": "took files from here",
+        "transferCancel": "cancelled transfer",
+        "switchRequest": "asked to turn on a switch"
       },
       "exitOk": "succeeded",
       "exitFailed": "failed (code {{code}})",
@@ -2020,6 +2040,40 @@
         "progress": "progress"
       },
       "notePendingHint": "\"Waiting to be delivered\": {{device}} picks it up on its next sync and hands it to that project's manager; that project needs a manager window open on that computer."
+    },
+    "transfer": {
+      "tab": "Transfers",
+      "intro": "Transferred files land in the inbox first (.ffpane/transfer/in/ in the project); placing them into the project is a separate step. A dropped connection pauses the transfer, and it resumes once connected again.",
+      "mine": "Started here",
+      "noneMine": "No files transferred yet.",
+      "push": "This computer → {{device}}",
+      "pull": "{{device}} → this computer",
+      "files": "{{count}} files, {{size}}",
+      "retry": "Retry",
+      "cancel": "Cancel",
+      "progress": "Progress",
+      "placedTo": "placed in {{dest}}",
+      "incoming": "Sent to this computer",
+      "noneIncoming": "No files from other computers.",
+      "from": "{{device}} → \"{{project}}\" here",
+      "clear": "Cancel and clear",
+      "status": {
+        "queued": "Queued",
+        "sending": "Transferring",
+        "waiting": "Paused (offline)",
+        "verifying": "Verifying",
+        "arrived": "In inbox",
+        "placed": "Placed in project",
+        "failed": "Failed",
+        "cancelled": "Cancelled"
+      },
+      "inboxStatus": {
+        "receiving": "Transferring",
+        "arrived": "In inbox",
+        "placed": "Placed in project",
+        "failed": "Failed",
+        "cancelled": "Cancelled"
+      }
     }
   }
 }

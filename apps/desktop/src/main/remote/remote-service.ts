@@ -11,10 +11,13 @@ import type {
   RemoteDeviceView,
   RemoteFoundView,
   RemoteHostView,
+  RemoteInboxView,
   RemoteMissingRequiredView,
   RemotePeerShareView,
   RemoteRecordsView,
   RemoteRelayView,
+  RemoteSwitchesView,
+  RemoteTransferView,
 } from "../../shared-ipc/contracts";
 import { type AuditLogger, auditFile, createAuditLogger, readAuditEntries } from "./audit";
 import {
@@ -56,13 +59,16 @@ import {
   withEnabled,
   withoutPeer,
   withoutShare,
+  withoutSwitchRequest,
   withPeer,
   withPeerDisconnected,
   withPeerFeatures,
   withPeerName,
   withPeerProjects,
+  withPeerSwitch,
   withPort,
   withShare,
+  withSwitchRequest,
   writeHostConfig,
 } from "./host-config";
 import { createHostHandler, type HostExecutor, type SharedProject } from "./host-handler";
@@ -96,8 +102,10 @@ import {
   opsForFeatures,
   parseFeatureList,
   parseFeatureVersions,
+  type RemoteCaller,
   type RemoteRequest,
   type RemoteResponse,
+  type RemoteSwitchName,
 } from "./protocol";
 import {
   ackOwnerNotes,
@@ -129,6 +137,9 @@ import { newMsgId, ReadHashes, sendReliably } from "./reliable";
 import type { RemoteToolDeps, RemoteWorkspaceInfo } from "./remote-tool";
 import { checkRequestAuth, newPairSecret, type RequestAuth } from "./rolling-key";
 import type { Client } from "./ssh2-lib";
+import { createTransferHost, TransferQuota, transferQuotaFile } from "./transfer-host";
+import { type TransferRecord, TransferRunner } from "./transfer-runner";
+import { cancelInbox, listInbox } from "./transfer-store";
 
 /** 只经云服务器连的设备，局域网地址处填这个。 */
 export const RELAY_ONLY_HOST = "relay";
@@ -148,6 +159,10 @@ export interface RemoteServiceOptions {
   readonly features?: LocalFeatures;
   /** 弱网重发前等多久（§7）；测试用短的。 */
   readonly retryDelays?: readonly number[];
+  /** 传文件断网暂停后多久再试（毫秒，测试用）。 */
+  readonly transferRetryMs?: number;
+  /** 传文件一块多大（字节，测试用）。 */
+  readonly transferChunkBytes?: number;
 }
 
 /** A 端：对方的主人断开了（§4.4）。 */
@@ -168,6 +183,16 @@ interface HelloInfo {
   readonly shares: readonly RemotePeerShareView[];
   /** 两边商量好的功能。 */
   readonly agreement: FeatureAgreement;
+  /** 对方给本机开的开关（§4.5）；对方没报就没有。 */
+  readonly switches?: RemoteSwitchesView;
+}
+
+function parseSwitchesView(raw: unknown): RemoteSwitchesView | undefined {
+  if (typeof raw !== "object" || raw === null) {
+    return undefined;
+  }
+  const r = raw as Record<string, unknown>;
+  return { transfer: r["transfer"] === true, mirror: r["mirror"] === true };
 }
 
 /** 必需功能缺了给界面的结构（界面自己按语言写字）。 */
@@ -315,6 +340,9 @@ export class RemoteService {
   readonly pool: RemoteDevicePool;
   readonly audit: AuditLogger;
   private executor: HostExecutor | undefined;
+  /** A 端：后台传文件（§8）。 */
+  readonly transfers: TransferRunner;
+  private readonly transferQuota: TransferQuota;
 
   constructor(private readonly options: RemoteServiceOptions) {
     this.features = options.features ?? DEFAULT_LOCAL_FEATURES;
@@ -343,6 +371,23 @@ export class RemoteService {
         const result = await deliver(input);
         return result.ok;
       },
+    });
+    this.transferQuota = new TransferQuota(transferQuotaFile(options.globalRoot), this.now);
+    this.transfers = new TransferRunner({
+      file: join(options.globalRoot, "remote", "transfers.json"),
+      request: (deviceId, request, timeoutMs) => this.request(deviceId, request, timeoutMs),
+      projectRoot: async (projectId) =>
+        (await this.options.listProjects()).find((p) => p.id === projectId)?.rootPath,
+      deviceName: async (deviceId) =>
+        (await readClientConfig(this.clientFile)).devices.find((d) => d.deviceId === deviceId)
+          ?.name ?? deviceId,
+      now: this.now,
+      log: this.log,
+      ...(options.onChanged !== undefined ? { onChanged: options.onChanged } : {}),
+      ...(options.transferRetryMs !== undefined ? { retryMs: options.transferRetryMs } : {}),
+      ...(options.transferChunkBytes !== undefined
+        ? { chunkBytes: options.transferChunkBytes }
+        : {}),
     });
     this.pool = new RemoteDevicePool({
       identity: () => {
@@ -716,6 +761,7 @@ export class RemoteService {
       void this.recordsSyncer.tick();
     }, 5000);
     this.recordsTimer.unref?.();
+    void this.transfers.resume();
   }
 
   private async startServer(config: HostConfig): Promise<void> {
@@ -724,6 +770,22 @@ export class RemoteService {
     const handle = createHostHandler({
       ...(this.ledger !== undefined ? { ledger: this.ledger } : {}),
       records: (peer, project, request) => this.receiveRecords(peer, project, request),
+      transfer: createTransferHost({
+        quota: this.transferQuota,
+        audit: this.audit,
+        now: this.now,
+        ...(this.options.onChanged !== undefined ? { onChanged: this.options.onChanged } : {}),
+      }),
+      requestSwitch: async (peer, name, by) => {
+        await this.updateHost((c) =>
+          withSwitchRequest(c, peer.deviceId, {
+            name,
+            at: this.now(),
+            ...(by !== undefined ? { by } : {}),
+          }),
+        );
+        this.options.onChanged?.();
+      },
       clearDisconnected: async (deviceId) => {
         await this.updateHost((c) => withPeerDisconnected(c, deviceId, undefined));
         this.options.onChanged?.();
@@ -890,6 +952,12 @@ export class RemoteService {
         paused: this.paused.has(p.deviceId),
         disconnected: p.disconnectedAt !== undefined,
         ...this.peerMissing(p),
+        switches: {
+          transfer: p.switches?.transfer === true,
+          mirror: p.switches?.mirror === true,
+        },
+        switchRequests: p.switchRequests ?? [],
+        canTransfer: this.peerAgreement(p).shared.includes("transfer"),
       })),
       ...(pairing !== undefined ? { pairing } : {}),
     };
@@ -989,6 +1057,70 @@ export class RemoteService {
     this.options.onChanged?.();
   }
 
+  /**
+   * B 的主人开、关给这台电脑的开关（§4.5），马上生效：关掉「传文件」，正在传的下一块就被拒。
+   */
+  async setPeerSwitch(deviceId: string, name: RemoteSwitchName, on: boolean): Promise<void> {
+    const config = await readHostConfig(this.hostFile);
+    const peer = config.peers.find((p) => p.deviceId === deviceId);
+    if (peer === undefined) {
+      throw new Error("没有这台电脑");
+    }
+    if (on && name === "transfer" && !this.peerAgreement(peer).shared.includes("transfer")) {
+      throw new Error("对方的 FF-pane 不支持传文件，要先更新");
+    }
+    if (on && name === "mirror") {
+      throw new Error("「存代码」还没做好");
+    }
+    await this.updateHost((c) => withPeerSwitch(c, deviceId, name, on));
+    this.options.onChanged?.();
+  }
+
+  /** B 的主人点了「不开」：清掉这台电脑的请求。 */
+  async dismissSwitchRequest(deviceId: string, name: RemoteSwitchName): Promise<void> {
+    await this.updateHost((c) => withoutSwitchRequest(c, deviceId, name));
+    this.options.onChanged?.();
+  }
+
+  /** B 端：本机项目的收件区里别的电脑传来的东西（开放给别的电脑的项目才看）。 */
+  async inboxView(): Promise<readonly RemoteInboxView[]> {
+    const config = await readHostConfig(this.hostFile);
+    const projects = await this.options.listProjects();
+    const out: RemoteInboxView[] = [];
+    for (const share of config.shares) {
+      const project = projects.find((p) => p.id === share.projectId);
+      if (project === undefined) {
+        continue;
+      }
+      for (const meta of await listInbox(project.rootPath).catch(() => [])) {
+        out.push({
+          id: meta.id,
+          projectId: project.id,
+          projectName: project.name,
+          fromName: meta.from.name,
+          fileCount: meta.files.length,
+          total: meta.files.reduce((sum, f) => sum + f.size, 0),
+          firstPath: meta.files[0]?.path ?? "",
+          status: meta.status,
+          createdAt: meta.createdAt,
+          updatedAt: meta.updatedAt,
+          ...(meta.placedTo !== undefined ? { placedTo: meta.placedTo } : {}),
+        });
+      }
+    }
+    return out.sort((a, b) => b.createdAt - a.createdAt).slice(0, 200);
+  }
+
+  /** B 端：B 的主人在传输栏里取消（清掉）收件区里的一次。 */
+  async cancelInbox(projectId: string, id: string): Promise<void> {
+    const project = (await this.options.listProjects()).find((p) => p.id === projectId);
+    if (project === undefined || !/^t-[a-z0-9-]{4,48}$/.test(id)) {
+      throw new Error("没有这个项目或这次传输");
+    }
+    await cancelInbox(project.rootPath, id, this.now());
+    this.options.onChanged?.();
+  }
+
   isPeerPaused(deviceId: string): boolean {
     return this.paused.has(deviceId);
   }
@@ -1026,6 +1158,7 @@ export class RemoteService {
         ? { shares: hello.shares, paused: hello.paused, features: hello.agreement.shared }
         : {}),
       ...(missing !== undefined ? { missingRequired: missing } : {}),
+      ...(hello?.switches !== undefined ? { switches: hello.switches } : {}),
     };
   }
 
@@ -1100,6 +1233,16 @@ export class RemoteService {
     return check.ok ? undefined : { ok: false, code: check.code, error: check.error };
   }
 
+  /** B 端：和这台电脑商量好的功能（按它上次报的）。 */
+  private peerAgreement(peer: PairedPeer): FeatureAgreement {
+    return agreeFeatures(
+      this.features,
+      peer.features,
+      undefined,
+      parseFeatureVersions(peer.featureVersions),
+    );
+  }
+
   /** B 端：这台电脑缺不缺本机要求的必需功能（按它上次报的功能）。 */
   private peerMissing(peer: PairedPeer): { missingRequired?: readonly string[] } {
     const missing = agreeFeatures(
@@ -1160,12 +1303,14 @@ export class RemoteService {
     this.notePeerDisconnected(device.deviceId, response);
     if (response.ok) {
       const name = typeof response["name"] === "string" ? response["name"] : device.name;
+      const switches = parseSwitchesView(response["switches"]);
       this.staleHellos.delete(device.deviceId);
       this.hellos.set(device.deviceId, {
         name,
         paused: response["paused"] === true,
         shares: parseShares(response["shares"]),
         agreement: this.agreementFrom(response),
+        ...(switches !== undefined ? { switches } : {}),
       });
       if (name !== device.name) {
         await this.updateClient((c) => withDeviceName(c, device.deviceId, name));
@@ -1522,9 +1667,94 @@ export class RemoteService {
         },
         ack: async (id, windowId) => (await this.interruptions.ack(id, windowId)) !== undefined,
       },
+      transfers: {
+        start: (input) => this.startTransfer(input),
+        list: async (projectId) =>
+          (await this.transfers.list()).filter((r) => r.projectId === projectId),
+        place: (id, dest, caller) => this.transfers.place(id, dest, caller),
+      },
       audit: this.audit,
       now: this.now,
     };
+  }
+
+  /** A 端：传输一栏（本机发起的）。 */
+  async transfersView(): Promise<readonly RemoteTransferView[]> {
+    const config = await readClientConfig(this.clientFile);
+    const devices = new Map(config.devices.map((d) => [d.deviceId, d.name]));
+    const labels = new Map(config.workspaces.map((w) => [w.id, w.label]));
+    return (await this.transfers.list()).map((r) => ({
+      id: r.id,
+      direction: r.direction,
+      deviceName: devices.get(r.deviceId) ?? r.deviceId,
+      workspaceLabel: labels.get(r.workspaceId) ?? r.workspaceId,
+      source: r.source,
+      fileCount: r.files.length,
+      total: r.total,
+      done: r.done,
+      ...(r.rate !== undefined ? { rate: r.rate } : {}),
+      status: r.status,
+      ...(r.error !== undefined ? { error: r.error } : {}),
+      by: r.caller.windowTitle ?? r.caller.windowId ?? "",
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      ...(r.placedTo !== undefined ? { placedTo: r.placedTo } : {}),
+    }));
+  }
+
+  /** A 端：发起一次传输（AI 工具用）。马上回编号，后台传。 */
+  async startTransfer(input: {
+    readonly workspaceId: string;
+    readonly direction: "push" | "pull";
+    readonly path: string;
+    readonly caller: RemoteCaller;
+  }): Promise<TransferRecord> {
+    const target = await this.workspaceTarget(input.workspaceId);
+    // 开关在 B 那边随时会改：先打个招呼拿到现在的样子，关着就马上告诉 AI，不登记一条注定失败的
+    const device = (await readClientConfig(this.clientFile)).devices.find(
+      (d) => d.deviceId === target.deviceId,
+    );
+    if (device !== undefined) {
+      const hello = await this.hello(device);
+      if (hello.ok && this.hellos.get(device.deviceId)?.switches?.transfer === false) {
+        throw new Error(
+          `对方（${device.name} 的主人）没给本机开「传文件」。不要换着法子绕过（比如拆成很多次写文件）；告诉管理者或用户，请用户在 FF-pane 的设置 → 远程里点「请求打开」`,
+        );
+      }
+    }
+    return this.transfers.start({
+      direction: input.direction,
+      workspaceId: input.workspaceId,
+      deviceId: target.deviceId,
+      projectId: target.projectId,
+      remoteProjectId: target.remoteProjectId,
+      path: input.path,
+      caller: input.caller,
+    });
+  }
+
+  /** A 端：请对方的主人打开开关（§4.5）。对方面板里出现请求，不弹窗。 */
+  async requestSwitch(
+    deviceId: string,
+    name: RemoteSwitchName,
+    by?: string,
+  ): Promise<{ readonly already: boolean }> {
+    const config = await readClientConfig(this.clientFile);
+    const workspace = config.workspaces.find((w) => w.deviceId === deviceId);
+    const projectId = workspace?.remoteProjectId ?? this.hellos.get(deviceId)?.shares[0]?.projectId;
+    if (projectId === undefined) {
+      throw new Error("对方还没给本机开放项目，先配对、挂上远程工作区");
+    }
+    const response = await this.request(deviceId, {
+      op: "switch.request",
+      projectId,
+      name,
+      caller: { ...this.humanCaller(), ...(by !== undefined ? { windowTitle: by } : {}) },
+    });
+    if (!response.ok) {
+      throw new Error(response.error);
+    }
+    return { already: response["already"] === true };
   }
 
   /** A 端：找远程工作区对应的设备和对方项目。 */
@@ -1696,6 +1926,7 @@ export class RemoteService {
     if (this.recordsTimer !== undefined) {
       clearInterval(this.recordsTimer);
     }
+    this.transfers.close();
     this.publisher.stop();
     await this.sessions?.close();
     this.pool.close();

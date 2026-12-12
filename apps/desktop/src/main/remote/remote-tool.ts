@@ -11,12 +11,14 @@ import { WORKBENCH_PERMISSION_RANK, type WorkbenchPermissionLevel } from "@ff-pa
 import type { AuditLogger } from "./audit";
 import {
   REMOTE_FILE_MAX_BYTES,
+  type RemoteCaller,
   type RemoteOp,
   type RemoteRequest,
   type RemoteResponse,
   SHELL_WAIT_DEFAULT_SEC,
   SHELL_WAIT_MAX_SEC,
 } from "./protocol";
+import { type TransferRecord, transferLine } from "./transfer-runner";
 
 export const REMOTE_TOOL_NAME = "ffpane_remote";
 export const REMOTE_VIEW_TOOL_NAME = "ffpane_remote_view";
@@ -56,6 +58,10 @@ const ACTION_OP: Readonly<Record<string, RemoteOp>> = {
   list: "fs.list",
   log: "session.read",
   status: "msg.status",
+  send: "transfer.begin",
+  fetch: "transfer.pull",
+  place: "transfer.place",
+  transfers: "transfer.state",
 };
 
 /** 这个工作区能用的 action；ops 不知道时当都能用（真发出去时还会再查）。 */
@@ -76,6 +82,24 @@ export interface RemoteToolDeps {
   ) => Promise<RemoteResponse>;
   readonly audit?: AuditLogger;
   readonly now: () => number;
+  /** 传文件（§8）：后台传，马上回编号。 */
+  readonly transfers?: {
+    readonly start: (input: {
+      readonly workspaceId: string;
+      readonly direction: "push" | "pull";
+      readonly path: string;
+      readonly caller: RemoteCaller;
+    }) => Promise<TransferRecord>;
+    readonly list: (projectId: string) => Promise<readonly (TransferRecord & { rate?: number })[]>;
+    readonly place: (
+      id: string,
+      dest: string,
+      caller: RemoteCaller,
+    ) => Promise<
+      | { readonly ok: true; readonly placed: readonly string[] }
+      | { readonly ok: false; readonly error: string; readonly code?: string }
+    >;
+  };
   /** 人手动停了这个窗口起的命令以后的来回确认（§15）。 */
   readonly interruptions?: {
     /** 这次调用要不要拦；prefix 是结果最前面要写的话。 */
@@ -210,8 +234,8 @@ async function runRemoteTool(
   deps: RemoteToolDeps,
 ): Promise<RemoteToolResult> {
   const action = str(args, "action") ?? "";
-  const viewActions = ["workspaces", "read", "list", "log", "status"];
-  const doActions = ["shell", "poll", "interrupt", "write"];
+  const viewActions = ["workspaces", "read", "list", "log", "status", "transfers"];
+  const doActions = ["shell", "poll", "interrupt", "write", "send", "fetch", "place"];
   if (
     name === REMOTE_VIEW_TOOL_NAME ? !viewActions.includes(action) : !doActions.includes(action)
   ) {
@@ -289,6 +313,10 @@ async function runRemoteTool(
     return response;
   };
   const projectId = workspace.remoteProjectId;
+
+  if (action === "send" || action === "fetch" || action === "place" || action === "transfers") {
+    return runTransferAction(action, args, caller, workspace, remoteCaller, deps);
+  }
 
   switch (action) {
     case "read":
@@ -478,6 +506,123 @@ async function runRemoteTool(
   }
 }
 
+/** 传文件（§8）：发、取、放进项目、查。大文件不让 AI 干等：发起后马上回编号。 */
+async function runTransferAction(
+  action: "send" | "fetch" | "place" | "transfers",
+  args: Record<string, unknown>,
+  caller: RemoteToolCaller,
+  workspace: RemoteWorkspaceInfo,
+  remoteCaller: RemoteCaller,
+  deps: RemoteToolDeps,
+): Promise<RemoteToolResult> {
+  const transfers = deps.transfers;
+  if (transfers === undefined) {
+    return fail("这个 FF-pane 没有传文件功能");
+  }
+  // 本机的操作记录（§8.4：每次传输两边都记）
+  const audit = (op: string, path: string, ok: boolean, error?: string): void => {
+    void deps.audit?.({
+      at: deps.now(),
+      side: "client",
+      deviceId: workspace.deviceId,
+      deviceName: workspace.deviceName,
+      windowId: caller.id,
+      windowTitle: caller.title,
+      projectId: workspace.remoteProjectId,
+      op,
+      path,
+      ok,
+      ...(error !== undefined ? { error } : {}),
+    });
+  };
+  if (action === "transfers") {
+    const id = str(args, "id")?.trim();
+    const list = (await transfers.list(caller.projectId)).filter(
+      (r) => r.workspaceId === workspace.id && (id === undefined || id === "" || r.id === id),
+    );
+    if (id !== undefined && id !== "" && list.length === 0) {
+      return fail(`没有这次传输：${id}`);
+    }
+    if (list.length === 0) {
+      return { text: `[${workspace.label}] 还没有传过文件` };
+    }
+    const head = list[0];
+    const next =
+      head !== undefined && id !== undefined && id !== ""
+        ? head.status === "arrived"
+          ? "\n到收件区了：要放进项目用 ffpane_remote，action=place、id、dest（放到项目里哪个目录）。"
+          : head.status === "sending" || head.status === "queued" || head.status === "verifying"
+            ? "\n还在传，过一会儿再查；不用干等，先做别的。"
+            : head.status === "waiting"
+              ? "\n断网或对方暂停了，连上以后会自己接着传，不用重新发起。"
+              : ""
+        : "";
+    return {
+      text: `[${workspace.label}] 传输（新的在前）：\n${list
+        .slice(0, 20)
+        .map((r) => `- ${transferLine(r)}`)
+        .join("\n")}${next}`,
+    };
+  }
+  if (WORKBENCH_PERMISSION_RANK[caller.permission] < WORKBENCH_PERMISSION_RANK.edit) {
+    return fail(
+      `你的窗口是「${LEVEL_NAME[caller.permission]}」档，不能传文件（要「可改文件」或以上）。`,
+    );
+  }
+  if (action === "place") {
+    const id = str(args, "id")?.trim() ?? "";
+    const dest = str(args, "dest")?.trim() ?? "";
+    if (id === "" || dest === "") {
+      return fail("place 要带 id（传输编号）和 dest（放到项目里哪个目录，项目根写 .）");
+    }
+    const record = (await transfers.list(caller.projectId)).find((r) => r.id === id);
+    if (record === undefined || record.workspaceId !== workspace.id) {
+      return fail(`这个工作区没有这次传输：${id}`);
+    }
+    const result = await transfers.place(id, dest, remoteCaller);
+    audit("transfer.place", `${id} → ${dest}`, result.ok, result.ok ? undefined : result.error);
+    if (!result.ok) {
+      return fail(
+        `没放进去：${result.error}${result.code === "denied" ? "\n这是权限问题，不要换着法子绕过。" : ""}`,
+      );
+    }
+    const where =
+      record.direction === "push" ? `对方（${workspace.deviceName}）的项目` : "本机项目";
+    return {
+      text: `[${workspace.label}] 已放进${where}：\n${result.placed
+        .slice(0, 50)
+        .map((p) => `- ${p}`)
+        .join("\n")}${result.placed.length > 50 ? `\n…共 ${result.placed.length} 个文件` : ""}`,
+    };
+  }
+  const path = str(args, "path")?.trim() ?? "";
+  if (path === "") {
+    return fail(
+      action === "send"
+        ? "send 要带 path（本机项目里的文件或目录，相对本机项目根）"
+        : "fetch 要带 path（对方项目里的文件或目录，相对对方项目根）",
+    );
+  }
+  try {
+    const record = await transfers.start({
+      workspaceId: workspace.id,
+      direction: action === "send" ? "push" : "pull",
+      path,
+      caller: remoteCaller,
+    });
+    audit(action === "send" ? "transfer.begin" : "transfer.pull", `${record.id} ${path}`, true);
+    return {
+      text: `[${workspace.label}] 已开始传（后台传，不用等）：${transferLine(record)}\n先进${
+        action === "send" ? "对方" : "本机"
+      }项目的收件区（.ffpane/transfer/in/${record.id}/），不会动项目里的文件。用 ${REMOTE_VIEW_TOOL_NAME}，action=transfers、id=${record.id} 查进度；到了收件区再用 action=place 放进项目。`,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    audit(action === "send" ? "transfer.begin" : "transfer.pull", path, false, message);
+    return fail(`没能开始传：${message}`);
+  }
+}
+
 /** 窗口的项目挂了远程工作区时，接在角色说明后面的一段（R3.2、R3.3）。 */
 export function remoteRoleNote(list: readonly RemoteWorkspaceInfo[]): string | undefined {
   if (list.length === 0) {
@@ -496,5 +641,6 @@ export function remoteRoleNote(list: readonly RemoteWorkspaceInfo[]): string | u
     "- 在对方那里能做什么，取你窗口的档和对方给这个项目的上限里低的那个。被拒、对方暂停了，照结果里说的办，不要换着法子绕过。",
     "- 对方的主人可能手动操作过（结果里的【对方的提示】会写），动手前先看一眼现状。",
     "- 管理者派活时在任务里写明在哪个工作区做；汇报时写明在哪个工作区改了什么。",
+    `- 大文件、二进制文件、整个目录用传文件：${REMOTE_TOOL_NAME} 的 send（本机 → 对方）、fetch（对方 → 本机），后台传、马上回编号；先进收件区，用 ${REMOTE_VIEW_TOOL_NAME} 的 transfers 查，到了再用 place 放进项目。要对方的主人开了「传文件」才能传；可执行文件（.exe、.dll、.bat、.ps1、.sh 这类）不收。`,
   ].join("\n");
 }

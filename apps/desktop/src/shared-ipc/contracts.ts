@@ -666,6 +666,66 @@ export interface RemotePeerView {
   readonly disconnected: boolean;
   /** 这台电脑缺本机要求的必需功能（设计 §5.10），连不上；没缺就没有。 */
   readonly missingRequired?: readonly string[];
+  /** 本机的主人给这台电脑开的开关（§4.5）。 */
+  readonly switches: RemoteSwitchesView;
+  /** 这台电脑请本机的主人打开的开关（不弹窗，只在这里显示）。 */
+  readonly switchRequests: readonly {
+    readonly name: RemoteSwitchKind;
+    readonly at: number;
+    readonly by?: string;
+  }[];
+  /** 这台电脑会不会传文件（它的 FF-pane 太旧就不会，开关灰掉）。 */
+  readonly canTransfer: boolean;
+}
+
+export type RemoteSwitchKind = "transfer" | "mirror";
+export type RemoteSwitchesView = Readonly<Record<RemoteSwitchKind, boolean>>;
+
+/** 传文件的状态（§8.3）：排队、传输中、断网暂停、校验中、已到收件区、已放入项目、失败、已取消。 */
+export type RemoteTransferStatus =
+  | "queued"
+  | "sending"
+  | "waiting"
+  | "verifying"
+  | "arrived"
+  | "placed"
+  | "failed"
+  | "cancelled";
+
+/** A 端：一次传输（本机发起的，两个方向都在这里）。 */
+export interface RemoteTransferView {
+  readonly id: string;
+  /** push：本机 → 对方；pull：对方 → 本机。 */
+  readonly direction: "push" | "pull";
+  readonly deviceName: string;
+  readonly workspaceLabel: string;
+  readonly source: string;
+  readonly fileCount: number;
+  readonly total: number;
+  readonly done: number;
+  /** 每秒多少字节（在传的时候才有）。 */
+  readonly rate?: number;
+  readonly status: RemoteTransferStatus;
+  readonly error?: string;
+  readonly by: string;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly placedTo?: string;
+}
+
+/** B 端：本机收件区里的一次传输（别的电脑传过来的）。 */
+export interface RemoteInboxView {
+  readonly id: string;
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly fromName: string;
+  readonly fileCount: number;
+  readonly total: number;
+  readonly firstPath: string;
+  readonly status: "receiving" | "arrived" | "placed" | "failed" | "cancelled";
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly placedTo?: string;
 }
 
 /** 必需功能缺了：哪边缺（peer = 对方要更新，self = 本机要更新）、缺哪些。 */
@@ -732,6 +792,8 @@ export interface RemoteDeviceView {
   readonly missingRequired?: RemoteMissingRequiredView;
   /** 对方的主人断开了（§4.4）：不自己连回去，要人点「重新连接」。 */
   readonly peerDisconnected?: boolean;
+  /** 对方给本机开的开关（§4.5）；还没打过招呼、或者对方太旧没报就没有。 */
+  readonly switches?: RemoteSwitchesView;
 }
 
 /** B 端「远程开发记录」：一台 A 同步过来的管理记录（七-1 §6.2），只读。 */
@@ -2576,6 +2638,41 @@ export interface IpcInvokeContracts {
       readonly unknown?: true;
     };
   };
+  /** 七-2 §4.5：B 的主人开、关给一台电脑的开关；点「不开」清掉它的请求。 */
+  "remote:peer-switch": {
+    request: { readonly deviceId: string; readonly name: RemoteSwitchKind; readonly on: boolean };
+    response: RemoteHostResult;
+  };
+  "remote:peer-switch-dismiss": {
+    request: { readonly deviceId: string; readonly name: RemoteSwitchKind };
+    response: RemoteHostResult;
+  };
+  /** A 端：请对方的主人打开开关（进对方的远程面板，不弹窗）。 */
+  "remote:switch-request": {
+    request: { readonly deviceId: string; readonly name: RemoteSwitchKind };
+    response: { readonly ok: boolean; readonly error?: string; readonly already?: boolean };
+  };
+  /** 七-2 §8.3：传输一栏。transfers 是本机发起的，inbox 是别的电脑传进本机收件区的。 */
+  "remote:transfers": {
+    request: undefined;
+    response: {
+      readonly transfers: readonly RemoteTransferView[];
+      readonly inbox: readonly RemoteInboxView[];
+    };
+  };
+  "remote:transfer-cancel": {
+    request: { readonly id: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
+  "remote:transfer-retry": {
+    request: { readonly id: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
+  /** B 端：取消（清掉）收件区里的一次传输。 */
+  "remote:inbox-cancel": {
+    request: { readonly projectId: string; readonly id: string };
+    response: { readonly ok: boolean; readonly error?: string };
+  };
   /** T11.20：Claude 版本够不够、Windows 沙盒装没装。 */
   "claude-sandbox:status": { request: undefined; response: ClaudeSandboxStatusView };
   /** T11.20：`claude sandbox install`（界面先确认；会弹一次 UAC）。 */
@@ -2908,6 +3005,13 @@ export const INVOKE_CHANNELS = [
   "remote:client-session-run",
   "remote:client-session-interrupt",
   "remote:client-interrupt-preview",
+  "remote:peer-switch",
+  "remote:peer-switch-dismiss",
+  "remote:switch-request",
+  "remote:transfers",
+  "remote:transfer-cancel",
+  "remote:transfer-retry",
+  "remote:inbox-cancel",
   "runtimes:reasoning-effort-levels",
   "secrets:masked-tail",
   "config:get",
