@@ -14,7 +14,7 @@
     "build": "pnpm run typecheck && electron-vite build",
     "smoke": "electron-vite build && electron . --smoke",
     "test:e2e": "electron-vite build && playwright test",
-    "package": "electron-vite build && electron-builder --win nsis"
+    "package": "electron-vite build && electron-builder --win nsis -c.electronDist=../../node_modules/electron/dist"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.83",

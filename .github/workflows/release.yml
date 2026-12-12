@@ -44,11 +44,23 @@ jobs:
 
       # 和 ci.yml 一样：pnpm 版本取根 package.json 的 packageManager，Node 24
       - name: Setup pnpm + Node.js
+        if: matrix.name != 'mac-x64'
         uses: pnpm/setup@v2
         with:
           runtime: node@24
           cache: true
           install: false
+
+      # pnpm 11 的独立程序在 Intel Mac 上用不了（上游 Node.js SEA 的问题）：装 Node，再用 npm 装 JS 版的 pnpm
+      - name: Setup Node.js (Intel macOS)
+        if: matrix.name == 'mac-x64'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup pnpm (Intel macOS)
+        if: matrix.name == 'mac-x64'
+        run: npm install -g "$(node -p "require('./package.json').packageManager")"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

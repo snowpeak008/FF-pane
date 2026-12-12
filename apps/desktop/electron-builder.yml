@@ -12,9 +12,9 @@ directories:
 # （与根 node_modules/electron/package.json 的实际安装版本一致）。
 electronVersion: 44.0.0
 
-# Electron 二进制直接取本机已就位的 node_modules/electron/dist（hoisted 布局在仓库根），
-# 避免打包时从网络重复下载同版本发行包。
-electronDist: ../../node_modules/electron/dist
+# 本机打 Windows 包时 Electron 二进制直接取已就位的 node_modules/electron/dist（hoisted 布局在仓库根），
+# 免得从网络重复下载：这一项放在 package.json 的 package 命令里（-c.electronDist）。
+# GitHub Actions 上打 macOS、Linux 时不给，electron-builder 按目标平台和芯片自己下载 electronVersion 这个版本。
 
 # better-sqlite3 13.x 以 Node-API 预编译分发（ABI 稳定），无需对 Electron 重编译；
 # 关闭可避免 electron-builder 触发 node-gyp / 包管理器安装（本仓库 lockfile 不允许变动）。
