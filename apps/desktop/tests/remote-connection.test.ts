@@ -23,7 +23,11 @@ import {
 import { createHostHandler } from "../src/main/remote/host-handler";
 import { type HostServerHandle, startHostServer } from "../src/main/remote/host-server";
 import { fingerprintOf } from "../src/main/remote/identity";
-import { PAIRING_MAX_TRIES, PairingCodes } from "../src/main/remote/pairing";
+import {
+  PAIRING_ROTATE_MS,
+  PAIRING_SOURCE_MAX_WRONG,
+  PairingCodes,
+} from "../src/main/remote/pairing";
 import { generateEd25519KeyPair } from "../src/main/remote/ssh2-lib";
 
 const servers: HostServerHandle[] = [];
@@ -145,12 +149,12 @@ describe("配对", () => {
     client.end();
   });
 
-  it("码不对连不上；错满 5 次作废，作废后对的码也不行", async () => {
+  it("码不对连不上；同一来源错满 5 次封掉，封着时对的码也不行", async () => {
     const host = await setupHost();
     const a = keyPair();
     const { code } = host.pairing.create(["p1"]);
     const wrong = code === "000000" ? "000001" : "000000";
-    for (let i = 0; i < PAIRING_MAX_TRIES; i += 1) {
+    for (let i = 0; i < PAIRING_SOURCE_MAX_WRONG; i += 1) {
       await expect(
         pairWithDevice(
           target(host.server),
@@ -177,10 +181,10 @@ describe("配对", () => {
     expect(host.getConfig().peers).toEqual([]);
   });
 
-  it("码过期了不行", async () => {
+  it("码换过两次就不认了（只认当前和上一个）", async () => {
     const host = await setupHost();
     const { code } = host.pairing.create(["p1"]);
-    host.advance(5 * 60 * 1000);
+    host.advance(2 * PAIRING_ROTATE_MS);
     await expect(
       pairWithDevice(
         target(host.server),

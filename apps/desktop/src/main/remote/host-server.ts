@@ -157,9 +157,9 @@ export async function startHostServer(
             ctx.reject(["publickey"]);
             return;
           }
-          const result = deps.pairing.tryCode(ctx.password);
+          const result = deps.pairing.tryCode(ctx.password, info.ip);
           if (!result.ok) {
-            log(`配对码不对（${result.reason}）`);
+            log(`配对码不对（${result.reason}，来源 ${info.ip}）`);
             ctx.reject(["password"]);
             return;
           }

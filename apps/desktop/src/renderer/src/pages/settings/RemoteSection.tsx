@@ -208,7 +208,14 @@ function ThisDevicePanel(): ReactElement {
     }
   };
 
-  const countdown = useCountdown(view?.pairing?.expiresAt);
+  const countdown = useCountdown(view?.pairing?.rotatesAt);
+  const pausedFor = useCountdown(view?.pairing?.pausedUntil);
+  // 码到点就换：倒数到 0 时马上取新码，不等下一次 3 秒的刷新。
+  useEffect(() => {
+    if (view?.pairing !== undefined && countdown === 0) {
+      void load();
+    }
+  }, [countdown, load, view?.pairing]);
 
   if (loadError !== undefined) {
     return (
@@ -425,13 +432,17 @@ function ThisDevicePanel(): ReactElement {
               >
                 {view.pairing.code}
               </span>
-              <span className="text-xs text-fg-muted">
+              <span className="text-xs text-fg-muted" data-testid="remote-pairing-status">
                 {t("remote.pairing.status", {
                   seconds: countdown,
-                  tries: view.pairing.triesLeft,
                   fp: shortFp(view.fingerprint),
                 })}
               </span>
+              {view.pairing.pausedUntil !== undefined && pausedFor > 0 ? (
+                <span className="text-xs text-warning-text" data-testid="remote-pairing-paused">
+                  {t("remote.pairing.paused", { seconds: pausedFor })}
+                </span>
+              ) : null}
               <Button
                 size="sm"
                 variant="ghost"

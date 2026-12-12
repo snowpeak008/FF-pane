@@ -1813,8 +1813,9 @@
       "title": "Pairing code",
       "create": "Create pairing code",
       "cancel": "Cancel",
-      "status": "{{seconds}} s left, {{tries}} tries left. Ask the other side to check this computer's fingerprint starts with {{fp}}.",
-      "hint": "Tick the projects to give this time, create a code and tell it to the other side. The code is valid for 5 minutes, 5 tries, single use."
+      "status": "New code in {{seconds}} s. Ask the other side to check this computer's fingerprint starts with {{fp}}.",
+      "hint": "Tick the projects to give this time, create a code and tell it to the other side. The code changes every 30 seconds and the previous one still works; it is used up once a computer pairs. 5 wrong tries from one source block it for 10 minutes. Pairing closes itself after 10 minutes.",
+      "paused": "Someone keeps trying pairing codes; paused for {{seconds}} s."
     },
     "featureSep": ", ",
     "peers": {

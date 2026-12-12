@@ -672,9 +672,13 @@ export interface RemoteMissingRequiredView {
 
 export interface RemotePairingView {
   readonly code: string;
-  readonly expiresAt: number;
+  /** 什么时候换下一个码（30 秒一换）。 */
+  readonly rotatesAt: number;
+  /** 什么时候自己关。 */
+  readonly endsAt: number;
   readonly projectIds: readonly string[];
-  readonly triesLeft: number;
+  /** 有人在反复试配对码，暂停到这个时候。 */
+  readonly pausedUntil?: number;
 }
 
 /** B 端（本机）：设置里「本机」一栏。 */

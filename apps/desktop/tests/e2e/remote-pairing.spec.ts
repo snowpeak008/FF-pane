@@ -79,6 +79,8 @@ test("B 允许连接、开放项目、生成配对码；A 找到 B、核对指�
   await b.getByTestId("remote-pairing-create").click();
   const code = (await b.getByTestId("remote-pairing-code").textContent())?.trim() ?? "";
   expect(code).toMatch(/^\d{6}$/);
+  // 码 30 秒自动换，旁边倒数到换码
+  await expect(b.getByTestId("remote-pairing-status")).toContainText(/New code in \d+ s/);
   const bFingerprint = (await b.getByTestId("remote-host-fingerprint").textContent()) ?? "";
   const bShort = /([A-Za-z0-9+/]{8})/.exec(bFingerprint.replace(/^.*?(\S+)$/, "$1"))?.[1] ?? "";
   expect(bShort).toHaveLength(8);

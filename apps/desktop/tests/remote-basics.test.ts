@@ -30,7 +30,15 @@ import {
   type KeyVault,
   loadOrCreateIdentity,
 } from "../src/main/remote/identity";
-import { PAIRING_CODE_TTL_MS, PAIRING_MAX_TRIES, PairingCodes } from "../src/main/remote/pairing";
+import {
+  PAIRING_GLOBAL_MAX_PER_MIN,
+  PAIRING_GLOBAL_PAUSE_MS,
+  PAIRING_ROTATE_MS,
+  PAIRING_SESSION_MS,
+  PAIRING_SOURCE_BLOCK_MS,
+  PAIRING_SOURCE_MAX_WRONG,
+  PairingCodes,
+} from "../src/main/remote/pairing";
 import { encodeRemoteRequest, parseRemoteRequest } from "../src/main/remote/protocol";
 
 const dirs: string[] = [];
@@ -101,56 +109,99 @@ describe("来源过滤", () => {
   });
 });
 
-describe("配对码", () => {
-  it("6 位，对了就作废，只能用一次", () => {
-    let now = 1000;
-    const codes = new PairingCodes(
-      () => now,
-      () => 4321,
-    );
+describe("配对码（30 秒自动换，§4.1）", () => {
+  /** 每次要新码就给下一个数，方便看出换没换。 */
+  const counter = (start = 1) => {
+    let n = start;
+    return () => n++;
+  };
+
+  it("6 位；用对了立刻作废，这次配对结束", () => {
+    const now = 1000;
+    const codes = new PairingCodes(() => now, counter(4321));
     const view = codes.create(["p1", "p1", "p2"]);
     expect(view.code).toBe("004321");
     expect(view.projectIds).toEqual(["p1", "p2"]);
     expect(codes.tryCode("004321")).toEqual({ ok: true, projectIds: ["p1", "p2"] });
     expect(codes.tryCode("004321")).toEqual({ ok: false, reason: "none" });
-    now += 1;
     expect(codes.current()).toBeUndefined();
   });
 
-  it("5 分钟过期", () => {
+  it("每 30 秒换一个；认当前和上一个，再早的不认", () => {
+    let now = 0;
+    const codes = new PairingCodes(() => now, counter(1));
+    const first = codes.create(["p1"]);
+    expect(first.rotatesAt).toBe(PAIRING_ROTATE_MS);
+    now = PAIRING_ROTATE_MS;
+    const second = codes.current();
+    expect(second?.code).toBe("000002");
+    expect(second?.rotatesAt).toBe(2 * PAIRING_ROTATE_MS);
+    // 刚念给对方就换了：上一个还认
+    expect(codes.tryCode(first.code).ok).toBe(true);
+    // 再过两段，之前的都不认
+    const again = codes.create(["p1"]);
+    now += 2 * PAIRING_ROTATE_MS;
+    expect(codes.tryCode(again.code)).toEqual({ ok: false, reason: "wrong" });
+  });
+
+  it("10 分钟后自己关", () => {
+    let now = 0;
+    const codes = new PairingCodes(() => now, counter());
+    const { code } = codes.create([]);
+    now = PAIRING_SESSION_MS;
+    expect(codes.current()).toBeUndefined();
+    expect(codes.tryCode(code)).toEqual({ ok: false, reason: "none" });
+  });
+
+  it("同一来源错 5 次封 10 分钟，封着时对的也不行；别的来源不受影响", () => {
+    let now = 0;
+    const codes = new PairingCodes(() => now, counter(777));
+    const { code } = codes.create([]);
+    for (let i = 0; i < PAIRING_SOURCE_MAX_WRONG; i += 1) {
+      expect(codes.tryCode("999999", "10.0.0.9")).toEqual({ ok: false, reason: "wrong" });
+    }
+    expect(codes.tryCode(code, "10.0.0.9")).toEqual({ ok: false, reason: "blocked" });
+    expect(codes.tryCode(code, "10.0.0.5").ok).toBe(true);
+    now = PAIRING_SOURCE_BLOCK_MS;
+    codes.create([]);
+    expect(codes.tryCode(codes.current()?.code ?? "", "10.0.0.9").ok).toBe(true);
+  });
+
+  it("所有来源一分钟超过 20 次：整体暂停 1 分钟，界面上看得到", () => {
+    let now = 0;
+    const codes = new PairingCodes(() => now, counter(500));
+    codes.create([]);
+    for (let i = 0; i < PAIRING_GLOBAL_MAX_PER_MIN; i += 1) {
+      expect(codes.tryCode("999999", `src-${i}`).ok).toBe(false);
+    }
+    expect(codes.tryCode("999999", "src-x")).toEqual({ ok: false, reason: "paused" });
+    const right = codes.current()?.code ?? "";
+    expect(codes.tryCode(right, "src-y")).toEqual({ ok: false, reason: "paused" });
+    expect(codes.current()?.pausedUntil).toBe(PAIRING_GLOBAL_PAUSE_MS);
+    now = PAIRING_GLOBAL_PAUSE_MS;
+    expect(codes.current()?.pausedUntil).toBeUndefined();
+    expect(codes.tryCode(codes.current()?.code ?? "", "src-y").ok).toBe(true);
+  });
+
+  it("再生成顶掉旧码；作废后不认", () => {
+    const codes = new PairingCodes(() => 0, counter());
+    const { code } = codes.create([]);
+    codes.create([]);
+    expect(codes.tryCode(code).ok).toBe(false);
+    codes.cancel();
+    expect(codes.current()).toBeUndefined();
+  });
+
+  it("换码时不会换成同一个", () => {
     let now = 0;
     const codes = new PairingCodes(
       () => now,
-      () => 1,
+      () => 42,
     );
     codes.create([]);
-    now = PAIRING_CODE_TTL_MS;
-    expect(codes.tryCode("000001")).toEqual({ ok: false, reason: "expired" });
-  });
-
-  it("错 5 次作废，作废后对的也不行", () => {
-    const codes = new PairingCodes(
-      () => 0,
-      () => 777777,
-    );
-    codes.create([]);
-    for (let i = 1; i < PAIRING_MAX_TRIES; i += 1) {
-      expect(codes.tryCode("000000")).toEqual({ ok: false, reason: "wrong" });
-      expect(codes.current()?.triesLeft).toBe(PAIRING_MAX_TRIES - i);
-    }
-    expect(codes.tryCode("000000")).toEqual({ ok: false, reason: "used-up" });
-    expect(codes.tryCode("777777")).toEqual({ ok: false, reason: "none" });
-  });
-
-  it("再生成顶掉旧码", () => {
-    let n = 1;
-    const codes = new PairingCodes(
-      () => 0,
-      () => n++,
-    );
-    codes.create([]);
-    codes.create([]);
-    expect(codes.tryCode("000001").ok).toBe(false);
+    now = PAIRING_ROTATE_MS;
+    // 随机数一直给 42，换了几次还是 42 就只好用它（真实环境随机数不会这样）
+    expect(codes.current()?.code).toBe("000042");
   });
 });
 
