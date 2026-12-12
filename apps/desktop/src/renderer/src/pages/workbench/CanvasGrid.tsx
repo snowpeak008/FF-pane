@@ -7,7 +7,7 @@
  */
 
 import type { CanvasImageNote, ProjectId } from "@ff-pane/shared";
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { memo, type ReactElement, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { projectImageTag } from "../../../../shared/canvas-image-tag";
 import { canvasImageUrl } from "../../../../shared/canvas-image-url";
@@ -44,7 +44,8 @@ export interface CanvasGridProps {
   readonly onOpen: (entry: CanvasEntry) => void;
 }
 
-export function CanvasGrid({
+/** 画板别处变了（打字找图、开大图）时，这一页的格子没变就不重画。 */
+export const CanvasGrid = memo(function CanvasGrid({
   projectId,
   entries,
   pageSize,
@@ -174,4 +175,4 @@ export function CanvasGrid({
       ) : null}
     </div>
   );
-}
+});

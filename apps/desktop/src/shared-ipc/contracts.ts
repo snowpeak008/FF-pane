@@ -59,6 +59,7 @@ import type {
   WorkbenchRoleManualId,
   WorkbenchWindow,
 } from "@ff-pane/shared";
+import type { TaskBoardItem } from "../shared/workbench/task-board";
 
 /** 项目级请求基：一律携带项目根路径，主进程据此 resolveProjectLayout。 */
 export interface ProjectScopedRequest {
@@ -2169,6 +2170,11 @@ export interface IpcInvokeContracts {
     request: { readonly projectId: ProjectId };
     response: WorkbenchGetCanvasResponse;
   };
+  /** 画板左边的任务清单（只读）：未完成的加最近结束的，并开始监听账本，变了发 workbench:tasks-changed。 */
+  "workbench:get-task-board": {
+    request: { readonly projectId: ProjectId };
+    response: { readonly items: readonly TaskBoardItem[]; readonly recovered: boolean };
+  };
   /** 画板待检查数（T11.0c）。画板按钮一出来就取一次，之后跟着 workbench:canvas-pending 变。 */
   "workbench:get-canvas-pending": {
     request: { readonly projectId: ProjectId };
@@ -2640,6 +2646,8 @@ export interface IpcEventContracts {
   "workbench:inbox-notice": { payload: WorkbenchInboxNoticeEvent };
   "workbench:open-panel": { payload: WorkbenchOpenPanelEvent };
   "workbench:canvas-changed": { payload: { readonly projectId: ProjectId } };
+  /** 任务账本变了（画板左边的任务清单重新取）。 */
+  "workbench:tasks-changed": { payload: { readonly projectId: ProjectId } };
   /** 画板待检查数（T11.0c）：画板一改就重算推过来。 */
   "workbench:canvas-pending": {
     payload: { readonly projectId: ProjectId; readonly pending: number };
@@ -2721,6 +2729,7 @@ export const INVOKE_CHANNELS = [
   "workbench:panel-activity",
   "workbench:get-canvas",
   "workbench:get-canvas-pending",
+  "workbench:get-task-board",
   "workbench:canvas-edit",
   "workbench:save-canvas-marked",
   "workbench:remove-canvas-image",
@@ -2868,6 +2877,7 @@ export const EVENT_CHANNELS = [
   "workbench:inbox-notice",
   "workbench:open-panel",
   "workbench:canvas-changed",
+  "workbench:tasks-changed",
   "workbench:canvas-pending",
   "workbench:window-closed",
   "workbench:decision-requested",

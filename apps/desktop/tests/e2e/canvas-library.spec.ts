@@ -380,3 +380,141 @@ test("画板分页：每页 10 张、翻页、大图跨页、换每页张数、�
     rmSync(projectDir, { recursive: true, force: true });
   }
 });
+
+test("画板左边的任务清单：按状态分组、已完成折起来、账本变了跟着变、能收起（2026-12-12）", async () => {
+  const projectDir = mkdtempSync(join(tmpdir(), "ffpane-e2e-canvas-tasks-"));
+  seedCanvas(projectDir);
+  const tasksDir = join(projectDir, ".ffpane", "tasks");
+  mkdirSync(join(tasksDir, "archive"), { recursive: true });
+  const now = Date.now();
+  const ledgerTask = (
+    id: string,
+    status: string,
+    extra: Record<string, unknown> = {},
+  ): Record<string, unknown> => ({
+    id,
+    title: `Task ${id}`,
+    detail: "",
+    acceptance: "",
+    status,
+    createdAt: now,
+    updatedAt: now,
+    createdBy: { windowId: "m1", title: "Manager", role: "manager" },
+    events: [],
+    ...extra,
+  });
+  const writeActive = (tasks: readonly Record<string, unknown>[]): void =>
+    writeFileSync(join(tasksDir, "active.json"), JSON.stringify({ tasks }, null, 2));
+  writeActive([
+    ledgerTask("t-doing", "doing", {
+      assignee: { windowId: "w1", title: "Worker 1", role: "executor" },
+      progress: `half way ${"detail ".repeat(60)}end-of-progress`,
+    }),
+    ledgerTask("t-todo", "todo"),
+    ledgerTask("t-todo-sub", "todo", { parentId: "t-todo" }),
+    // 三天没动静。
+    ledgerTask("t-blocked", "blocked", { updatedAt: now - 3 * 24 * 3_600_000 }),
+  ]);
+  writeFileSync(
+    join(tasksDir, "archive", "2026-12.jsonl"),
+    `${JSON.stringify(ledgerTask("t-done", "done"))}\n`,
+  );
+  const launched = await launchApp();
+  try {
+    const { page } = launched;
+    await createProject(launched, projectDir, "E2E Canvas Tasks");
+    await page.getByRole("button", { name: /^E2E Canvas Tasks/ }).click();
+    await gotoRoute(page, "/workbench");
+    await page.getByTestId("open-canvas").click();
+
+    const list = page.getByTestId("canvas-task-list");
+    await expect(list).toBeVisible();
+    await expect(page.getByTestId("canvas-task-open-count")).toHaveText("Open: 4");
+    await expect(page.getByTestId("canvas-task-group-doing")).toHaveAttribute("data-count", "1");
+    await expect(page.getByTestId("canvas-task-group-doing")).toContainText("Worker 1");
+    await expect(page.getByTestId("canvas-task-group-doing")).toContainText("half way");
+    await expect(page.getByTestId("canvas-task-group-stuck")).toContainText("Task t-blocked");
+    // 子任务挂在同组的父任务下面。
+    const todoItems = page.getByTestId("canvas-task-group-todo").getByTestId("canvas-task-item");
+    await expect(todoItems.nth(0)).toHaveAttribute("data-task-id", "t-todo");
+    await expect(todoItems.nth(1)).toHaveAttribute("data-task-id", "t-todo-sub");
+    await expect(todoItems.nth(1)).toHaveAttribute("data-depth", "1");
+    // 没完成又两天没动静的标出来；刚更新的写「刚刚」。
+    const blocked = page.locator('[data-task-id="t-blocked"]');
+    await expect(blocked).toHaveAttribute("data-stale", "true");
+    await expect(blocked.getByTestId("canvas-task-age")).toHaveText("No update · 3 d ago");
+    await expect(todoItems.nth(0).getByTestId("canvas-task-age")).toHaveText("just now");
+    // 点一条展开看完整的执行情况，再点收回。
+    const doingButton = page.locator('[data-task-id="t-doing"] button');
+    await expect(doingButton).toHaveAttribute("aria-expanded", "false");
+    const progress = page.locator('[data-task-id="t-doing"]').getByTestId("canvas-task-progress");
+    const foldedHeight = (await progress.boundingBox())?.height ?? 0;
+    await doingButton.click();
+    await expect(doingButton).toHaveAttribute("aria-expanded", "true");
+    await expect
+      .poll(async () => (await progress.boundingBox())?.height ?? 0)
+      .toBeGreaterThan(foldedHeight * 2);
+    await doingButton.click();
+    await expect(doingButton).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("canvas-task-group-review")).toHaveCount(0);
+    // 已完成默认折起来，点开才看到。
+    const done = page.getByTestId("canvas-task-group-done");
+    await expect(done).toHaveAttribute("data-count", "1");
+    await expect(done.getByTestId("canvas-task-item")).toHaveCount(0);
+    await page.getByTestId("canvas-task-group-toggle-done").click();
+    await expect(done.getByTestId("canvas-task-item")).toHaveText(/Task t-done/);
+
+    // 账本变了（执行者交了检查、管理者又排了一条），不用关画板，清单跟着变。
+    writeActive([
+      ledgerTask("t-doing", "submitted", { updatedAt: now + 1000 }),
+      ledgerTask("t-todo", "todo"),
+      ledgerTask("t-todo-sub", "todo", { parentId: "t-todo" }),
+      ledgerTask("t-blocked", "blocked"),
+      ledgerTask("t-new", "todo", { updatedAt: now + 2000 }),
+    ]);
+    await expect(page.getByTestId("canvas-task-group-review")).toContainText("Task t-doing");
+    await expect(page.getByTestId("canvas-task-group-doing")).toHaveCount(0);
+    await expect(page.getByTestId("canvas-task-group-todo")).toHaveAttribute("data-count", "3");
+    await expect(
+      page.getByTestId("canvas-task-group-todo").getByTestId("canvas-task-item").first(),
+    ).toHaveAttribute("data-task-id", "t-new");
+    await expect(page.getByTestId("canvas-card")).toHaveCount(2);
+
+    // 拖右边的竖条加宽 100 像素，关了再开还是这么宽。
+    const before = (await list.boundingBox())?.width ?? 0;
+    const handle = await page.getByTestId("canvas-task-resize").boundingBox();
+    if (handle === null) {
+      throw new Error("找不到拖宽度的竖条");
+    }
+    const y = handle.y + handle.height / 2;
+    const x = handle.x + handle.width / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 50, y);
+    await page.mouse.move(x + 100, y);
+    await page.mouse.up();
+    await expect
+      .poll(async () => (await list.boundingBox())?.width ?? 0)
+      .toBeCloseTo(before + 100, -1);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByTestId("open-canvas").click();
+    await expect
+      .poll(async () => (await list.boundingBox())?.width ?? 0)
+      .toBeCloseTo(before + 100, -1);
+
+    // 收起来，关了再开还是收着。
+    await page.getByTestId("canvas-task-toggle").click();
+    await expect(list).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByTestId("open-canvas").click();
+    await expect(page.getByTestId("canvas-card")).toHaveCount(2);
+    await expect(page.getByTestId("canvas-task-list")).toHaveCount(0);
+    await page.getByTestId("canvas-task-toggle").click();
+    await expect(page.getByTestId("canvas-task-list")).toBeVisible();
+  } finally {
+    await launched.cleanup();
+    rmSync(projectDir, { recursive: true, force: true });
+  }
+});

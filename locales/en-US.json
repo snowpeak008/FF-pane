@@ -480,7 +480,36 @@
       "imageTotal": "Images: {{count}}",
       "pageSize": "Per page",
       "versionCount": "{{count}} versions",
-      "versionN": "Version {{n}}"
+      "versionN": "Version {{n}}",
+      "tasks": {
+        "toggle": "Tasks",
+        "title": "Tasks",
+        "openCount": "Open: {{count}}",
+        "empty": "The manager hasn't planned any tasks yet.",
+        "loadFailed": "Couldn't read the task ledger.",
+        "recovered": "The ledger file was damaged; showing the latest backup.",
+        "unassigned": "Not assigned yet",
+        "subtaskOf": "Part of: {{title}}",
+        "group": {
+          "doing": "In progress ({{count}})",
+          "review": "To check ({{count}})",
+          "todo": "To do ({{count}})",
+          "stuck": "Stuck ({{count}})",
+          "done": "Finished ({{count}})"
+        },
+        "status": {
+          "rework": "Rework",
+          "failed": "Failed",
+          "cancelled": "Cancelled"
+        },
+        "age": {
+          "now": "just now",
+          "minutes": "{{count}} min ago",
+          "hours": "{{count}} h ago",
+          "days": "{{count}} d ago"
+        },
+        "stale": "No update · {{age}}"
+      }
     },
     "drawer": {
       "noProject": "Choose a project before opening the workbench panel.",

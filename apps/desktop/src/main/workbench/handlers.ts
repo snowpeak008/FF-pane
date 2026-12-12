@@ -226,6 +226,7 @@ import {
   buildSupervisorUnhandledLine,
   createSupervisorHandleWatch,
 } from "./supervisor-handle-watch";
+import { createTaskBoardWatcher, readTaskBoard } from "./task-board";
 import { ledgerListForManager, returnTasksOfClosedWindow } from "./task-tools";
 import { createTeamDigest, digestRelativePath } from "./team-digest";
 import {
@@ -264,6 +265,7 @@ export interface WorkbenchCliLayer {
     | "workbench:panel-activity"
     | "workbench:get-canvas"
     | "workbench:get-canvas-pending"
+    | "workbench:get-task-board"
     | "workbench:canvas-edit"
     | "workbench:save-canvas-marked"
     | "workbench:remove-canvas-image"
@@ -2969,6 +2971,11 @@ export async function createWorkbenchCliLayer(
     "workbench:get-canvas-pending": async (request) => ({
       pending: await countCanvasPending(request.projectId),
     }),
+    "workbench:get-task-board": async (request) => {
+      const root = await projectRootOf(request.projectId);
+      taskBoardWatcher.watch(request.projectId, root);
+      return readTaskBoard(root);
+    },
     "workbench:get-canvas": async (request) => {
       const root = await projectRootOf(request.projectId);
       watchCanvas(request.projectId, root);
@@ -3111,6 +3118,16 @@ export async function createWorkbenchCliLayer(
       });
     },
   };
+
+  /** 画板左边的任务清单：账本变了通知界面重新取（只管界面打开过的项目）。 */
+  const taskBoardWatcher = createTaskBoardWatcher((projectId) => {
+    const browser = options.getWindow();
+    if (browser !== null && !browser.isDestroyed()) {
+      publishEvent(browser.webContents, "workbench:tasks-changed", {
+        projectId: projectId as ProjectId,
+      });
+    }
+  });
 
   /** 监听项目的 canvas 目录；AI 直接存进目录的图收进画板时也通知界面。 */
   const watchCanvas = (projectId: string, projectRoot: string): void => {
@@ -4084,6 +4101,7 @@ export async function createWorkbenchCliLayer(
       await mcpHttp?.close();
       idleQueue.dispose();
       outsideRunner.dispose();
+      taskBoardWatcher.dispose();
       codexClaimer.dispose();
       tokenRegistry.clear();
       authRegistry.clear();
