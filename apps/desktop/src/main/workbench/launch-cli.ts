@@ -310,6 +310,8 @@ export interface LaunchCliWindowDeps {
     readonly projectId?: string;
     readonly role: WorkbenchRole;
     readonly runtime: "claude-code" | "codex" | "grok" | "cursor" | "agy";
+    /** 可改可跑档要告诉它沙盒外能跑的程序。 */
+    readonly permission?: WorkbenchPermissionLevel;
   }) => Promise<{
     readonly claudePromptFile?: string;
     readonly developerInstructions?: string;
@@ -480,6 +482,28 @@ const cliLaunchGate = createWindowLaunchGate();
  * 组装并启动 CLI 窗口。返回的 args 可供单测快照；密钥不在其中。
  * 同一 windowId 已有启动在飞时，后来的调用复用那一次，不再开第二个 PTY。
  */
+
+/**
+ * Codex 在 Windows 上用自带的 PowerShell 5.1 跑命令，`Get-Content` 读没有 BOM 的 UTF-8 文件按 GBK 解，
+ * 中文成乱码（2026-12-12 现场）。FF-pane 写的说明已加 BOM，别人写的（管理者用写文件工具写的）没有，所以再提醒一句。
+ */
+export const CODEX_WINDOWS_ENCODING_NOTE =
+  "Windows 上用 PowerShell 读文本文件时一律加 `-Encoding UTF8`（例如 `Get-Content -Raw -Encoding UTF8 <文件>`）：不加的话中文按 GBK 解，会是乱码。读到乱码先换这个办法重读，别据此停工。";
+
+export function withCodexEncodingNote(
+  text: string | undefined,
+  platform: NodeJS.Platform,
+): string | undefined {
+  if (platform !== "win32") {
+    return text;
+  }
+  return text === undefined || text.trim() === ""
+    ? CODEX_WINDOWS_ENCODING_NOTE
+    : `${text.trimEnd()}
+
+${CODEX_WINDOWS_ENCODING_NOTE}`;
+}
+
 export function launchCliWindow(
   input: LaunchCliWindowInput,
   deps: LaunchCliWindowDeps,
@@ -654,6 +678,7 @@ async function launchCliWindowBody(
           projectId: String(input.projectId),
           role,
           runtime,
+          permission,
         })
       : {};
   // T11.9：项目启用的技能。Claude 走插件目录；Codex / Grok 把技能清单接在角色说明后面。
@@ -883,7 +908,10 @@ ${manualMount.index}`;
     if (resuming && nativeSessionId === undefined) {
       resumePicker = true;
     }
-    const developerInstructions = withManuals(withSkills(roleInjection.developerInstructions));
+    const developerInstructions = withCodexEncodingNote(
+      withManuals(withSkills(roleInjection.developerInstructions)),
+      process.platform,
+    );
     args = buildInteractiveCodexArgs({
       cwd,
       ...(model !== undefined ? { model } : {}),

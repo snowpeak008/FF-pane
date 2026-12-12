@@ -276,7 +276,7 @@ export function NewWindowDialog({
                               : kind === "cursor"
                                 ? "Cursor"
                                 : kind === "gemini"
-                                  ? "Gemini"
+                                  ? "agy"
                                   : "Codex",
                       name: effective?.name ?? "",
                     })}

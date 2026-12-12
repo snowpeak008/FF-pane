@@ -11,6 +11,7 @@
 
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { apiErrorTypeFromText } from "../../mcp/api-error-type";
 
 export type CodexTurnEvent =
   | { readonly kind: "turn-started" }
@@ -26,32 +27,7 @@ export const CODEX_ROLLOUT_POLL_MS = 500;
  * Codex 的 error.message 常是一段 JSON 字符串，例如 {"type":"error","status":429,...}。
  */
 export function codexErrorType(error: unknown): string {
-  const text = typeof error === "string" ? error : JSON.stringify(error ?? "");
-  const statusMatch = /"?status"?\s*[:=]\s*(\d{3})/.exec(text) ?? /\b(4\d\d|5\d\d)\b/.exec(text);
-  const status = statusMatch !== null ? Number(statusMatch[1]) : undefined;
-  const lower = text.toLowerCase();
-  if (status === 429 || /rate_limit|usage_limit|quota|too many requests/.test(lower)) {
-    return "rate_limit";
-  }
-  if (status === 401 || status === 403 || /auth|unauthorized|forbidden|login/.test(lower)) {
-    return "authentication_failed";
-  }
-  if (status === 529 || status === 503 || /overloaded/.test(lower)) {
-    return "overloaded";
-  }
-  if (status === 404 || /model.*(not found|not supported|does not exist)/.test(lower)) {
-    return "model_not_found";
-  }
-  if (status !== undefined && status >= 500) {
-    return "server_error";
-  }
-  if (status === 400 || /invalid_request/.test(lower)) {
-    return "invalid_request";
-  }
-  if (/context|max.?output|too long/.test(lower)) {
-    return "max_output_tokens";
-  }
-  return "unknown";
+  return apiErrorTypeFromText(error);
 }
 
 /** 解析一行 rollout。不是回合事件就返回 undefined。 */

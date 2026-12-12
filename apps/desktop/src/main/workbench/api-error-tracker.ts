@@ -38,6 +38,19 @@ export const TRANSIENT_RETRY_MAX = 3;
 /** 两个信号相隔这么近，算同一轮。 */
 export const API_ERROR_SAME_TURN_MS = 3_000;
 
+/** 「22h36m4s」→「22 小时 36 分」。 */
+export function formatResetsIn(resetsIn: string): string {
+  const parts: string[] = [];
+  const units: Readonly<Record<string, string>> = { d: " 天", h: " 小时", m: " 分" };
+  for (const match of resetsIn.matchAll(/(\d+)([dhms])/g)) {
+    const unit = units[match[2] ?? ""];
+    if (unit !== undefined) {
+      parts.push(`${match[1]}${unit}`);
+    }
+  }
+  return parts.length > 0 ? parts.join(" ") : resetsIn;
+}
+
 export function apiErrorLabel(type: string): string {
   return API_ERROR_TEXT[type] ?? `API 错误（${type}）`;
 }
@@ -51,8 +64,8 @@ export interface ApiErrorRecord {
 }
 
 export interface ApiErrorTracker {
-  /** 一轮因 API 错误结束。 */
-  note(windowId: string, type: string): void;
+  /** 一轮因 API 错误结束。resetsIn：额度多久后恢复（agy 报的「22h36m4s」），有就告诉上级。 */
+  note(windowId: string, type: string, resetsIn?: string): void;
   get(windowId: string): ApiErrorRecord | undefined;
   /** 因错误停下、在等用户的指令（又开始一轮之后就不算）。 */
   isPaused(windowId: string): boolean;
@@ -93,7 +106,7 @@ export function createApiErrorTracker(deps: {
   };
 
   return {
-    note(windowId, type) {
+    note(windowId, type, resetsIn) {
       const now = deps.now();
       const previous = records.get(windowId);
       if (previous?.type === type && now - previous.at < API_ERROR_SAME_TURN_MS) {
@@ -113,7 +126,7 @@ export function createApiErrorTracker(deps: {
           windowId,
           transient
             ? `连着 ${streak} 次因${label}中断，平台不再自动让它接着做。开发暂停，等用户的指令；它的窗口和锁都保留，之后可以续接。不要叫醒它。`
-            : `这一轮因${label}停下。开发暂停，等用户的指令；它的窗口和锁都保留，之后可以续接。不要叫醒它。`,
+            : `这一轮因${label}停下${resetsIn !== undefined ? `（额度约 ${formatResetsIn(resetsIn)}后恢复）` : ""}。开发暂停，等用户的指令；它的窗口和锁都保留，之后可以续接。不要叫醒它。`,
         );
         return;
       }

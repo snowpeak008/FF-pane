@@ -21,6 +21,7 @@ import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { apiErrorResetsIn, apiErrorTypeFromText } from "./api-error-type";
 import {
   checkWrite,
   denyHookOutput,
@@ -190,6 +191,7 @@ export function sendHookReport(
   pairing?: { readonly toolName?: string; readonly toolDigest?: string },
   errorType?: string,
   sessionId?: string,
+  resetsIn?: string,
 ): Promise<void> {
   return new Promise((resolveReport) => {
     let settled = false;
@@ -221,7 +223,11 @@ export function sendHookReport(
         toolDigest?: string;
         errorType?: string;
         sessionId?: string;
+        resetsIn?: string;
       } = { v: 1, type: "hook", token, event };
+      if (resetsIn !== undefined && RESETS_IN.test(resetsIn)) {
+        payload.resetsIn = resetsIn;
+      }
       if (sessionId !== undefined && THREAD_ID.test(sessionId)) {
         payload.sessionId = sessionId;
       }
@@ -246,6 +252,8 @@ export function sendHookReport(
 }
 
 const ERROR_TYPE = /^[a-z_]{1,40}$/;
+/** 「Resets in」后面那段：22h36m4s。 */
+const RESETS_IN = /^(?:\d{1,4}[dhms]){1,4}$/;
 const THREAD_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 /**
@@ -680,11 +688,33 @@ export const AGY_CONTEXT_FILE_ENV = "FF_PANE_AGY_CONTEXT_FILE";
 
 /** agy 的 Stop：terminationReason 是 ERROR 时当出错结束。 */
 export function agyStopEvent(raw: string): "Stop" | "StopFailure" {
+  return agyStopInfo(raw).event;
+}
+
+/**
+ * agy 的 Stop 带的出错信息：error 是一段文字，额度用完时是
+ * 「transport error (ResourceExhausted, HTTP 429): Individual quota reached … Resets in 22h36m4s.」
+ * （2026-12-12 实测 agy 1.5.29）。以前一律报 unknown，被当成临时故障自动「继续」了 3 次。
+ */
+export function agyStopInfo(raw: string): {
+  readonly event: "Stop" | "StopFailure";
+  readonly errorType?: string;
+  readonly resetsIn?: string;
+} {
   try {
-    const reason = (JSON.parse(raw.trim()) as { terminationReason?: unknown })?.terminationReason;
-    return typeof reason === "string" && reason === "ERROR" ? "StopFailure" : "Stop";
+    const parsed = JSON.parse(raw.trim()) as { terminationReason?: unknown; error?: unknown };
+    if (parsed?.terminationReason !== "ERROR") {
+      return { event: "Stop" };
+    }
+    const error = typeof parsed.error === "string" ? parsed.error : "";
+    const resetsIn = apiErrorResetsIn(error);
+    return {
+      event: "StopFailure",
+      errorType: error === "" ? "unknown" : apiErrorTypeFromText(error),
+      ...(resetsIn !== undefined ? { resetsIn } : {}),
+    };
   } catch {
-    return "Stop";
+    return { event: "Stop" };
   }
 }
 
@@ -901,15 +931,16 @@ async function runAgyHook(event: string, pipePath: string, token: string): Promi
     return;
   }
   if (event === "AgyStop") {
-    const reported = agyStopEvent(raw);
+    const stop = agyStopInfo(raw);
     await sendHookReport(
       pipePath,
       token,
-      reported,
+      stop.event,
       undefined,
       undefined,
-      reported === "StopFailure" ? "unknown" : undefined,
+      stop.errorType,
       extractAgyConversationId(raw),
+      stop.resetsIn,
     );
     return;
   }

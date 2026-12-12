@@ -8,6 +8,16 @@ import { lstat, mkdir, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hasControlChar } from "./remind";
 
+/**
+ * 说明文件开头加 UTF-8 BOM。Codex 在 Windows 上用自带的 PowerShell 5.1 读文件，没有 BOM 的按系统编码（GBK）解，
+ * 中文全成乱码（2026-12-12 现场）。Claude、agy 的读文件工具认 BOM，不受影响。
+ */
+const UTF8_BOM = "\uFEFF";
+
+function withBom(content: string): string {
+  return content.startsWith(UTF8_BOM) ? content : `${UTF8_BOM}${content}`;
+}
+
 export const BRIEF_MAX_BYTES = 256 * 1024;
 export const BRIEF_WRITE_MODES = ["new", "overwrite", "append"] as const;
 export type BriefWriteMode = (typeof BRIEF_WRITE_MODES)[number];
@@ -136,7 +146,7 @@ export async function writeBriefFile(input: {
     let handle: Awaited<ReturnType<typeof open>> | undefined;
     try {
       handle = await open(full, "wx");
-      await handle.writeFile(input.content, "utf8");
+      await handle.writeFile(withBom(input.content), "utf8");
     } catch {
       continue;
     } finally {
@@ -181,7 +191,11 @@ async function writeSameName(
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(full, mode === "append" ? "a" : "w");
-    await handle.writeFile(content, "utf8");
+    // 追加到已有内容后面不加（BOM 只能在开头）；追加到空文件等于新建，要加。
+    await handle.writeFile(
+      mode === "append" && existingBytes > 0 ? content.replace(/^\uFEFF/, "") : withBom(content),
+      "utf8",
+    );
   } catch {
     return { ok: false, error: "写入说明失败。" };
   } finally {
@@ -240,7 +254,7 @@ export async function writeStatusFile(input: {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(full, "w");
-    await handle.writeFile(body, "utf8");
+    await handle.writeFile(withBom(body), "utf8");
   } catch {
     return { ok: false, error: "写入近况失败。" };
   } finally {

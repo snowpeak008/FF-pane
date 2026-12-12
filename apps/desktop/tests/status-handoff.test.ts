@@ -178,7 +178,7 @@ describe("监管者交接", () => {
       return;
     }
     const stored = readFileSync(second.absolutePath, "utf8");
-    expect(stored).toBe("第二页\n只有这一页\n");
+    expect(stored).toBe("\uFEFF第二页\n只有这一页\n");
     expect(stored).not.toContain("第一页");
     expect(stored.includes("\r")).toBe(false);
 
@@ -188,7 +188,9 @@ describe("监管者交接", () => {
       content: FOUR,
     });
     expect(viaTool.isError).toBe(false);
-    expect(readFileSync(join(root, ".ffpane", "briefs", "near.md"), "utf8")).toBe(`${FOUR}\n`);
+    expect(readFileSync(join(root, ".ffpane", "briefs", "near.md"), "utf8")).toBe(
+      `\uFEFF${FOUR}\n`,
+    );
 
     // 别的角色不套四行格式。
     const byManager = await call(deps, "A", "ffpane_write_status", {
@@ -196,7 +198,7 @@ describe("监管者交接", () => {
       content: "第三页",
     });
     expect(byManager.isError).toBe(false);
-    expect(readFileSync(join(root, ".ffpane", "briefs", "plan.md"), "utf8")).toBe("第三页\n");
+    expect(readFileSync(join(root, ".ffpane", "briefs", "plan.md"), "utf8")).toBe("\uFEFF第三页\n");
   });
 
   it("T11.0b：监管者写不合格的近况，当场报错、带模板、不写文件", async () => {

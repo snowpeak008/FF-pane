@@ -82,6 +82,11 @@ export interface ProjectRegistryEntry {
    */
   readonly sandboxNetworkDomains?: readonly string[];
   /**
+   * Claude 沙盒外能跑的命令（Tony 2026-12-12 定，见 sandbox-commands.ts）。和 outsideWriteDirs 一样只有用户能改、
+   * 存在 projects.json。缺省没有，命令全在沙盒里。
+   */
+  readonly sandboxOutsideCommands?: readonly string[];
+  /**
    * T11.9 —— 这个项目启用的技能（技能库里的原名）。只有用户在项目卡片里能改，
    * 存在 projects.json，不放进项目。缺省一个都不启用。
    */

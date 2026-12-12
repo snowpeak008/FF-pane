@@ -62,6 +62,11 @@ export const CLEAR_INPUT_KEYS = "\u0015\u0015\u0015\u0015";
 export const DRAFT_RECHECK_MS = 2000;
 /** 看不出输入框里有没有字时，用户这么久没按键才投。 */
 export const UNSEEN_DRAFT_QUIET_MS = 60_000;
+/**
+ * 终端退出时还排着的提醒，按窗口留这么久：同一个窗口的新终端接上（重启、续接）就转过去，
+ * 到时还没接上才算投递失败（2026-12-12 现场：重启前排队的消息丢了，过后才报失败）。
+ */
+export const RELAUNCH_HANDOVER_MS = 30_000;
 /** 输入法选词最多算这么久（结束事件丢了也不会一直卡住）。 */
 export const COMPOSING_MAX_MS = 60_000;
 
@@ -124,6 +129,8 @@ export interface IdleDeliverDeps {
   readonly onDeferred?: (outcome: IdleDeliverOutcome) => void;
   /** 待投递条数变化（手动确认 / 权限阻塞 / 清空）。 */
   readonly onPending?: (notice: DeliverPendingNotice) => void;
+  /** 旧终端排着的提醒转给了同一窗口的新终端。 */
+  readonly onHandOver?: (fromTerminalId: string, toTerminalId: string, count: number) => void;
   readonly outputQuietMs?: number;
   readonly inputQuietMs?: number;
   readonly pollMs?: number;
@@ -201,7 +208,11 @@ export interface IdleDeliverQueue {
   deliverNow(terminalId: string, options?: { readonly draft?: boolean }): ManualDeliverResult;
   cancel(terminalId: string): void;
   /** 窗口退出：清空该终端队列，不再写入。 */
-  drop(terminalId: string): void;
+  /**
+   * 终端没了。keepForRelaunch：还排着的提醒先按窗口留 RELAUNCH_HANDOVER_MS，
+   * 同一窗口的新终端 attach 时转过去；到时没接上再按投递失败结掉。
+   */
+  drop(terminalId: string, options?: { readonly keepForRelaunch?: boolean }): void;
   /** 收件箱已读空：撤掉还没投递的收件箱提醒。返回撤掉的条数。 */
   dropInbox(terminalId: string): number;
   /**
@@ -221,6 +232,8 @@ export interface IdleDeliverQueue {
   /** 平台正在这个终端里按键（比如 /model 选择器）：暂停自动投递。 */
   setPaused(terminalId: string, paused: boolean): void;
   pendingCount(terminalId: string): number;
+  /** 排着的里面有几条是新消息提醒（其余是平台自己的提醒：投递失败、继续、状态……）。 */
+  pendingInboxCount(terminalId: string): number;
   phaseOf(terminalId: string): DeliverPhase;
   dispose(): void;
 }
@@ -366,6 +379,16 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
     sessions.set(terminalId, created);
     return created;
   };
+
+  /** 退出的终端留下的提醒，按窗口记，等新终端接上。 */
+  const orphans = new Map<
+    string,
+    {
+      readonly fromTerminalId: string;
+      readonly items: QueuedItem[];
+      readonly cancelExpiry: () => void;
+    }
+  >();
 
   const cancelTimer = (terminalId: string): void => {
     const cancel = timers.get(terminalId);
@@ -771,6 +794,24 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
       if (options?.clearInput !== undefined && options.clearInput !== "") {
         session.clearInput = options.clearInput;
       }
+      const windowId = session.windowId;
+      const orphan = windowId !== undefined ? orphans.get(windowId) : undefined;
+      if (windowId !== undefined && orphan !== undefined && orphan.fromTerminalId !== terminalId) {
+        orphans.delete(windowId);
+        orphan.cancelExpiry();
+        for (const item of orphan.items) {
+          if (session.queue.some((queued) => queued.text === item.text)) {
+            item.onSubmit?.("dropped");
+            continue;
+          }
+          session.queue.push(item);
+        }
+        deps.onHandOver?.(orphan.fromTerminalId, terminalId, orphan.items.length);
+        notifyPending(terminalId);
+        if (session.queue.length > 0) {
+          arm(terminalId);
+        }
+      }
     },
     noteHook(terminalId, signal, meta) {
       const session = ensure(terminalId);
@@ -947,10 +988,43 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
     cancel(terminalId) {
       finishDropped(terminalId, "cancelled", true);
     },
-    drop(terminalId) {
+    drop(terminalId, options) {
       const session = sessions.get(terminalId);
       if (session !== undefined) {
         clearSubmit(session, "dropped");
+      }
+      const windowId = session?.windowId;
+      if (
+        options?.keepForRelaunch === true &&
+        session !== undefined &&
+        windowId !== undefined &&
+        session.queue.length > 0 &&
+        !orphans.has(windowId)
+      ) {
+        const items = session.queue;
+        session.queue = [];
+        cancelTimer(terminalId);
+        notifyPending(terminalId);
+        sessions.delete(terminalId);
+        const cancelExpiry = deps.schedule(RELAUNCH_HANDOVER_MS, () => {
+          const left = orphans.get(windowId);
+          if (left === undefined || left.fromTerminalId !== terminalId) {
+            return;
+          }
+          orphans.delete(windowId);
+          for (const item of left.items) {
+            item.onSubmit?.("dropped");
+          }
+          const tag = left.items[0]?.tag;
+          deps.onDeferred?.({
+            terminalId,
+            status: "dropped",
+            reason: "exited",
+            ...(tag !== undefined ? { tag } : {}),
+          });
+        });
+        orphans.set(windowId, { fromTerminalId: terminalId, items, cancelExpiry });
+        return;
       }
       finishDropped(terminalId, "exited", true);
       sessions.delete(terminalId);
@@ -1033,6 +1107,11 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
     pendingCount(terminalId) {
       return sessions.get(terminalId)?.queue.length ?? 0;
     },
+    pendingInboxCount(terminalId) {
+      return (
+        sessions.get(terminalId)?.queue.filter((item) => item.inboxCount !== undefined).length ?? 0
+      );
+    },
     phaseOf(terminalId) {
       return sessions.get(terminalId)?.phase ?? "unknown";
     },
@@ -1044,6 +1123,10 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
         cancel();
       }
       timers.clear();
+      for (const orphan of orphans.values()) {
+        orphan.cancelExpiry();
+      }
+      orphans.clear();
     },
   };
 }

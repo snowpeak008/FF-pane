@@ -23,6 +23,7 @@
 import { randomBytes } from "node:crypto";
 import {
   cleanSandboxDomains,
+  cleanSandboxOutsideCommands,
   type EpochMillis,
   type ProjectId,
   type ProjectRegistryEntry,
@@ -80,6 +81,11 @@ export interface ProjectRegistry {
   setSandboxNetworkDomains(
     id: ProjectId,
     domains: readonly string[],
+  ): Promise<ProjectRegistryEntry>;
+  /** 整份替换沙盒外能跑的程序，空数组即没有。不合法的丢掉（界面在调用前已经报错拦下）。 */
+  setSandboxOutsideCommands(
+    id: ProjectId,
+    commands: readonly string[],
   ): Promise<ProjectRegistryEntry>;
 }
 
@@ -209,6 +215,26 @@ export function createProjectRegistry(
       const { sandboxNetworkDomains: _old, ...rest } = current;
       const next: ProjectRegistryEntry =
         cleaned.length > 0 ? { ...rest, sandboxNetworkDomains: cleaned } : rest;
+      await saveProjects(
+        projectsFile,
+        projects.map((project) => (project.id === id ? next : project)),
+      );
+      return next;
+    },
+
+    async setSandboxOutsideCommands(
+      id: ProjectId,
+      commands: readonly string[],
+    ): Promise<ProjectRegistryEntry> {
+      const projects = await loadProjects(projectsFile);
+      const current = projects.find((project) => project.id === id);
+      if (current === undefined) {
+        throw new ProjectNotFoundError(id);
+      }
+      const cleaned = cleanSandboxOutsideCommands(commands).commands;
+      const { sandboxOutsideCommands: _old, ...rest } = current;
+      const next: ProjectRegistryEntry =
+        cleaned.length > 0 ? { ...rest, sandboxOutsideCommands: cleaned } : rest;
       await saveProjects(
         projectsFile,
         projects.map((project) => (project.id === id ? next : project)),

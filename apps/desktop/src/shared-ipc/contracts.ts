@@ -407,6 +407,8 @@ export interface SetWorkbenchPermissionRequest {
 export interface SetWorkbenchPermissionResponse {
   readonly ok: true;
   readonly permission: WorkbenchPermissionLevel;
+  /** 窗口当前的终端已经跑过一轮：界面「应用并重启」续接原对话，没跑过就开新的（续接会找不到对话）。 */
+  readonly hadTurn?: boolean;
 }
 
 /** workbench:set-role 响应。manual/held 的按钮走 workbench:deliver-pending。 */
@@ -1132,6 +1134,12 @@ export interface SetProjectOutsideWriteDirsRequest {
 export interface SetProjectSandboxNetworkDomainsRequest {
   readonly id: ProjectId;
   readonly domains: readonly string[];
+}
+
+/** projects:set-sandbox-outside-commands 请求：整份替换沙盒外能跑的程序，空数组即没有。 */
+export interface SetProjectSandboxOutsideCommandsRequest {
+  readonly id: ProjectId;
+  readonly commands: readonly string[];
 }
 
 /** projects:set-skills 请求（T11.9）：整份替换这个项目启用的技能（原名），空数组即都不用。 */
@@ -2221,6 +2229,11 @@ export interface IpcInvokeContracts {
     request: SetProjectSandboxNetworkDomainsRequest;
     response: ProjectRegistryEntry;
   };
+  /** 沙盒外能跑的程序（2026-12-12）。只有界面能改，存在 projects.json。有不合法的整份拒绝。 */
+  "projects:set-sandbox-outside-commands": {
+    request: SetProjectSandboxOutsideCommandsRequest;
+    response: ProjectRegistryEntry;
+  };
   /** T11.9：这个项目启用哪些技能。只有界面能改，存在 projects.json。下次开窗口生效。 */
   "projects:set-skills": { request: SetProjectSkillsRequest; response: ProjectRegistryEntry };
   /** T11.9 技能库。 */
@@ -2666,6 +2679,7 @@ export const INVOKE_CHANNELS = [
   "diagnostics:check-pty",
   "dialog:pick-directory",
   "projects:set-sandbox-network-domains",
+  "projects:set-sandbox-outside-commands",
   "projects:set-skills",
   "skills:list",
   "skills:import",

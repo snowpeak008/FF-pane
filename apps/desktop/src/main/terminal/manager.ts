@@ -151,7 +151,7 @@ export class PtyManager {
       env,
       cols,
       rows,
-      name: "xterm-256color",
+      name: TERMINAL_TERM,
     });
 
     const createdAt = this.now();
@@ -579,6 +579,8 @@ function toRecord(session: Session): TerminalRecord {
   };
 }
 
+export const TERMINAL_TERM = "xterm-256color";
+
 /** shell PTY 不继承控制通道变量，避免普通终端冒充窗口。CLI 直启走 overlay，不受影响。 */
 export function baseEnvForCreate(options: CreateTerminalOptions): NodeJS.ProcessEnv {
   const base: NodeJS.ProcessEnv = { ...process.env };
@@ -588,6 +590,12 @@ export function baseEnvForCreate(options: CreateTerminalOptions): NodeJS.Process
   if (shell) {
     delete base[FF_PANE_WB_PIPE_ENV];
     delete base[FF_PANE_WINDOW_TOKEN_ENV];
+  }
+  // Windows 上 node-pty 的 name 不会变成 TERM。从开始菜单启动的 FF-pane 没有 TERM、WT_SESSION，
+  // Claude Code 就把输入框的「❯」退回成「>」，空闲、草稿、权限框都认不出（2026-12-12 现场）。
+  // 我们的终端就是 xterm（xterm.js），如实告诉 CLI；用户自己设了就不动。
+  if (base["TERM"] === undefined || base["TERM"] === "") {
+    base["TERM"] = TERMINAL_TERM;
   }
   return base;
 }

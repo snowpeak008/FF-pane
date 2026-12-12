@@ -298,7 +298,7 @@
       "kindGrok": "Grok",
       "kindDeepseek": "DeepSeek",
       "kindCursor": "Cursor",
-      "kindGemini": "Gemini",
+      "kindGemini": "agy",
       "deepseekHint": "The window shows Claude's interface. The model is DeepSeek. Choose the DeepSeek route first, then fill in the API key and model.",
       "cursorHint": "Adds a few FF-pane hooks to the project's .cursor/hooks.json (your own entries are kept).",
       "profile": "Launch profile",
@@ -348,7 +348,7 @@
         "grok": "Grok",
         "deepseek": "DeepSeek",
         "cursor": "Cursor",
-        "gemini": "Gemini",
+        "gemini": "agy",
         "templateId": "Provider template",
         "baseUrl": "Base URL",
         "models": "Models",
@@ -368,7 +368,7 @@
         "edit-exec": "Edit + exec",
         "yolo": "YOLO"
       },
-      "windowsNote": "Claude, DeepSeek, Codex and Gemini windows never ask you to approve anything: what the level allows runs (every level can read the project and allowed folders and search the web), and anything else is refused with the reason shown to the AI. On Windows, Codex uses the OS sandbox and can only write to the project and allowed folders. Claude's \"edit + run commands\" level uses Claude's own sandbox (needs Claude Code 2.1.329 or later with the sandbox installed): commands run without prompts but can only write to the project and allowed folders and only reach allowed domains; the window won't open if those aren't met. Claude's YOLO is unrestricted apart from the in-app check on file-writing tools, so use it only when you're sure (for example, to run Unity).",
+      "windowsNote": "Claude, DeepSeek, Codex and agy windows never ask you to approve anything: what the level allows runs (every level can read the project and allowed folders and search the web), and anything else is refused with the reason shown to the AI. On Windows, Codex uses the OS sandbox and can only write to the project and allowed folders. Claude's \"edit + run commands\" level uses Claude's own sandbox (needs Claude Code 2.1.329 or later with the sandbox installed): commands run without prompts but can only write to the project and allowed folders and only reach allowed domains; the window won't open if those aren't met. Claude's YOLO is unrestricted apart from the in-app check on file-writing tools, so use it only when you're sure (for example, to run Unity).",
       "openedByUser": "Opened by you",
       "openedByWindow": "Opened by {{name}}",
       "badgeHint": "Click to change permission (restart required)",
@@ -519,7 +519,7 @@
       }
     },
     "deliver": {
-      "pending": "{{count}} waiting to be sent",
+      "pending": "{{count}} reminders waiting to be typed in",
       "send": "Send now",
       "cancel": "Cancel",
       "cancelHint": "Cancel only drops the unsent queue. It does not clear an unfinished permission prompt.",
@@ -565,7 +565,7 @@
         "grok": "Grok",
         "deepseek": "DeepSeek",
         "cursor": "Cursor",
-        "gemini": "Gemini"
+        "gemini": "agy"
       },
       "status": {
         "running": "Running",
@@ -707,6 +707,9 @@
       "sandboxDomainsLabel": "Domains the sandbox can reach",
       "sandboxDomainsPlaceholder": "One per line, e.g. unity3d.com or *.example.com",
       "sandboxDomainsHint": "Claude windows set to edit and run commands run their commands in a sandbox that can only reach these domains plus the defaults ({{defaults}}). Broad patterns such as * or *.com are not allowed. Reopen windows for changes to take effect.",
+      "outsideCommandsLabel": "Programs allowed outside the sandbox",
+      "outsideCommandsPlaceholder": "One program per line, e.g. C:\\Program Files\\MuseScore 4\\bin\\MuseScore4.exe",
+      "outsideCommandsHint": "Windows set to edit and run commands run them in a sandbox, which cannot use things installed under your account (such as Muse Sounds). AI can ask FF-pane to run the programs listed here outside the sandbox, as you (the AI supplies the arguments); everything else stays in the sandbox. Only list programs you are sure about: listing something like python lets the AI run any script outside the sandbox. Applies to newly opened windows.",
       "workbenchMissing": "Cannot read .workbench/ — details unavailable",
       "partial": "Some details failed to load: {{parts}}",
       "partSeparator": ", ",
@@ -874,7 +877,7 @@
         },
         "local-login": {
           "name": "Local CLI login",
-          "description": "Use the Claude Code / Codex / Grok / Cursor / Gemini (agy) account already logged in on this machine. Injects nothing."
+          "description": "Use the Claude Code / Codex / Grok / Cursor / agy account already logged in on this machine. Injects nothing."
         }
       },
       "option": {
@@ -993,12 +996,12 @@
         "routeGrok": "Grok",
         "routeDeepseek": "DeepSeek",
         "routeCursor": "Cursor",
-        "routeGemini": "Gemini (Antigravity)",
+        "routeGemini": "agy (Antigravity)",
         "deepseekNote": "API key is required. The window shows Claude's interface, and the model is the DeepSeek model you type.",
         "cursorNote": "Local login only (cursor-agent login). Cursor windows also open without this route, using Cursor's default model.",
         "modelHintDeepseek": "Type a model name, for example deepseek-flash or deepseek-v4-pro. Leave empty to omit it.",
         "modelHintCursor": "Leave empty for Cursor's default (Auto). Click Load probed models to see what this account can use.",
-        "geminiNote": "Local sign-in only for now (agy). Sign in inside agy first; you can open a Gemini window without ticking this route, and it will use agy's default model.",
+        "geminiNote": "Local sign-in only for now (agy). Sign in inside agy first; you can open an agy window without ticking this route, and it will use agy's default model.",
         "modelHintGemini": "Leave empty to use agy's default model. Click \"List models\" to see what this account can use; a failure usually means you are not signed in or the network is down.",
         "relayLaterOption": "Relay (coming next phase)",
         "modelPlaceholderDeepseek": "e.g. deepseek-flash",

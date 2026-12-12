@@ -7,6 +7,7 @@
  * - Claude：输入框是上下两条横线夹着的「❯ 」行；干活时上方有「… esc to interrupt」。
  *   信任目录、权限确认这类对话框的「❯ 1. Yes」「❯ No, exit」上面不是横线。
  *   开头横幅「Opus 5.5 with high effort · …」写着模型和强度。
+ *   环境里没有 TERM、WT_SESSION 时 Claude 把「❯」画成「>」（2.1.330 实测，2026-12-12），两种都认。
  * - Codex：输入行是「› 」开头，下面一行是「GPT-6.1-Sol high · 目录」或「? for shortcuts」；
  *   干活时上方有「Working (2s • esc to interrupt)」；选择器的行是「› 1. …」，底下有「enter select · esc back」；
  *   还没启动好时打字会出现「Waiting for startup」。/model 选完会打出「Model changed to gpt-6-astra xhigh …」。
@@ -46,6 +47,10 @@ const BUSY_MARKERS = [
 ];
 
 const RULE = /^\s*─{12,}\s*$/;
+/** Claude 输入框的提示符。 */
+const CLAUDE_PROMPT = /^[❯>](\s|$)/;
+/** 对话框里的选项行「❯ 1. Yes」，不是输入框。 */
+const CHOICE_LINE = /^[❯>›]\s*\d+\./;
 const EFFORT_WORD = "(none|minimal|low|medium|high|xhigh|extra high|max|ultra)";
 const CODEX_STATUS = new RegExp(`^\\s*([A-Za-z][\\w.\\-]*)\\s+${EFFORT_WORD}\\s+·`, "i");
 const CODEX_CHANGED = new RegExp(
@@ -76,7 +81,7 @@ function claudeReady(lines: readonly string[]): boolean {
   const start = Math.max(0, lines.length - PROMPT_TAIL_LINES);
   for (let index = lines.length - 1; index >= start; index -= 1) {
     const line = lines[index] ?? "";
-    if (!/^❯(\s|$)/.test(line) || /^❯\s*\d+\./.test(line)) {
+    if (!CLAUDE_PROMPT.test(line) || CHOICE_LINE.test(line)) {
       continue;
     }
     if (!RULE.test(lines[index - 1] ?? "")) {
@@ -184,10 +189,10 @@ export function inputHasText(screen: string, runtime: PromptRuntime): boolean | 
 function readInputBody(text: string, runtime: PromptRuntime): string | undefined {
   const lines = text.split("\n").map((line) => line.replace(/\s+$/, ""));
   const start = Math.max(0, lines.length - PROMPT_TAIL_LINES);
-  const marker = runtime === "codex" ? /^›(\s|$)/ : /^❯(\s|$)/;
+  const marker = runtime === "codex" ? /^›(\s|$)/ : CLAUDE_PROMPT;
   for (let index = lines.length - 1; index >= start; index -= 1) {
     const line = lines[index] ?? "";
-    if (!marker.test(line) || /^[❯›]\s*\d+\./.test(line)) {
+    if (!marker.test(line) || CHOICE_LINE.test(line)) {
       continue;
     }
     if (runtime === "claude-code" && !RULE.test(lines[index - 1] ?? "")) {

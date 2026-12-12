@@ -57,6 +57,8 @@ export interface WorkbenchControlServerOptions {
       readonly releasePermissions?: boolean;
       /** StopFailure 的错误类型（rate_limit、overloaded…）。 */
       readonly errorType?: string;
+      /** 额度多久后恢复（agy 的「Resets in 22h36m4s」）。 */
+      readonly resetsIn?: string;
     },
   ) => void;
   /**
@@ -263,6 +265,10 @@ export function createWorkbenchControlServer(
         const toolDigest = readToolDigest(body["toolDigest"]);
         const sessionId = readSessionId(body["sessionId"]);
         const releasePermissions = body["releasePermissions"] === true;
+        const resetsIn =
+          typeof body["resetsIn"] === "string" && /^(?:\d{1,4}[dhms]){1,4}$/.test(body["resetsIn"])
+            ? body["resetsIn"]
+            : undefined;
         const errorType =
           typeof body["errorType"] === "string" && /^[a-z_]{1,40}$/.test(body["errorType"])
             ? body["errorType"]
@@ -277,6 +283,7 @@ export function createWorkbenchControlServer(
             releasePermissions ||
             errorType !== undefined
               ? {
+                  ...(resetsIn !== undefined && errorType !== undefined ? { resetsIn } : {}),
                   ...(hookEvent !== undefined ? { hookEvent } : {}),
                   ...(toolUseId !== undefined ? { toolUseId } : {}),
                   ...(toolDigest !== undefined ? { toolDigest } : {}),

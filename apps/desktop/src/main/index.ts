@@ -419,7 +419,8 @@ async function bootstrap(): Promise<void> {
             layer.codexClaimer,
             layer.tokenRegistry,
           );
-          layer.idleQueue.drop(terminalId);
+          // 本软件结束的（重启、续接）：排着的提醒等同一窗口的新终端接上再转过去。
+          layer.idleQueue.drop(terminalId, { keepForRelaunch: exit.killed });
           const windowId = metadata?.["windowId"];
           if (typeof windowId === "string" && windowId.trim() !== "") {
             let outputTail: string | undefined;

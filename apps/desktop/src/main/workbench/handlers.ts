@@ -7,9 +7,12 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { killProcessTree } from "@ff-pane/adapters";
 import {
   composeLaunchRolePrompt,
   createWindowTokenRegistry,
+  FF_PANE_WB_PIPE_ENV,
+  FF_PANE_WINDOW_TOKEN_ENV,
   type WindowTokenRegistry,
 } from "@ff-pane/core";
 import {
@@ -25,6 +28,7 @@ import {
   locatePath,
   type ProjectId,
   type Provider,
+  sandboxOutsideCommandsNote,
   setActivePage,
   type WorkbenchRole,
   type WorkbenchWindow,
@@ -163,6 +167,7 @@ import { manualsForRole, readManualDir, writeManualMount } from "./on-demand-man
 import { createOnlineHub } from "./online-hub";
 import { openChildWindow } from "./open-child";
 import { clampReadOutputBytes, renderTerminalText } from "./output-text";
+import { createOutsideRunner } from "./outside-run";
 import {
   assertOpenableMarkdown,
   listBriefFiles,
@@ -217,7 +222,7 @@ import {
   buildSupervisorUnhandledLine,
   createSupervisorHandleWatch,
 } from "./supervisor-handle-watch";
-import { ledgerListForManager } from "./task-tools";
+import { ledgerListForManager, returnTasksOfClosedWindow } from "./task-tools";
 import { createTeamDigest, digestRelativePath } from "./team-digest";
 import {
   appendThreadRecord,
@@ -482,7 +487,9 @@ export async function createWorkbenchCliLayer(
         ? "queued-blocked"
         : mode === "draft"
           ? "queued-draft"
-          : "queued-busy";
+          : mode === "auto"
+            ? "queued-next"
+            : "queued-busy";
   const deliverLine = (
     windowId: string,
     text: string,
@@ -933,8 +940,13 @@ export async function createWorkbenchCliLayer(
       permissionTimers.delete(windowId);
     }
   };
+  /**
+   * 这一轮已经提醒过「在等批准」的窗口。同一轮只提醒一次，一轮结束（Stop）或又开始一轮才清
+   * （2026-12-12 现场：每次弹确认 90 秒后都发一遍同样的话，管理者和用户被刷屏）。
+   */
+  const permissionNoticed = new Set<string>();
   const notePermissionWait = (windowId: string): void => {
-    if (permissionTimers.has(windowId)) {
+    if (permissionTimers.has(windowId) || permissionNoticed.has(windowId)) {
       return;
     }
     permissionTimers.set(
@@ -943,6 +955,7 @@ export async function createWorkbenchCliLayer(
         permissionTimers.delete(windowId);
         const terminalId = findLiveTerminalId(windowId);
         if (terminalId !== undefined && idleQueue.phaseOf(terminalId) === "blocked") {
+          permissionNoticed.add(windowId);
           void notifyOverseer(
             windowId,
             "在等用户批准，已经等了一分半钟。请用户到那个窗口处理，或考虑用 ffpane_set_permission 调整权限。",
@@ -962,6 +975,7 @@ export async function createWorkbenchCliLayer(
     exit: { readonly exitCode: number; readonly killed: boolean; readonly outputTail?: string },
   ): void => {
     clearPermissionTimer(windowId);
+    permissionNoticed.delete(windowId);
     // 窗口退出后续接用布局里记的编号（界面收到过认领）；再启动时钩子会重新报。
     claudeSessionOf.delete(windowId);
     apiErrors.forget(windowId);
@@ -1115,6 +1129,19 @@ export async function createWorkbenchCliLayer(
         ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
       });
     },
+    onHandOver: (fromTerminalId, toTerminalId) => {
+      // 重启前排着的提醒转到新终端：发信方跟着转，送到或失败照样告诉他们。
+      const pending = pendingSenders.get(fromTerminalId);
+      pendingSenders.delete(fromTerminalId);
+      inflightSenders.delete(fromTerminalId);
+      if (pending !== undefined) {
+        const merged = pendingSenders.get(toTerminalId) ?? new Set<string>();
+        for (const sender of pending) {
+          merged.add(sender);
+        }
+        pendingSenders.set(toTerminalId, merged);
+      }
+    },
     onPending: (notice) => {
       if (notice.windowId === undefined) {
         return;
@@ -1138,6 +1165,8 @@ export async function createWorkbenchCliLayer(
         | { readonly ok: true; readonly result?: unknown }
         | { readonly ok: false; readonly error: string }
       > = () => ({ ok: false, error: "unsupported" });
+  /** 见 agyMidTurnUnseen。onTool 那里接上。 */
+  let requeueAgyMidTurn: (windowId: string) => void = () => undefined;
   const handleHookSignal = (
     windowId: string,
     signal: import("./idle-deliver").HookSignal,
@@ -1147,6 +1176,7 @@ export async function createWorkbenchCliLayer(
       readonly sessionId?: string;
       readonly releasePermissions?: boolean;
       readonly errorType?: string;
+      readonly resetsIn?: string;
     },
   ): void => {
     const terminalId = findLiveTerminalId(windowId);
@@ -1191,13 +1221,23 @@ export async function createWorkbenchCliLayer(
       notePermissionWait(windowId);
     } else if (signal === "stop" || signal === "user-prompt-submit") {
       clearPermissionTimer(windowId);
+      permissionNoticed.delete(windowId);
+    } else if (signal === "post-tool-use" || signal === "post-tool-use-failure") {
+      // 批准过了（工具跑完）、也没有别的在等批准：这次等批准的计时作废。
+      const live = findLiveTerminalId(windowId);
+      if (live === undefined || idleQueue.phaseOf(live) !== "blocked") {
+        clearPermissionTimer(windowId);
+      }
+    }
+    if (signal === "stop") {
+      requeueAgyMidTurn(windowId);
     }
     if (signal === "user-prompt-submit") {
       // 又开始干活了（被叫醒或用户接手）：不再算暂停，也不再自动接着做。
       apiErrors.turnStarted(windowId);
     }
     if (signal === "stop" && meta?.errorType !== undefined) {
-      apiErrors.note(windowId, meta.errorType);
+      apiErrors.note(windowId, meta.errorType, meta.resetsIn);
     } else if (signal === "stop") {
       // 同一轮的正常结束信号可能比出错信号先到（Codex 的 notify 立刻到，rollout 里的错误稍后读到）。
       // 等一下再判断：这期间出了错，就只报错误，不清记录，也不报「空闲没汇报」。
@@ -1838,11 +1878,13 @@ export async function createWorkbenchCliLayer(
       projectId,
       role,
       runtime,
+      permission,
     }: {
       readonly windowId: string;
       readonly projectId?: string;
       readonly role: import("@ff-pane/shared").WorkbenchRole;
       readonly runtime: "claude-code" | "codex" | "grok" | "cursor" | "agy";
+      readonly permission?: import("@ff-pane/shared").WorkbenchPermissionLevel;
     }) => {
       const roleText = await composeWindowRolePrompt(resourcesDir, overridesDir, role);
       let outputLanguage: string | undefined;
@@ -1871,12 +1913,14 @@ export async function createWorkbenchCliLayer(
           remoteNote = undefined;
         }
       }
-      const text =
-        remoteNote === undefined
-          ? baseText
-          : `${baseText.trimEnd()}
-
-${remoteNote}`;
+      // 可改可跑档：用户登记了沙盒外能跑的程序，告诉它有哪些、怎么用（§7A）。
+      let outsideNote: string | undefined;
+      if (projectId !== undefined && permission === "edit-exec") {
+        outsideNote = sandboxOutsideCommandsNote((await outsideProgramsOf(projectId)).programs);
+      }
+      const text = [baseText.trimEnd(), remoteNote, outsideNote]
+        .filter((part): part is string => part !== undefined && part.trim() !== "")
+        .join("\n\n");
       if (runtime === "claude-code") {
         const filePath = writeClaudeRolePromptFile(windowId, text);
         rolePromptTemps.track(windowId, filePath);
@@ -2665,7 +2709,12 @@ ${remoteNote}`;
       if (!applied) {
         throw new Error("set-permission unknown-window");
       }
-      return { ok: true as const, permission: request.permission };
+      const terminalId = findLiveTerminalId(request.windowId);
+      return {
+        ok: true as const,
+        permission: request.permission,
+        hadTurn: terminalId !== undefined && idleQueue.hadTurn(terminalId),
+      };
     },
     "workbench:deliver-now": async (request) => {
       const terminalId = findLiveTerminalId(request.windowId);
@@ -3110,8 +3159,64 @@ ${remoteNote}`;
     return project.rootPath;
   };
 
+  /** 项目卡片登记的沙盒外程序和项目外可写目录（§7A）。 */
+  const outsideProgramsOf = async (
+    projectId: string,
+  ): Promise<{ readonly programs: readonly string[]; readonly writeDirs: readonly string[] }> => {
+    try {
+      const entry = (await projects.listProjects()).find((item) => item.id === projectId);
+      return {
+        programs: entry?.sandboxOutsideCommands ?? [],
+        writeDirs: entry?.outsideWriteDirs ?? [],
+      };
+    } catch {
+      return { programs: [], writeDirs: [] };
+    }
+  };
+  /** 用户以项目卡片登记的沙盒外程序替窗口跑（§7A）。 */
+  const outsideRunner = createOutsideRunner({
+    now: () => Date.now(),
+    env: () => {
+      const env = { ...process.env };
+      delete env[FF_PANE_WB_PIPE_ENV];
+      delete env[FF_PANE_WINDOW_TOKEN_ENV];
+      return env;
+    },
+    killTree: (pid) => {
+      void killProcessTree(pid).catch(() => undefined);
+    },
+  });
+
   /** 干活中途已经插过的最新一条（按窗口），同一批不重复说（T11.7）。只放内存。 */
   const midTurnAnnounced = new Map<string, string>();
+  /**
+   * agy 窗口：中途插进去、标了已读的消息，插之前的已读位置。agy 的 PostInvocation 在最后一句回答之后也会来，
+   * 这时插的消息模型不会再看（2026-12-12 现场）。之后又来一次 PostInvocation 说明模型又调用了一次、看到了，删掉；
+   * 到 Stop 还在就把已读位置退回去，按平常的新消息提醒再送一次。
+   */
+  const agyMidTurnUnseen = new Map<string, string | undefined>();
+  const windowKindOf = (windowId: string): unknown => {
+    const terminalId = findLiveTerminalId(windowId);
+    return terminalId === undefined
+      ? undefined
+      : options.manager.get(terminalId)?.metadata?.["kind"];
+  };
+  requeueAgyMidTurn = (windowId) => {
+    if (!agyMidTurnUnseen.has(windowId)) {
+      return;
+    }
+    const before = agyMidTurnUnseen.get(windowId);
+    agyMidTurnUnseen.delete(windowId);
+    void (async () => {
+      await cursors.set(windowId, before ?? "");
+      const terminalId = findLiveTerminalId(windowId);
+      if (terminalId !== undefined) {
+        idleQueue.enqueueInbox(terminalId, (count) => buildCoalescedReminder(count));
+      }
+    })().catch((error: unknown) => {
+      console.error("[workbench] agy mid-turn requeue failed", error);
+    });
+  };
 
   onTool = async (context) => {
     if (context.type === "inbox-digest") {
@@ -3123,11 +3228,19 @@ ${remoteNote}`;
       return { ok: true, result: { text } };
     }
     if (context.type === "inbox-midturn") {
+      const agy = windowKindOf(context.windowId) === "gemini";
+      if (agy) {
+        agyMidTurnUnseen.delete(context.windowId);
+      }
+      const before = agy ? await cursors.get(context.windowId) : undefined;
       const taken = await takeMidTurnInbox(
         context.windowId,
         toolDeps(),
         midTurnAnnounced.get(context.windowId),
       );
+      if (agy && taken.text !== "" && (await cursors.get(context.windowId)) !== before) {
+        agyMidTurnUnseen.set(context.windowId, before);
+      }
       if (taken.announceId !== undefined) {
         midTurnAnnounced.set(context.windowId, taken.announceId);
       }
@@ -3200,6 +3313,8 @@ ${remoteNote}`;
   };
 
   const toolDeps = (): WorkbenchToolDeps => ({
+    outsidePrograms: outsideProgramsOf,
+    outsideRunner,
     nudge: (windowId) => {
       const parentId = authRegistry.get(windowId)?.parentWindowId;
       if (parentId !== undefined) {
@@ -3303,6 +3418,7 @@ ${remoteNote}`;
     now: () => Date.now(),
     snapshot: () => authRegistry.snapshot(),
     isManagerGranted: (windowId) => authRegistry.isManagerGranted(windowId),
+    isWindowRunning: (windowId) => findLiveTerminalId(windowId) !== undefined,
     // 外链第三期：管理者派给外链时，提醒它用户有没有打开「允许领任务」。
     linkTasksAllowed: (linkId) => readLinkTasksAllowed(resolveGlobalRoot(), linkId),
     ...(options.remote !== undefined ? { remote: options.remote } : {}),
@@ -3552,7 +3668,9 @@ ${remoteNote}`;
       revokeToken: (windowId) => {
         tokenRegistry.revoke(windowId);
       },
+      returnTasks: (input) => returnTasksOfClosedWindow({ ...input, now: () => Date.now() }),
       releaseRuntime: (windowId) => {
+        outsideRunner.killWindow(windowId);
         modelEffort.drop(windowId);
         policyRestartPending.delete(windowId);
         void mcpRegistry.release(windowId);
@@ -3644,6 +3762,7 @@ ${remoteNote}`;
           ? { lastOutputAt: record.lastOutputAt, contained: record.contained }
           : {}),
         pendingReminders: idleQueue.pendingCount(terminalId),
+        pendingInboxReminders: idleQueue.pendingInboxCount(terminalId),
         online: onlineHub.isOnline(windowId),
         ...(memory !== undefined ? { memory } : {}),
       };
@@ -3941,6 +4060,7 @@ ${remoteNote}`;
       await control.close();
       await mcpHttp?.close();
       idleQueue.dispose();
+      outsideRunner.dispose();
       codexClaimer.dispose();
       tokenRegistry.clear();
       authRegistry.clear();

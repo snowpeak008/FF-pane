@@ -303,7 +303,8 @@ export async function readBriefFile(
     return {
       ok: true,
       relativePath: `.ffpane/briefs/${name}`,
-      content: cut.text,
+      // 说明文件开头带 BOM（给 Windows PowerShell 认 UTF-8 用），显示时去掉。
+      content: cut.text.replace(/^\uFEFF/, ""),
       truncated: cut.truncated,
     };
   } catch {

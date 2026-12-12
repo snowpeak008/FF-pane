@@ -46,6 +46,59 @@ export interface TaskToolDeps {
   ) => Promise<{ readonly id: string; readonly title: string; readonly role: string } | undefined>;
   /** 外链有没有打开「领任务和回报」开关（设置 → 外链）。没接上时当作不知道，不提示。 */
   readonly linkTasksAllowed?: (linkId: string) => Promise<boolean>;
+  /** 窗口的终端还在跑。改派执行中的任务时用：原负责窗口还在跑就不改派。没接上时当作没在跑。 */
+  readonly isWindowRunning?: (windowId: string) => boolean;
+}
+
+/**
+ * 改派（2026-12-12 现场：原负责窗口关了，任务一直挂在它名下，派不出去）。
+ * - 卡住（blocked）的：随时能改派；
+ * - 执行中（doing）的：原负责窗口不在跑了才能改派，免得两个窗口做同一件事。
+ * 返回 undefined 表示不是改派的情况（照常走 待做/返工 → 执行中）。
+ */
+export function reassignTask(
+  task: LedgerTask,
+  target: TaskParty,
+  by: string,
+  now: number,
+  isWindowRunning: ((windowId: string) => boolean) | undefined,
+):
+  | { readonly ok: true; readonly task: LedgerTask }
+  | { readonly ok: false; readonly error: string }
+  | undefined {
+  if (task.status !== "doing" && task.status !== "blocked") {
+    return undefined;
+  }
+  const previous = task.assignee;
+  if (
+    task.status === "doing" &&
+    previous !== undefined &&
+    previous.windowId !== target.windowId &&
+    previous.role !== LINK_ROLE &&
+    isWindowRunning?.(previous.windowId) === true
+  ) {
+    return {
+      ok: false,
+      error: `任务 ${task.id} 还在「${previous.title}」手里，它的窗口在运行。等它汇报，或先关掉它再改派。`,
+    };
+  }
+  const note =
+    previous === undefined
+      ? `派给「${target.title}」`
+      : previous.windowId === target.windowId
+        ? `重新派给「${target.title}」`
+        : `改派给「${target.title}」（原负责「${previous.title}」）`;
+  const event = { at: now, by, from: task.status, to: "doing" as const, note };
+  return {
+    ok: true,
+    task: {
+      ...task,
+      status: "doing",
+      assignee: target,
+      updatedAt: now,
+      events: [...task.events, event],
+    },
+  };
 }
 
 export interface TaskToolResult {
@@ -266,6 +319,7 @@ function assign(
   open: readonly LedgerTask[],
   now: number,
   target: TaskParty | undefined,
+  isWindowRunning: ((windowId: string) => boolean) | undefined,
 ): Outcome {
   const task = pick(open, need(text(args["taskId"], 40), "taskId"));
   if (target === undefined) {
@@ -279,7 +333,12 @@ function assign(
     throw new TaskError(`要等「${prior.title}」（${prior.id}）做完才能派这一条。`);
   }
   const brief = text(args["brief"], 300);
-  const moved = step(task, "doing", caller.title, `派给「${target.title}」`, now);
+  const reassigned = reassignTask(task, target, caller.title, now, isWindowRunning);
+  if (reassigned !== undefined && !reassigned.ok) {
+    throw new TaskError(reassigned.error);
+  }
+  const moved =
+    reassigned?.task ?? step(task, "doing", caller.title, `派给「${target.title}」`, now);
   const next = { ...moved, assignee: target, ...(brief !== undefined ? { brief } : {}) };
   return {
     tasks: replace(open, next),
@@ -456,7 +515,7 @@ async function change(
         assign: () =>
           linkId !== undefined
             ? assignToLink(caller, args, open, now, linkId)
-            : assign(caller, args, open, now, target),
+            : assign(caller, args, open, now, target, deps.isWindowRunning),
         verdict: () => verdict(caller, args, open, now),
         close: () => close(caller, args, open, now),
         cancel: () => cancel(caller, args, open, now),
@@ -520,6 +579,44 @@ export interface AutoBookResult {
  * 开窗成功后把任务标成执行中、记下负责窗口和说明路径。
  * 记不了账不影响开窗：失败只返回一句说明，由调用方附在结果里。
  */
+/**
+ * 窗口被关掉、任务没做完：执行中、卡住的退回待做，记一笔（docs/任务账本计划.md §9，2026-12-12 补上）。
+ * 管理者之后照常派给新窗口。
+ */
+export async function returnTasksOfClosedWindow(input: {
+  readonly projectRoot: string;
+  readonly windowId: string;
+  readonly windowTitle: string;
+  readonly byTitle: string;
+  readonly now: () => number;
+}): Promise<void> {
+  await updateLedger(
+    input.projectRoot,
+    (open) => ({
+      tasks: withRollup(
+        open.map((task) => {
+          if (
+            task.assignee?.windowId !== input.windowId ||
+            (task.status !== "doing" && task.status !== "blocked")
+          ) {
+            return task;
+          }
+          const moved = applyTransition(
+            task,
+            "todo",
+            input.byTitle,
+            `负责窗口「${input.windowTitle}」关了，退回待做`,
+            input.now(),
+          );
+          return moved.ok ? moved.task : task;
+        }),
+        input.now(),
+      ),
+    }),
+    () => input.now(),
+  );
+}
+
 export async function bookAssignment(input: {
   readonly projectRoot: string;
   readonly taskId: string;
@@ -527,6 +624,7 @@ export async function bookAssignment(input: {
   readonly briefPath?: string;
   readonly byTitle: string;
   readonly now: () => number;
+  readonly isWindowRunning?: (windowId: string) => boolean;
 }): Promise<AutoBookResult> {
   let note: string | undefined;
   try {
@@ -538,17 +636,26 @@ export async function bookAssignment(input: {
           note = `账本里没有任务 ${input.taskId}，这次开窗没有记账。`;
           return { tasks: [...open] };
         }
-        if (task.status !== "todo" && task.status !== "rework") {
+        const reassigned = reassignTask(
+          task,
+          input.assignee,
+          input.byTitle,
+          input.now(),
+          input.isWindowRunning,
+        );
+        if (reassigned === undefined && task.status !== "todo" && task.status !== "rework") {
           note = `任务 ${task.id} 现在是 ${task.status}，没有改成执行中。`;
           return { tasks: [...open] };
         }
-        const moved = applyTransition(
-          task,
-          "doing",
-          input.byTitle,
-          `派给「${input.assignee.title}」`,
-          input.now(),
-        );
+        const moved =
+          reassigned ??
+          applyTransition(
+            task,
+            "doing",
+            input.byTitle,
+            `派给「${input.assignee.title}」`,
+            input.now(),
+          );
         if (!moved.ok) {
           note = moved.error;
           return { tasks: [...open] };

@@ -42,6 +42,7 @@ export const WORKBENCH_MCP_TOOL_NAMES = [
   "ffpane_resolve_review",
   "ffpane_remote_view",
   "ffpane_remote",
+  "ffpane_run_outside",
 ] as const;
 
 export type WorkbenchMcpToolName = (typeof WORKBENCH_MCP_TOOL_NAMES)[number];
@@ -328,9 +329,9 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       properties: {
         cli: {
           type: "string",
-          enum: ["claude", "codex", "grok", "deepseek", "cursor", "gemini"],
+          enum: ["claude", "codex", "grok", "deepseek", "cursor", "agy"],
           description:
-            "子窗口使用的 CLI。deepseek 启动本机 Claude，模型是 DeepSeek。cursor 启动本机 Cursor CLI（用户的 Cursor 账号）。gemini 启动本机 Antigravity CLI（agy，用户的 Google 账号登录），写 agy 也行。",
+            "子窗口使用的 CLI。deepseek 启动本机 Claude，模型是 DeepSeek。cursor 启动本机 Cursor CLI（用户的 Cursor 账号）。agy 启动本机 Antigravity CLI（用户的 Google 账号登录，跑 Gemini 等模型；旧的 Gemini CLI 已停用，不要再写成 gemini）。agy 窗口只能用 FF-pane 自己的 ffpane_* 工具（用户在设置里添加过 agy 插件才有）；配在 agy 里的其他 MCP 服务器（比如 Tripo）它的 AI 用不了，要用别的 MCP 的活派给 claude、codex 或 deepseek。",
         },
         profileId: {
           type: "string",
@@ -494,6 +495,26 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
       },
       required: ["windowId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ffpane_run_outside",
+    description:
+      "以用户本人的账户在沙盒外跑一个用户登记过的程序（项目卡片「沙盒外能跑的程序」）。只给可改可跑、全放开档。只在沙盒里做不成时用（比如要用用户账户下装的音源）。不经 shell：command 写登记的那一项原样，参数放 args；cwd 必须在项目或项目外可写目录里，缺省项目根。最多等 waitSeconds（缺省也是上限 600 秒）；还没跑完返回 status running 和 jobId，之后只带 jobId 调用接着等。返回退出码和输出的最后一段。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "登记的程序，原样写。" },
+        args: {
+          type: "array",
+          items: { type: "string" },
+          description: "参数，一项一个，不用加引号。",
+        },
+        cwd: { type: "string", description: "工作目录（绝对路径，或相对项目根）。缺省项目根。" },
+        jobId: { type: "string", description: "接着等一个还在跑的任务。带了它就不用 command。" },
+        waitSeconds: { type: "number", description: "这次最多等多少秒，缺省 600，最大 600。" },
+      },
       additionalProperties: false,
     },
   },

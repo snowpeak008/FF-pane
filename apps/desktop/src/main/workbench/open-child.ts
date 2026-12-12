@@ -198,7 +198,7 @@ export async function openChildWindow(
   ) {
     return {
       ok: false,
-      error: "cli 只能是 claude、codex、grok、deepseek、cursor 或 gemini（agy）。",
+      error: "cli 只能是 claude、codex、grok、deepseek、cursor 或 agy。",
     };
   }
   const described = await deps.describeCaller(callerId);

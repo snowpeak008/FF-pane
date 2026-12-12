@@ -5,6 +5,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { isAbsolute, relative, resolve } from "node:path";
 import {
   authorize,
   canSetRole,
@@ -55,6 +56,7 @@ import { clampWaitSeconds, type WaitOutcome } from "./online-hub";
 import type { OpenChildArgs, OpenChildSuccess } from "./open-child";
 import { openChildWindow } from "./open-child";
 import { clampReadOutputBytes, clampReadScreenLines, stripTerminalControls } from "./output-text";
+import { matchRegisteredProgram } from "./outside-run";
 import {
   formatLedgerEntry,
   ledgerHeader,
@@ -174,11 +176,23 @@ const MODEL_SOURCE_TEXT: Readonly<Record<WindowModelInfo["source"], string>> = {
   unknown: "不知道",
 };
 
+function pendingDeliveriesText(state: WindowRuntimeState): string {
+  const inbox = Math.min(state.pendingInboxReminders ?? 0, state.pendingReminders);
+  const platform = state.pendingReminders - inbox;
+  const parts = [
+    ...(inbox > 0 ? [`${inbox} 条新消息提醒`] : []),
+    ...(platform > 0 ? [`${platform} 条平台提醒（投递失败、继续、状态这类）`] : []),
+  ];
+  return `${parts.join("、")}排队等送进它的终端。这不是未读消息，未读用 ffpane_read_inbox 看。`;
+}
+
 /** 平台看到的窗口状态（来自 hook 和终端输出时间），不靠读终端文字猜。 */
 export interface WindowRuntimeState {
   readonly phase: "idle" | "busy" | "blocked" | "unknown";
   readonly lastOutputAt?: number;
   readonly pendingReminders: number;
+  /** pendingReminders 里有几条是新消息提醒，其余是平台提醒。 */
+  readonly pendingInboxReminders?: number;
   /** 进程树已圈禁，关闭时后台进程会一起结束。 */
   readonly contained?: boolean;
   /** 正在在线监管（循环调用 ffpane_wait_events）。 */
@@ -207,6 +221,7 @@ export type RemindDelivery =
   | "delivered"
   | "not-submitted"
   | "queued-busy"
+  | "queued-next"
   | "queued-manual"
   | "queued-blocked"
   | "queued-draft"
@@ -221,6 +236,7 @@ const REMIND_DELIVERY_TEXT: Readonly<Record<RemindDelivery, string>> = {
   "not-submitted":
     "提醒打进了对方输入框，但没有提交（补按一次回车也没开始干活）。消息还在它的收件箱里；可以稍后再发，或请用户在那个窗口按回车。",
   "queued-busy": "对方正忙，提醒排队，空闲后自动送达。",
+  "queued-next": "对方空闲，前面还有提醒在送，这条接着自动送达。",
   "queued-manual": "对方状态未知，提醒等用户在该窗口点立即发送。",
   "queued-blocked": "对方在等用户批准，批准后才送达提醒。",
   "queued-draft": "用户在对方的输入框里打过字，提醒等用户发完（或确认框是空的）再自动送达。",
@@ -239,7 +255,16 @@ export interface WorkbenchToolDeps {
   readonly now: () => number;
   readonly snapshot: () => Readonly<Record<string, WorkbenchAuthNode>>;
   readonly isManagerGranted: (windowId: string) => boolean;
+  /** 窗口的终端还在跑（改派执行中的任务时看原负责窗口）。 */
+  readonly isWindowRunning?: (windowId: string) => boolean;
   readonly describe: (windowId: string) => Promise<ToolWindowView | undefined>;
+  /**
+   * 沙盒外能跑的程序（项目卡片登记的）和能当工作目录的项目外可写目录。没有时 ffpane_run_outside 回「没登记」。
+   */
+  readonly outsidePrograms?: (
+    projectId: string,
+  ) => Promise<{ readonly programs: readonly string[]; readonly writeDirs: readonly string[] }>;
+  readonly outsideRunner?: import("./outside-run").OutsideRunner;
   /** 外链有没有被允许领任务（ffpane_tasks 派给外链时用来提醒）。 */
   readonly linkTasksAllowed?: (linkId: string) => Promise<boolean>;
   /** 远程工作区（ffpane_remote / ffpane_remote_view）。没有时这两个工具回「远程没起来」。 */
@@ -528,6 +553,8 @@ export async function executeWorkbenchTool(
       return readInbox(caller, args, deps);
     case "ffpane_read_output":
       return readOutput(caller, args, tree, deps);
+    case "ffpane_run_outside":
+      return runOutside(caller, args, deps);
     case "ffpane_close_window":
       return closeWindow(caller, args, tree, deps);
     case "ffpane_open_panel":
@@ -639,7 +666,10 @@ async function listWindows(
                   quietSeconds: Math.max(0, Math.floor((deps.now() - state.lastOutputAt) / 1000)),
                 }
               : {}),
-            ...(state.pendingReminders > 0 ? { pendingReminders: state.pendingReminders } : {}),
+            // 排着等送进它终端的提醒，不是未读消息（2026-12-12 现场：数字和 read_inbox 对不上）。
+            ...(state.pendingReminders > 0
+              ? { pendingDeliveries: pendingDeliveriesText(state) }
+              : {}),
             ...(state.online === true ? { online: true } : {}),
             ...(state.memory !== undefined
               ? {
@@ -765,7 +795,7 @@ async function openWindow(
   args: Readonly<Record<string, unknown>>,
   deps: WorkbenchToolDeps,
 ): Promise<ToolTextResult> {
-  // agy 是 Gemini 窗口跑的程序名，管理者常直接写它，当作 gemini 的别名收下。
+  // 管理者看到的名字是 agy（2026-12-12 起）；内部和布局里仍记 gemini。旧的管理者手里的说明写 gemini，照收。
   const cli = args["cli"] === "agy" ? "gemini" : args["cli"];
   const role = args["role"];
   const permission = args["permission"];
@@ -778,7 +808,7 @@ async function openWindow(
     cli !== "cursor" &&
     cli !== "gemini"
   ) {
-    return fail("cli 只能是 claude、codex、grok、deepseek、cursor 或 gemini（agy）。");
+    return fail("cli 只能是 claude、codex、grok、deepseek、cursor 或 agy。");
   }
   if (!isWorkbenchRole(role) || typeof permission !== "string" || typeof title !== "string") {
     return fail("ffpane_open_window 需要 cli、role、permission 和 title。");
@@ -834,6 +864,7 @@ async function openWindow(
         ...(typeof args["briefPath"] === "string" ? { briefPath: args["briefPath"] } : {}),
         byTitle: opener.title,
         now: deps.now,
+        ...(deps.isWindowRunning !== undefined ? { isWindowRunning: deps.isWindowRunning } : {}),
       });
     }
   }
@@ -1813,6 +1844,85 @@ export async function takeMidTurnInbox(
 ${digest}`,
         announceId: plan.announceId,
       };
+}
+
+/** ffpane_run_outside：以用户账户跑登记过的程序（docs/音乐音效现场问题修复计划.md §7A）。 */
+async function runOutside(
+  caller: ToolWindowView,
+  args: Readonly<Record<string, unknown>>,
+  deps: WorkbenchToolDeps,
+): Promise<ToolTextResult> {
+  if (caller.permission !== "edit-exec" && caller.permission !== "yolo") {
+    return fail("这一档不能跑命令，ffpane_run_outside 也不能用。");
+  }
+  const runner = deps.outsideRunner;
+  if (runner === undefined || deps.outsidePrograms === undefined) {
+    return fail("这里没有沙盒外命令功能。");
+  }
+  const requestedWait = args["waitSeconds"];
+  const waitMs =
+    typeof requestedWait === "number" && Number.isFinite(requestedWait)
+      ? Math.max(0, Math.min(600, Math.floor(requestedWait))) * 1000
+      : 600_000;
+  const finish = async (jobId: string): Promise<ToolTextResult> => {
+    const result = await runner.wait(caller.id, jobId, waitMs);
+    if (result === undefined) {
+      return fail(`找不到任务 ${jobId}（不是这个窗口的，或已经过了一小时被清掉）。`);
+    }
+    return ok({
+      ...result,
+      ...(result.status === "running"
+        ? { note: "还在跑。之后只带 jobId 再调用 ffpane_run_outside 接着等。" }
+        : {}),
+    });
+  };
+  const jobId = args["jobId"];
+  if (typeof jobId === "string" && jobId.trim() !== "") {
+    return finish(jobId.trim());
+  }
+  const command = args["command"];
+  if (typeof command !== "string" || command.trim() === "") {
+    return fail("要写 command（登记的程序）或 jobId。");
+  }
+  const rawArgs = args["args"] ?? [];
+  if (!Array.isArray(rawArgs) || rawArgs.some((item) => typeof item !== "string")) {
+    return fail("args 要是字符串数组。");
+  }
+  const { programs, writeDirs } = await deps.outsidePrograms(caller.projectId);
+  if (programs.length === 0) {
+    return fail(
+      "这个项目没有登记沙盒外能跑的程序。确实需要的话，做完其余再用 ffpane_report 说明，请用户在项目卡片里登记。",
+    );
+  }
+  const program = matchRegisteredProgram(programs, command);
+  if (program === undefined) {
+    return fail(
+      `${command} 没有登记，不能在沙盒外跑。登记了的：${programs.join("、")}。需要别的请用 ffpane_report 说明，由用户决定。`,
+    );
+  }
+  const cwdArg = args["cwd"];
+  const cwd =
+    typeof cwdArg === "string" && cwdArg.trim() !== ""
+      ? resolve(caller.projectRoot, cwdArg.trim())
+      : resolve(caller.projectRoot);
+  const roots = [caller.projectRoot, ...writeDirs].map((dir) => resolve(dir));
+  const inside = roots.some((root) => {
+    const rel = relative(root, cwd);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  });
+  if (!inside) {
+    return fail("cwd 要在项目或项目外可写目录里。");
+  }
+  const started = runner.start({
+    windowId: caller.id,
+    program,
+    args: rawArgs as string[],
+    cwd,
+  });
+  if (!started.ok) {
+    return fail(started.error);
+  }
+  return finish(started.jobId);
 }
 
 async function readOutput(

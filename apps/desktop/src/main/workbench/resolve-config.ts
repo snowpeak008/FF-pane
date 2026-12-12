@@ -120,7 +120,7 @@ export async function resolveProjectLaunchRoute(
           : input.kind === "cursor"
             ? "Cursor"
             : input.kind === "gemini"
-              ? "Gemini"
+              ? "agy"
               : "DeepSeek";
   if (spec === undefined) {
     return {

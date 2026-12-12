@@ -259,7 +259,11 @@ describe("launchCliWindow 角色与 hooks", () => {
       expect(joined).not.toContain("hooks.PermissionRequest");
       expect(joined).not.toContain("hooks.Stop");
       expect(joined).not.toContain("hooks.UserPromptSubmit");
-      expect(joined).not.toMatch(/cmd\.exe|powershell|\.cmd|\.bat/i);
+      // 开发者说明里有「用 PowerShell 读文件加 -Encoding UTF8」这句提醒，是给模型看的文字，不算经 shell。
+      const withoutNotes = (codex?.args ?? [])
+        .filter((arg) => !arg.startsWith("developer_instructions="))
+        .join("\n");
+      expect(withoutNotes).not.toMatch(/cmd\.exe|powershell|\.cmd|\.bat/i);
       expect(joined).not.toContain(codexToken);
       // 内联 hook 的命令串带 `& ` 前缀（PowerShell 不认裸引号路径），且不含令牌
       const hookConfig = codex?.args.find((arg) => arg.startsWith("hooks.PostToolUse=")) ?? "";

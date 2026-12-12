@@ -70,6 +70,8 @@ export function ProjectCard({
   const [outsideDirs, setOutsideDirs] = useState("");
   /** Claude 沙盒里命令能多连的域名（T11.20），一行一个。 */
   const [sandboxDomains, setSandboxDomains] = useState("");
+  /** 沙盒外能跑的程序（2026-12-12），一行一个。 */
+  const [outsideCommands, setOutsideCommands] = useState("");
   /** 技能库（T11.9）和这个项目勾上的技能（原名）。 */
   const [library, setLibrary] = useState<readonly SkillView[]>([]);
   const [skillsOn, setSkillsOn] = useState<readonly string[]>([]);
@@ -91,6 +93,7 @@ export function ProjectCard({
     setBindOpen(true);
     setOutsideDirs((project.outsideWriteDirs ?? []).join("\n"));
     setSandboxDomains((project.sandboxNetworkDomains ?? []).join("\n"));
+    setOutsideCommands((project.sandboxOutsideCommands ?? []).join("\n"));
     setSkillsOn(project.skills ?? []);
     void (async () => {
       const [configsSettled, settingsSettled, projectsSettled, skillsSettled] = await Promise.all([
@@ -104,6 +107,7 @@ export function ProjectCard({
         const fresh = projectsSettled.data.find((item) => item.id === project.id);
         setOutsideDirs((fresh?.outsideWriteDirs ?? []).join("\n"));
         setSandboxDomains((fresh?.sandboxNetworkDomains ?? []).join("\n"));
+        setOutsideCommands((fresh?.sandboxOutsideCommands ?? []).join("\n"));
         setSkillsOn(fresh?.skills ?? []);
       }
       setLibrary(skillsSettled.status === "success" ? skillsSettled.data.skills : []);
@@ -138,8 +142,16 @@ export function ProjectCard({
       dirsSettled?.status === "success"
         ? await invokeQuery("projects:set-sandbox-network-domains", { id: project.id, domains })
         : undefined;
-    const skillsSettled =
+    const commands = outsideCommands
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    const commandsSettled =
       domainsSettled?.status === "success"
+        ? await invokeQuery("projects:set-sandbox-outside-commands", { id: project.id, commands })
+        : undefined;
+    const skillsSettled =
+      commandsSettled?.status === "success"
         ? await invokeQuery("projects:set-skills", { id: project.id, skills: skillsOn })
         : undefined;
     setSaving(false);
@@ -149,6 +161,10 @@ export function ProjectCard({
     }
     if (domainsSettled?.status === "error") {
       toast.error(domainsSettled.error.message);
+      return;
+    }
+    if (commandsSettled?.status === "error") {
+      toast.error(commandsSettled.error.message);
       return;
     }
     if (skillsSettled?.status === "error") {
@@ -289,6 +305,19 @@ ${t("projects.card.createdAt", {
                 {t("projects.card.sandboxDomainsHint", {
                   defaults: DEFAULT_SANDBOX_NETWORK_DOMAINS.join(", "),
                 })}
+              </span>
+            </label>
+            <label className="mt-4 flex flex-col gap-1 text-sm text-fg">
+              {t("projects.card.outsideCommandsLabel")}
+              <textarea
+                className="min-h-16 w-full rounded-sm border border-border bg-surface px-2 py-1.5 font-mono text-xs text-fg"
+                data-testid="project-outside-commands"
+                placeholder={t("projects.card.outsideCommandsPlaceholder")}
+                value={outsideCommands}
+                onChange={(event) => setOutsideCommands(event.target.value)}
+              />
+              <span className="text-xs text-fg-muted">
+                {t("projects.card.outsideCommandsHint")}
               </span>
             </label>
             <fieldset className="mt-4 flex flex-col gap-1" data-testid="project-skills">

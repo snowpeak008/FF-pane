@@ -298,7 +298,7 @@
       "kindGrok": "Grok",
       "kindDeepseek": "DeepSeek",
       "kindCursor": "Cursor",
-      "kindGemini": "Gemini",
+      "kindGemini": "agy",
       "deepseekHint": "窗口里是 Claude 的界面，模型是 DeepSeek。要先在配置里选 DeepSeek，填密钥和模型。",
       "cursorHint": "会在项目的 .cursor/hooks.json 里加几条本软件的钩子（不动你自己的条目）。",
       "profile": "启动配置",
@@ -348,7 +348,7 @@
         "grok": "Grok",
         "deepseek": "DeepSeek",
         "cursor": "Cursor",
-        "gemini": "Gemini",
+        "gemini": "agy",
         "templateId": "来源模板",
         "baseUrl": "地址",
         "models": "模型",
@@ -368,7 +368,7 @@
         "edit-exec": "可改+跑命令",
         "yolo": "YOLO"
       },
-      "windowsNote": "Claude、DeepSeek、Codex、Gemini 窗口都不弹权限确认：档里允许的直接做（都能读项目和允许的目录、都能上网查资料），不允许的直接拒绝并告诉 AI 原因。Windows 上：Codex 用系统沙盒，只能写项目和允许的目录。Claude 的「可改+跑命令」用 Claude 自带的沙盒（要 Claude Code 2.1.329 以上，并装好沙盒），命令不问，但只能写项目和允许的目录、只能连允许的域名；不满足时窗口开不了。Claude 的 YOLO 不受限，只有本软件拦改文件工具往项目外写，只在确定时用（比如跑 Unity）。",
+      "windowsNote": "Claude、DeepSeek、Codex、agy 窗口都不弹权限确认：档里允许的直接做（都能读项目和允许的目录、都能上网查资料），不允许的直接拒绝并告诉 AI 原因。Windows 上：Codex 用系统沙盒，只能写项目和允许的目录。Claude 的「可改+跑命令」用 Claude 自带的沙盒（要 Claude Code 2.1.329 以上，并装好沙盒），命令不问，但只能写项目和允许的目录、只能连允许的域名；不满足时窗口开不了。Claude 的 YOLO 不受限，只有本软件拦改文件工具往项目外写，只在确定时用（比如跑 Unity）。",
       "openedByUser": "由你开启",
       "openedByWindow": "由 {{name}} 开启",
       "badgeHint": "点击可修改权限（需重启生效）",
@@ -519,7 +519,7 @@
       }
     },
     "deliver": {
-      "pending": "有 {{count}} 条待投递",
+      "pending": "有 {{count}} 条提醒等着送进终端",
       "send": "立即发送",
       "cancel": "取消",
       "cancelHint": "取消只丢掉还没发出的队列，不会清掉未完成的权限确认。",
@@ -565,7 +565,7 @@
         "grok": "Grok",
         "deepseek": "DeepSeek",
         "cursor": "Cursor",
-        "gemini": "Gemini"
+        "gemini": "agy"
       },
       "status": {
         "running": "运行中",
@@ -707,6 +707,9 @@
       "sandboxDomainsLabel": "沙盒可联网的域名",
       "sandboxDomainsPlaceholder": "一行一个，例如 unity3d.com 或 *.example.com",
       "sandboxDomainsHint": "可改可跑命令的 Claude 窗口在沙盒里跑命令，只能连这些域名和默认的几个（{{defaults}}）。不能写 * 或 *.com 这类太宽的。改完要重开窗口才生效。",
+      "outsideCommandsLabel": "沙盒外能跑的程序",
+      "outsideCommandsPlaceholder": "一行一个程序，例如 C:\\Program Files\\MuseScore 4\\bin\\MuseScore4.exe",
+      "outsideCommandsHint": "可改可跑命令的窗口在沙盒里跑命令，用不了你账户下装的东西（比如 Muse Sounds）。登记在这里的程序，AI 可以请 FF-pane 以你的账户在沙盒外跑（参数由 AI 给），别的照旧在沙盒里。只登记确定要用的程序：登记 python 这类等于让 AI 在沙盒外跑任意脚本。改完新开的窗口生效。",
       "workbenchMissing": "数据目录 .workbench/ 读不到，卡片信息不可用",
       "partial": "部分信息读取失败：{{parts}}",
       "partSeparator": "、",
@@ -874,7 +877,7 @@
         },
         "local-login": {
           "name": "本机已登录",
-          "description": "使用本机 Claude Code / Codex / Grok / Cursor / Gemini（agy）已登录账号，不注入密钥或地址。"
+          "description": "使用本机 Claude Code / Codex / Grok / Cursor / agy 已登录账号，不注入密钥或地址。"
         }
       },
       "option": {
@@ -993,12 +996,12 @@
         "routeGrok": "Grok",
         "routeDeepseek": "DeepSeek",
         "routeCursor": "Cursor",
-        "routeGemini": "Gemini（Antigravity）",
+        "routeGemini": "agy（Antigravity）",
         "deepseekNote": "密钥必填。窗口里是 Claude 的界面，模型是你填的 DeepSeek。",
         "cursorNote": "只能用本机登录（cursor-agent login）。不勾这一路也能开 Cursor 窗口，用 Cursor 的默认模型。",
         "modelHintDeepseek": "手填模型名，例如 deepseek-flash、deepseek-v4-pro。留空则不指定。",
         "modelHintCursor": "留空用 Cursor 的默认（Auto）。点「读取已探测的模型」看这个账号能用哪些。",
-        "geminiNote": "目前只能用本机登录（agy）。登录要先在 agy 里完成；不勾这一路也能开 Gemini 窗口，用 agy 的默认模型。",
+        "geminiNote": "目前只能用本机登录（agy）。登录要先在 agy 里完成；不勾这一路也能开 agy 窗口，用 agy 的默认模型。",
         "modelHintGemini": "留空用 agy 的默认模型。点「读取已探测的模型」看这个账号能用哪些；读取失败多半是没登录或网络不通。",
         "relayLaterOption": "中转（下一期支持）",
         "modelPlaceholderDeepseek": "例如 deepseek-flash",

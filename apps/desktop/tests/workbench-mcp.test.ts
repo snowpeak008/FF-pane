@@ -38,6 +38,7 @@ import {
 import { createNamedLocks, type LockGrant } from "../src/main/workbench/named-locks";
 import type { WaitOutcome } from "../src/main/workbench/online-hub";
 import { openChildWindow } from "../src/main/workbench/open-child";
+import { createOutsideRunner } from "../src/main/workbench/outside-run";
 import {
   buildCoalescedReminder,
   buildNewMessageReminder,
@@ -689,8 +690,9 @@ describe("清单新增工具", () => {
       holdingLocks: ["unity"],
       state: "等用户批准",
       quietSeconds: 65,
-      pendingReminders: 2,
     });
+    expect(String(b?.["pendingDeliveries"])).toContain("排队等送进它的终端");
+    expect(String(b?.["pendingDeliveries"])).toContain("不是未读消息");
     expect(
       (await call(deps, "B", "ffpane_lock", { action: "release", name: "unity" })).json,
     ).toEqual({
@@ -1241,7 +1243,8 @@ describe("write_brief 与 files", () => {
       mode: "append",
     });
     expect(appended.json).toMatchObject({ relativePath: ".ffpane/briefs/log.md" });
-    expect(readFileSync(join(root, ".ffpane", "briefs", "log.md"), "utf8")).toBe("二\n三\n");
+    // 开头带 BOM（Codex 在 Windows 上用 PowerShell 读文件才认得是 UTF-8），追加不再加第二个。
+    expect(readFileSync(join(root, ".ffpane", "briefs", "log.md"), "utf8")).toBe("\uFEFF二\n三\n");
     const bad = await call(deps, "B", "ffpane_write_brief", {
       name: "log.md",
       content: "x",
@@ -2237,7 +2240,7 @@ describe("模型、思考强度与就地修复", () => {
       title: "执行",
     });
     expect(bad.isError).toBe(true);
-    expect(JSON.stringify(bad.json ?? bad)).toContain("gemini");
+    expect(JSON.stringify(bad.json ?? bad)).toContain("agy");
     expect(seen).toHaveLength(2);
   });
 
@@ -2680,5 +2683,51 @@ describe("模型、思考强度与就地修复", () => {
     expect(
       (await call(h.deps, "A", "ffpane_restart_window", { windowId: "B", fresh: "yes" })).isError,
     ).toBe(true);
+  });
+});
+
+describe("ffpane_run_outside（沙盒外能跑的程序，2026-12-12）", () => {
+  it("只给可改可跑档；只跑登记的程序；cwd 要在项目或项目外可写目录里", async () => {
+    const root = tempDir();
+    const h = harness(root);
+    const runner = createOutsideRunner({
+      now: () => Date.now(),
+      env: () => ({ ...process.env }),
+      killTree: () => undefined,
+    });
+    const withPermission = (permission: "edit" | "edit-exec"): WorkbenchToolDeps => ({
+      ...h.deps,
+      describe: async (id) => {
+        const view = await h.deps.describe(id);
+        return view === undefined ? undefined : { ...view, permission };
+      },
+      outsidePrograms: async () => ({ programs: [process.execPath], writeDirs: [] }),
+      outsideRunner: runner,
+    });
+    const edit = await call(withPermission("edit"), "B", "ffpane_run_outside", {
+      command: process.execPath,
+    });
+    expect(edit.isError).toBe(true);
+    expect(edit.text).toContain("这一档不能跑命令");
+    const unregistered = await call(withPermission("edit-exec"), "B", "ffpane_run_outside", {
+      command: "cmd.exe",
+    });
+    expect(unregistered.isError).toBe(true);
+    expect(unregistered.text).toContain("没有登记");
+    const outside = await call(withPermission("edit-exec"), "B", "ffpane_run_outside", {
+      command: process.execPath,
+      cwd: tmpdir(),
+    });
+    expect(outside.isError).toBe(true);
+    expect(outside.text).toContain("cwd");
+    const ran = await call(withPermission("edit-exec"), "B", "ffpane_run_outside", {
+      command: process.execPath,
+      args: ["-e", "console.log(6*7)"],
+      waitSeconds: 20,
+    });
+    expect(ran.isError).toBe(false);
+    expect(ran.json).toMatchObject({ status: "exited", exitCode: 0 });
+    expect(String((ran.json as { output: string }).output).trim()).toBe("42");
+    runner.dispose();
   });
 });

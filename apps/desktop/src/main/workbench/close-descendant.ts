@@ -28,6 +28,13 @@ export interface CloseDescendantDeps {
   readonly readLayouts: () => Promise<Readonly<Record<string, ProjectWorkbenchLayout>>>;
   readonly saveLayout: (layout: ProjectWorkbenchLayout) => Promise<void>;
   readonly publishClosed: (projectId: string, windowId: string) => void;
+  /** 关掉的窗口手里没做完的任务退回待做（docs/任务账本计划.md §9）。 */
+  readonly returnTasks?: (input: {
+    readonly projectRoot: string;
+    readonly windowId: string;
+    readonly windowTitle: string;
+    readonly byTitle: string;
+  }) => Promise<void>;
 }
 
 export async function closeDescendantWindow(
@@ -60,6 +67,15 @@ export async function closeDescendantWindow(
     deps.publishClosed(layout.projectId, target.id);
     break;
   }
+
+  await deps
+    .returnTasks?.({
+      projectRoot: target.projectRoot,
+      windowId: target.id,
+      windowTitle: target.title,
+      byTitle: caller.title,
+    })
+    .catch(() => undefined);
 
   const date = new Date(now);
   const anchor = teamAnchorId(caller.id, target.id, tree);

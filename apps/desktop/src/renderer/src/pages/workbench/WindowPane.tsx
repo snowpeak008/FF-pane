@@ -653,6 +653,19 @@ export function WindowPane({
                 setWindowPermission(window.projectId, window.id, pendingPermission);
                 setEditingPermission(false);
                 if (running) {
+                  // 改权限重启要接着原对话（2026-12-12 现场：这里一直开的是新对话，上下文丢了）。
+                  // 还没跑过一轮的没有对话可续，开新的。
+                  const plan =
+                    settled.data.hadTurn === true
+                      ? planConversationLaunch({
+                          action: "resume-current",
+                          ...(window.nativeSessionId !== undefined
+                            ? { currentId: window.nativeSessionId }
+                            : {}),
+                          unidentified: window.sessionUnidentified === true,
+                        })
+                      : ({ kind: "fresh" } as const);
+                  setConversationPlan(plan);
                   setResumeNext(true);
                   setLaunchNonce((n) => n + 1);
                 }

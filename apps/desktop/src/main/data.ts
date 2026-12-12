@@ -32,6 +32,7 @@ import {
 import {
   type ApiKeyRef,
   cleanSandboxDomains,
+  cleanSandboxOutsideCommands,
   type HabitEntry,
   type HabitEntryId,
   isProjectConfigScopeOpen,
@@ -105,6 +106,7 @@ type DataChannel =
   | "projects:restore"
   | "projects:set-outside-write-dirs"
   | "projects:set-sandbox-network-domains"
+  | "projects:set-sandbox-outside-commands"
   | "projects:set-skills"
   | "skills:list"
   | "skills:import"
@@ -438,6 +440,17 @@ export async function createDataHandlers(
         );
       }
       return registry.setSandboxNetworkDomains(request.id, cleaned.domains);
+    },
+
+    // 沙盒外能跑的程序（2026-12-12）：一个程序一条，带路径的要绝对路径，不能是一段命令。有不合法的整份不存。
+    "projects:set-sandbox-outside-commands": async (request) => {
+      const cleaned = cleanSandboxOutsideCommands(request.commands);
+      if (cleaned.invalid.length > 0) {
+        throw new Error(
+          `这些不能登记：${cleaned.invalid.join("、")}。一行写一个程序：程序名（在 PATH 里的）或完整路径，不带参数、引号和 ; & | 这类符号。`,
+        );
+      }
+      return registry.setSandboxOutsideCommands(request.id, cleaned.commands);
     },
 
     "projects:set-skills": async (request) => {
