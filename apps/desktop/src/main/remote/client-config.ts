@@ -28,6 +28,8 @@ export interface KnownDevice {
   readonly addedAt: number;
   /** 对方经云服务器接受连接时，它在服务器上开的端口（第四期）。 */
   readonly relayPort?: number;
+  /** 共享密钥在系统加密存储里的编号（§4.3）；七-1 以前配对的没有，要重新配对。 */
+  readonly secretRef?: string;
 }
 
 export interface RemoteWorkspace {
@@ -91,6 +93,9 @@ function parseDevice(raw: unknown): KnownDevice | undefined {
     port: r["port"],
     addedAt: typeof r["addedAt"] === "number" ? r["addedAt"] : 0,
     ...(isValidPort(r["relayPort"]) ? { relayPort: r["relayPort"] } : {}),
+    ...(typeof r["secretRef"] === "string" && r["secretRef"] !== ""
+      ? { secretRef: r["secretRef"] }
+      : {}),
   };
 }
 

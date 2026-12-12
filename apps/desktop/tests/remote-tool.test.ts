@@ -14,13 +14,19 @@ import {
   EMPTY_HOST_CONFIG,
   type HostConfig,
   withPeer,
+  withPeerFeatures,
   withShare,
 } from "../src/main/remote/host-config";
 import { createHostHandler } from "../src/main/remote/host-handler";
 import { startHostServer } from "../src/main/remote/host-server";
 import { HostSessions } from "../src/main/remote/host-sessions";
 import { PairingCodes } from "../src/main/remote/pairing";
-import type { RemoteRequest, RemoteResponse } from "../src/main/remote/protocol";
+import {
+  DEFAULT_LOCAL_FEATURES,
+  featureFields,
+  type RemoteRequest,
+  type RemoteResponse,
+} from "../src/main/remote/protocol";
 import {
   executeRemoteTool,
   REMOTE_TOOL_NAME,
@@ -285,6 +291,9 @@ describe.skipIf(process.platform !== "win32")("真的走一遍：A 的工具 →
         handle: createHostHandler({
           readConfig: async () => config,
           updatePeerName: async () => {},
+          updatePeerFeatures: async (deviceId, features, featureVersions) => {
+            config = withPeerFeatures(config, deviceId, features, featureVersions);
+          },
           listProjects: async () => [{ id: "p1", name: "服务器", rootPath: project }],
           self: () => ({ deviceId: B_ID, name: "B 电脑" }),
           isPaused: () => false,
@@ -299,7 +308,12 @@ describe.skipIf(process.platform !== "win32")("真的走一遍：A 的工具 →
     await pairWithDevice(
       { host: "127.0.0.1", port: server.port },
       { deviceId: A_ID, privateKey: a.privateKey },
-      { expectedHostKey: hostKeys.publicKey, code, myName: "A" },
+      {
+        expectedHostKey: hostKeys.publicKey,
+        code,
+        myName: "A",
+        features: featureFields(DEFAULT_LOCAL_FEATURES),
+      },
     );
     const device: KnownDevice = {
       deviceId: B_ID,

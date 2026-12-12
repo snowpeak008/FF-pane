@@ -31,6 +31,8 @@ export function identityFile(globalRoot: string): string {
 export interface KeyVault {
   storeSecret(plaintext: string): Promise<string>;
   revealSecret(ref: string): Promise<string>;
+  /** 删掉一份（移除配对的电脑时删共享密钥）；没有就算了。 */
+  forgetSecret?(ref: string): Promise<void>;
 }
 
 export interface DeviceIdentity {

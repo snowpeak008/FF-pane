@@ -7,6 +7,8 @@
  *   对方接着用「密码」交配对码，码对了就把刚才那把钥匙登记下来。
  * - 登录后只接受 exec 通道、命令名固定 `ffpane`：读一行 JSON 请求，回一行 JSON。
  *   命令行、端口转发、文件传输子系统等一律不给。
+ * - 刚用配对码登录的那条连接上，A 可以要一次共享密钥（`pair.secret`，§4.3）；
+ *   以后每个请求都要带时间和滚动密钥，由 checkAuth 核对，同一条连接上时间不能往回走。
  */
 
 import type { Duplex } from "node:stream";
@@ -16,6 +18,7 @@ import { isDeviceId } from "./host-config";
 import { fingerprintOfBlob } from "./identity";
 import type { PairingCodes } from "./pairing";
 import {
+  isPairSecretRequest,
   parseRemoteRequest,
   REMOTE_EXEC_COMMAND,
   REMOTE_REQUEST_MAX_BYTES,
@@ -23,6 +26,7 @@ import {
   type RemoteResponse,
   remoteError,
 } from "./protocol";
+import type { RequestAuth } from "./rolling-key";
 import { type AuthContext, type Connection, Server, utils } from "./ssh2-lib";
 
 /** 中转进来的连接在 ssh2 看来的「来源地址」（不是合法 IP，局域网上的人冒充不了）。 */
@@ -56,6 +60,18 @@ export interface HostServerDeps {
   readonly log?: (message: string) => void;
   /** 连接、断开时通知（界面刷新在线状态）。 */
   readonly onConnectionsChanged?: () => void;
+  /** 刚配对的电脑要共享密钥（§4.3）。没有就当这台 B 不会 pair.rolling。 */
+  readonly pairSecret?: (deviceId: string) => Promise<string | undefined>;
+  /**
+   * 核对请求带的时间和滚动密钥（§4.3）。回 undefined 放行，回一个回复就直接拒绝。
+   * lastTs 是同一条连接上一条请求的时间。
+   */
+  readonly checkAuth?: (
+    peer: PairedPeer,
+    request: RemoteRequest,
+    auth: RequestAuth | undefined,
+    lastTs: number,
+  ) => Promise<RemoteResponse | undefined>;
 }
 
 export interface HostServerHandle {
@@ -100,6 +116,10 @@ export async function startHostServer(
       let peer: PairedPeer | undefined;
       let attempts = 0;
       let openRequests = 0;
+      /** 这条连接是刚用配对码登录的，还没交过共享密钥。 */
+      let secretPending = false;
+      /** 同一条连接上一条请求的时间（§4.3：不能往回走）。 */
+      let lastTs = 0;
 
       client.on("authentication", (ctx: AuthContext) => {
         attempts += 1;
@@ -175,6 +195,7 @@ export async function startHostServer(
             return;
           }
           peer = registered;
+          secretPending = true;
           log(`新配对：${registered.deviceId}`);
           ctx.accept();
           return;
@@ -227,16 +248,44 @@ export async function startHostServer(
                 reply(remoteError("too-large", "请求太大"));
                 return;
               }
-              const parsed = parseRemoteRequest(Buffer.concat(chunks).toString("utf8").trim());
+              const text = Buffer.concat(chunks).toString("utf8").trim();
+              const fail = (error: unknown): void => {
+                reply(
+                  remoteError("failed", error instanceof Error ? error.message : String(error)),
+                );
+              };
+              if (isPairSecretRequest(text)) {
+                if (!secretPending || deps.pairSecret === undefined) {
+                  reply(remoteError("denied", "共享密钥只在刚配对的那条连接上给一次"));
+                  return;
+                }
+                secretPending = false;
+                deps.pairSecret(me.deviceId).then((secret) => {
+                  reply(
+                    secret === undefined
+                      ? remoteError("failed", "共享密钥没存好，要重新配对")
+                      : { ok: true, secret },
+                  );
+                }, fail);
+                return;
+              }
+              const parsed = parseRemoteRequest(text);
               if (!parsed.ok) {
                 reply(remoteError(parsed.code ?? "bad-request", parsed.error));
                 return;
               }
-              deps.handle(me, parsed.request, origin).then(reply, (error: unknown) => {
-                reply(
-                  remoteError("failed", error instanceof Error ? error.message : String(error)),
-                );
-              });
+              const run = async (): Promise<RemoteResponse> => {
+                const denied = await deps.checkAuth?.(me, parsed.request, parsed.auth, lastTs);
+                if (denied !== undefined) {
+                  log(`请求没通过核对（${me.deviceId}）：${denied.ok ? "" : denied.error}`);
+                  return denied;
+                }
+                if (parsed.auth !== undefined) {
+                  lastTs = Math.max(lastTs, parsed.auth.ts);
+                }
+                return deps.handle(me, parsed.request, origin);
+              };
+              run().then(reply, fail);
             });
           });
         });

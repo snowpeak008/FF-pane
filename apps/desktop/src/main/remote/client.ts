@@ -10,13 +10,16 @@ import type { Duplex } from "node:stream";
 import type { KnownDevice } from "./client-config";
 import { fingerprintOfBlob } from "./identity";
 import {
+  encodePairSecretRequest,
   encodeRemoteRequest,
+  type FeatureVersionsWire,
   parseRemoteResponse,
   REMOTE_EXEC_COMMAND,
   type RemoteRequest,
   type RemoteResponse,
   remoteError,
 } from "./protocol";
+import { isPairSecret, type RequestAuth, signRequest } from "./rolling-key";
 import { Client, type ClientChannel } from "./ssh2-lib";
 
 export const CONNECT_TIMEOUT_MS = 8000;
@@ -189,7 +192,13 @@ export function sendRequest(
   client: Client,
   request: RemoteRequest,
   timeoutMs = REQUEST_TIMEOUT_MS,
+  auth?: RequestAuth,
 ): Promise<RemoteResponse> {
+  return sendLine(client, encodeRemoteRequest(request, auth), timeoutMs);
+}
+
+/** 开一个 exec 通道，写一行、读一行。 */
+function sendLine(client: Client, line: string, timeoutMs: number): Promise<RemoteResponse> {
   return new Promise((resolve) => {
     client.exec(REMOTE_EXEC_COMMAND, (error: Error | undefined, stream: ClientChannel) => {
       if (error !== undefined) {
@@ -225,7 +234,7 @@ export function sendRequest(
         const text = Buffer.concat(chunks).toString("utf8").trim();
         finish(text === "" ? remoteError("failed", "对方没回复就断了") : parseRemoteResponse(text));
       });
-      stream.end(`${encodeRemoteRequest(request)}\n`);
+      stream.end(`${line}\n`);
     });
   });
 }
@@ -244,6 +253,8 @@ export interface DevicePoolDeps {
   /** 测试或中转时替换「怎么连」。 */
   readonly open?: (device: KnownDevice, identity: LocalIdentity) => Promise<Client>;
   readonly onStatus?: (deviceId: string, status: DeviceStatus) => void;
+  /** 这台设备的共享密钥（§4.3），有就给每个请求带上时间和滚动密钥。 */
+  readonly secretOf?: (deviceId: string) => Promise<string | undefined>;
 }
 
 /** A 端：按需连已登记的设备，复用连接。断了下次请求自动重连。 */
@@ -312,7 +323,9 @@ export class RemoteDevicePool {
     } catch (error) {
       return remoteError("failed", error instanceof Error ? error.message : String(error));
     }
-    return sendRequest(client, request, timeoutMs);
+    const secret = await this.deps.secretOf?.(device.deviceId).catch(() => undefined);
+    const auth = secret !== undefined ? signRequest(secret, this.deps.now()) : undefined;
+    return sendRequest(client, request, timeoutMs, auth);
   }
 
   disconnect(deviceId: string): void {
@@ -332,7 +345,11 @@ export class RemoteDevicePool {
   }
 }
 
-/** 配对：连上、核对主机钥匙、交配对码，成功后发一个 hello 报上本机名字和会的功能。 */
+/**
+ * 配对：连上、核对主机钥匙、交配对码；成功后在这条连接上要共享密钥（§4.3），
+ * 再发一个带滚动密钥的 hello 报上本机名字和会的功能。
+ * 对方是 2.2.x（不会给共享密钥）时 secret 为 undefined，hello 照常发，由功能商量去说要更新。
+ */
 export async function pairWithDevice(
   target: ConnectTarget,
   identity: LocalIdentity,
@@ -344,15 +361,26 @@ export async function pairWithDevice(
     readonly features?: {
       readonly features?: readonly string[];
       readonly required?: readonly string[];
+      readonly featureVersions?: FeatureVersionsWire;
     };
+    readonly now?: () => number;
   },
-): Promise<RemoteResponse> {
+): Promise<{ readonly response: RemoteResponse; readonly secret?: string }> {
   const client = await openConnection(target, identity, {
     expectedHostKey: options.expectedHostKey,
     pairingCode: options.code,
   });
   try {
-    return await sendRequest(client, { op: "hello", name: options.myName, ...options.features });
+    const given = await sendLine(client, encodePairSecretRequest(), REQUEST_TIMEOUT_MS);
+    const secret = given.ok && isPairSecret(given["secret"]) ? given["secret"] : undefined;
+    const now = options.now ?? Date.now;
+    const response = await sendRequest(
+      client,
+      { op: "hello", name: options.myName, ...options.features },
+      REQUEST_TIMEOUT_MS,
+      secret !== undefined ? signRequest(secret, now()) : undefined,
+    );
+    return secret !== undefined ? { response, secret } : { response };
   } finally {
     client.end();
   }

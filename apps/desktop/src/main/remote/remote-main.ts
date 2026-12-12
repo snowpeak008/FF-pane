@@ -272,6 +272,9 @@ export function createRemoteKeyVault(globalRoot: string): KeyVault {
   return {
     storeSecret: async (plaintext) => String(await store.storeSecret(plaintext)),
     revealSecret: (ref) => store.revealSecret(ref as never),
+    forgetSecret: async (ref) => {
+      await store.deleteSecret(ref as never).catch(() => undefined);
+    },
   };
 }
 

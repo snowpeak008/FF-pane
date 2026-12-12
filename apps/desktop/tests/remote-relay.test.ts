@@ -16,6 +16,7 @@ import {
   EMPTY_HOST_CONFIG,
   type HostConfig,
   withPeer,
+  withPeerFeatures,
   withShare,
 } from "../src/main/remote/host-config";
 import { createHostHandler } from "../src/main/remote/host-handler";
@@ -23,6 +24,7 @@ import type { ConnectionOrigin } from "../src/main/remote/host-server";
 import { startHostServer } from "../src/main/remote/host-server";
 import { fingerprintOf } from "../src/main/remote/identity";
 import { PairingCodes } from "../src/main/remote/pairing";
+import { DEFAULT_LOCAL_FEATURES, featureFields } from "../src/main/remote/protocol";
 import {
   defaultListenPort,
   openRelayTunnel,
@@ -196,6 +198,9 @@ describe("经假服务器中转", () => {
           return createHostHandler({
             readConfig: async () => config,
             updatePeerName: async () => {},
+            updatePeerFeatures: async (deviceId, features, featureVersions) => {
+              config = withPeerFeatures(config, deviceId, features, featureVersions);
+            },
             listProjects: async () => [{ id: "p1", name: "后端", rootPath: "C:/x" }],
             self: () => ({ deviceId: B_ID, name: "B 电脑" }),
             isPaused: () => false,
@@ -242,14 +247,19 @@ describe("经假服务器中转", () => {
 
     // ---- 配对、再用钥匙连、发请求 ----
     const { code } = pairing.create(["p1"]);
-    const hello = await pairWithDevice(
+    const { response: hello } = await pairWithDevice(
       {
         host: "relay",
         port: listenPort,
         sock: await openRelayTunnel(relayConfig(), aKeys.privateKey, listenPort),
       },
       { deviceId: A_ID, privateKey: aKeys.privateKey },
-      { expectedHostKey: bKeys.publicKey, code, myName: "A" },
+      {
+        expectedHostKey: bKeys.publicKey,
+        code,
+        myName: "A",
+        features: featureFields(DEFAULT_LOCAL_FEATURES),
+      },
     );
     expect(hello).toMatchObject({ ok: true, deviceId: B_ID, relayPort: listenPort });
     const client = await openConnection(

@@ -73,9 +73,10 @@ describe("商量功能", () => {
       "两台的远程功能差太多（缺 auth2），要更新本机的 FF-pane",
     );
     expect(missingRequiredMessage(agreeFeatures(local(["shell"]), ["shell"], []))).toBeUndefined();
+    // 2.1.x（不报功能）没有七-1 的核心功能 pair.rolling：要更新它
     expect(
       missingRequiredMessage(agreeFeatures(DEFAULT_LOCAL_FEATURES, undefined, undefined)),
-    ).toBe(undefined);
+    ).toBe("两台的远程功能差太多（缺 pair.rolling），要在对方那台电脑上更新 FF-pane");
   });
 
   it("对方报的名单：不是数组当没报，怪名字丢掉，重复的去掉", () => {
@@ -189,19 +190,26 @@ describe("B 端记下每台电脑报的功能", () => {
     expect(b.peer().features).toBeUndefined();
   });
 
-  it("这台电脑没报过功能（2.1.x）：2.1 的操作照常做", async () => {
+  it("这台电脑没报过功能（2.1.x）：缺核心功能 pair.rolling，除 hello 外都不做，告诉它要更新", async () => {
     const b = setup();
+    expect(await b.run({ op: "fs.list", projectId: "p1", path: ".", caller })).toEqual({
+      ok: false,
+      code: "missing-required",
+      error: "两台的远程功能差太多（缺 pair.rolling），要更新本机的 FF-pane",
+    });
+    expect(b.executed).toEqual([]);
+  });
+
+  it("报了这个版本的功能：操作照常做", async () => {
+    const b = setup({ peerFeatures: [...DEFAULT_LOCAL_FEATURES.features] });
     expect(await b.run({ op: "fs.list", projectId: "p1", path: ".", caller })).toEqual({
       ok: true,
     });
-    expect(await b.run({ op: "session.read", projectId: "p1", after: 0, caller })).toEqual({
-      ok: true,
-    });
-    expect(b.executed).toEqual(["fs.list", "session.read"]);
+    expect(b.executed).toEqual(["fs.list"]);
   });
 
   it("交集外的附加功能不做，回 unsupported，不提版本", async () => {
-    const b = setup({ peerFeatures: ["shell", "fs"] });
+    const b = setup({ peerFeatures: ["shell", "fs", "pair.rolling"] });
     const reply = await b.run({ op: "session.read", projectId: "p1", after: 0, caller });
     expect(reply).toEqual({ ok: false, code: "unsupported", error: "这个工作区没有这项操作" });
     expect(b.executed).toEqual([]);
@@ -425,8 +433,8 @@ describe("功能小版本（§11）", () => {
     expect(agreed.shared).toEqual(["shell", "fs"]);
   });
 
-  it("本机的功能表：shell、fs 是核心；hello 带版本，编码再解析还是一样", () => {
-    expect(DEFAULT_LOCAL_FEATURES.required).toEqual(["shell", "fs"]);
+  it("本机的功能表：shell、fs、pair.rolling 是核心；hello 带版本，编码再解析还是一样", () => {
+    expect(DEFAULT_LOCAL_FEATURES.required).toEqual(["shell", "fs", "pair.rolling"]);
     const fields = featureFields(DEFAULT_LOCAL_FEATURES);
     expect(fields.featureVersions).toMatchObject({ shell: [1, 1], fs: [1, 1] });
     const line = encodeRemoteRequest({ op: "hello", name: "A", ...fields });

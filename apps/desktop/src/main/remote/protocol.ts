@@ -7,6 +7,7 @@
  */
 
 import { isWorkbenchPermissionLevel, type WorkbenchPermissionLevel } from "@ff-pane/shared";
+import { parseRequestAuth, type RequestAuth } from "./rolling-key";
 
 /**
  * 规则号永远是 1（设计 §5.10）：2.1.x 只认 1，以后不升；要改已有操作的做法就起新的功能名。
@@ -57,6 +58,8 @@ export interface RemoteFeatureSpec {
 export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "shell", version: 1, min: 1, core: true },
   { name: "fs", version: 1, min: 1, core: true },
+  /** 30 秒滚动密钥和时间戳（七-1 第 3 步，§4.3）。 */
+  { name: "pair.rolling", version: 1, min: 1, core: true },
   { name: "session.read", version: 1, min: 1, core: false },
   { name: "relay", version: 1, min: 1, core: false },
 ];
@@ -338,6 +341,8 @@ export type RemoteErrorCode =
   | "unsupported"
   /** 一边缺另一边要求的必需功能。 */
   | "missing-required"
+  /** 两台电脑的时间差太多（§4.3）。 */
+  | "clock"
   | "failed";
 
 export type RemoteResponse =
@@ -384,7 +389,12 @@ function parseCaller(raw: unknown): RemoteCaller | undefined {
 }
 
 export type ParseResult =
-  | { readonly ok: true; readonly request: RemoteRequest }
+  | {
+      readonly ok: true;
+      readonly request: RemoteRequest;
+      /** 请求带的时间和滚动密钥（§4.3）；2.2.x 及以前不带。 */
+      readonly auth?: RequestAuth;
+    }
   | { readonly ok: false; readonly error: string; readonly code?: RemoteErrorCode };
 
 /** 解析 A 发来的一个请求。 */
@@ -408,6 +418,15 @@ export function parseRemoteRequest(text: string): ParseResult {
       error: `协议版本对不上（要 ${REMOTE_PROTOCOL_VERSION}），两边 FF-pane 请装同一个版本`,
     };
   }
+  const parsed = parseRequestObject(raw);
+  if (!parsed.ok) {
+    return parsed;
+  }
+  const auth = parseRequestAuth(raw["auth"]);
+  return auth !== undefined ? { ...parsed, auth } : parsed;
+}
+
+function parseRequestObject(raw: Record<string, unknown>): ParseResult {
   const op = raw["op"];
   if (op === "hello") {
     const features = parseFeatureList(raw["features"]);
@@ -488,9 +507,36 @@ export function parseRemoteRequest(text: string): ParseResult {
   }
 }
 
-/** A 这边把请求编成一行。 */
-export function encodeRemoteRequest(request: RemoteRequest): string {
-  return JSON.stringify({ v: REMOTE_PROTOCOL_VERSION, ...request });
+/**
+ * 配对那条连接上，A 向 B 要共享密钥（§4.3）。它不是项目操作，不进 RemoteRequest；
+ * B 只在刚用配对码登录的那条连接上回 `{ ok: true, secret }`。
+ */
+export const PAIR_SECRET_OP = "pair.secret";
+
+export function encodePairSecretRequest(): string {
+  return JSON.stringify({ v: REMOTE_PROTOCOL_VERSION, op: PAIR_SECRET_OP });
+}
+
+/** B 先看一眼是不是要共享密钥（只看短的请求）。 */
+export function isPairSecretRequest(text: string): boolean {
+  if (text.length > 200) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(text) as { v?: unknown; op?: unknown } | null;
+    return parsed?.v === REMOTE_PROTOCOL_VERSION && parsed.op === PAIR_SECRET_OP;
+  } catch {
+    return false;
+  }
+}
+
+/** A 这边把请求编成一行；有共享密钥时带上时间和滚动密钥。 */
+export function encodeRemoteRequest(request: RemoteRequest, auth?: RequestAuth): string {
+  return JSON.stringify({
+    v: REMOTE_PROTOCOL_VERSION,
+    ...request,
+    ...(auth !== undefined ? { auth } : {}),
+  });
 }
 
 /** A 这边解析 B 的回复。 */

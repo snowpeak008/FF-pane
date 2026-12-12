@@ -18,6 +18,7 @@ import {
   type HostConfig,
   withoutPeer,
   withPeer,
+  withPeerFeatures,
   withShare,
 } from "../src/main/remote/host-config";
 import { createHostHandler } from "../src/main/remote/host-handler";
@@ -28,6 +29,7 @@ import {
   PAIRING_SOURCE_MAX_WRONG,
   PairingCodes,
 } from "../src/main/remote/pairing";
+import { DEFAULT_LOCAL_FEATURES, featureFields } from "../src/main/remote/protocol";
 import { generateEd25519KeyPair } from "../src/main/remote/ssh2-lib";
 
 const servers: HostServerHandle[] = [];
@@ -73,6 +75,9 @@ async function setupHost(options: { paused?: boolean } = {}) {
         peers: config.peers.map((p) => (p.deviceId === deviceId ? { ...p, name } : p)),
       };
     },
+    updatePeerFeatures: async (deviceId, features, featureVersions) => {
+      config = withPeerFeatures(config, deviceId, features, featureVersions);
+    },
     listProjects: async () => projects,
     self: () => ({ deviceId: B_ID, name: "B 电脑" }),
     isPaused: () => options.paused === true,
@@ -117,13 +122,14 @@ describe("配对", () => {
 
     const a = keyPair();
     const { code } = host.pairing.create(["p1"]);
-    const hello = await pairWithDevice(
+    const { response: hello } = await pairWithDevice(
       target(host.server),
       { deviceId: A_ID, privateKey: a.privateKey },
       {
         expectedHostKey: probed.hostKey,
         code,
         myName: "A 电脑",
+        features: featureFields(DEFAULT_LOCAL_FEATURES),
       },
     );
     expect(hello).toMatchObject({
@@ -229,6 +235,7 @@ describe("连接池", () => {
         expectedHostKey: host.hostKey,
         code,
         myName: "A",
+        features: featureFields(DEFAULT_LOCAL_FEATURES),
       },
     );
     const device: KnownDevice = {
@@ -325,6 +332,7 @@ describe("暂停", () => {
         expectedHostKey: host.hostKey,
         code,
         myName: "A",
+        features: featureFields(DEFAULT_LOCAL_FEATURES),
       },
     );
     const client = await openConnection(
@@ -334,7 +342,11 @@ describe("暂停", () => {
         expectedHostKey: host.hostKey,
       },
     );
-    const hello = await sendRequest(client, { op: "hello", name: "A" });
+    const hello = await sendRequest(client, {
+      op: "hello",
+      name: "A",
+      ...featureFields(DEFAULT_LOCAL_FEATURES),
+    });
     expect(hello).toMatchObject({ ok: true, paused: true });
     const result = await sendRequest(client, {
       op: "shell.exec",

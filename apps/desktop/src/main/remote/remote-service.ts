@@ -99,6 +99,7 @@ import {
   writeRelayConfig,
 } from "./relay";
 import type { RemoteToolDeps, RemoteWorkspaceInfo } from "./remote-tool";
+import { checkRequestAuth, newPairSecret, type RequestAuth } from "./rolling-key";
 import type { Client } from "./ssh2-lib";
 
 /** 只经云服务器连的设备，局域网地址处填这个。 */
@@ -118,6 +119,10 @@ export interface RemoteServiceOptions {
   /** 本机会的功能（设计 §5.10）；缺省是这个版本的全部功能。e2e 用它假装旧版本。 */
   readonly features?: LocalFeatures;
 }
+
+/** 七-1 以前配对的，没有共享密钥（§4.3）。 */
+export const OLD_PAIRING_MESSAGE =
+  "这两台电脑是旧版 FF-pane 配对的，没有共享密钥：在对方的 FF-pane 上生成配对码，重新配对一次";
 
 interface HelloInfo {
   readonly name: string;
@@ -183,6 +188,9 @@ export class RemoteService {
   private readonly paused = new Set<string>();
   private readonly notes = new Map<string, string[]>();
   private readonly hellos = new Map<string, HelloInfo>();
+  /** 共享密钥（§4.3）：B 端按配对的电脑、A 端按设备，从系统加密存储读出来后记在内存里。 */
+  private readonly peerSecrets = new Map<string, string>();
+  private readonly deviceSecrets = new Map<string, string>();
   private readonly features: LocalFeatures;
   /** 连接断过、要重新打招呼的设备。 */
   private readonly staleHellos = new Set<string>();
@@ -206,6 +214,7 @@ export class RemoteService {
         return { deviceId: me.deviceId, privateKey: me.privateKey };
       },
       now: this.now,
+      secretOf: (deviceId) => this.deviceSecret(deviceId),
       onStatus: (deviceId, status) => {
         // 断过的连接，对方可能换了版本：下次用之前重新打招呼，重新商量功能。
         if (status.state !== "online") {
@@ -481,12 +490,25 @@ export class RemoteService {
           readConfig: () => readHostConfig(this.hostFile),
           pairing: this.pairing,
           onPaired: async (event) => {
-            const next = await this.updateHost((c) =>
-              withPeer(c, { ...event, name: "?", pairedAt: this.now() }),
+            // 配对成功：生成共享密钥，存进系统加密存储，等 A 在这条连接上来要（§4.3）。
+            const secret = newPairSecret();
+            const secretRef = await this.options.vault.storeSecret(secret);
+            const before = (await readHostConfig(this.hostFile)).peers.find(
+              (p) => p.deviceId === event.deviceId,
             );
+            const next = await this.updateHost((c) =>
+              withPeer(c, { ...event, name: "?", pairedAt: this.now(), secretRef }),
+            );
+            if (before?.secretRef !== undefined && before.secretRef !== secretRef) {
+              await this.options.vault.forgetSecret?.(before.secretRef);
+            }
+            this.peerSecrets.set(event.deviceId, secret);
             this.options.onChanged?.();
             return next.peers.find((p) => p.deviceId === event.deviceId);
           },
+          pairSecret: (deviceId) => this.peerSecret(deviceId),
+          checkAuth: (peer, request, auth, lastTs) =>
+            this.checkAuth(peer.deviceId, request, auth, lastTs),
           handle,
           log: this.log,
           onConnectionsChanged: () => this.options.onChanged?.(),
@@ -638,7 +660,14 @@ export class RemoteService {
 
   async removePeer(deviceId: string): Promise<void> {
     await this.sessions?.closePeer(deviceId);
+    const removed = (await readHostConfig(this.hostFile)).peers.find(
+      (p) => p.deviceId === deviceId,
+    );
     await this.updateHost((c) => withoutPeer(c, deviceId));
+    this.peerSecrets.delete(deviceId);
+    if (removed?.secretRef !== undefined) {
+      await this.options.vault.forgetSecret?.(removed.secretRef);
+    }
     this.paused.delete(deviceId);
     this.server?.disconnectPeer(deviceId);
   }
@@ -702,6 +731,73 @@ export class RemoteService {
 
   private needsHello(deviceId: string): boolean {
     return !this.hellos.has(deviceId) || this.staleHellos.has(deviceId);
+  }
+
+  /** B 端：配对的电脑的共享密钥（没有就是七-1 以前配对的）。 */
+  private async peerSecret(deviceId: string): Promise<string | undefined> {
+    const cached = this.peerSecrets.get(deviceId);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const ref = (await readHostConfig(this.hostFile)).peers.find(
+      (p) => p.deviceId === deviceId,
+    )?.secretRef;
+    if (ref === undefined) {
+      return undefined;
+    }
+    const secret = await this.options.vault.revealSecret(ref).catch(() => undefined);
+    if (secret !== undefined) {
+      this.peerSecrets.set(deviceId, secret);
+    }
+    return secret;
+  }
+
+  /** A 端：设备的共享密钥（没有就是七-1 以前配对的，或对方是 2.2.x）。 */
+  private async deviceSecret(deviceId: string): Promise<string | undefined> {
+    const cached = this.deviceSecrets.get(deviceId);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const ref = (await readClientConfig(this.clientFile)).devices.find(
+      (d) => d.deviceId === deviceId,
+    )?.secretRef;
+    if (ref === undefined) {
+      return undefined;
+    }
+    const secret = await this.options.vault.revealSecret(ref).catch(() => undefined);
+    if (secret !== undefined) {
+      this.deviceSecrets.set(deviceId, secret);
+    }
+    return secret;
+  }
+
+  /**
+   * B 端核对请求带的时间和滚动密钥（§4.3）。回 undefined 放行。
+   * - 没带：hello 放行（旧版也要能打招呼，才知道要更新）；不会 pair.rolling 的旧版交给后面，
+   *   功能商量会说要更新；会的却没带（旧配对，没有共享密钥）就拒绝，说要重新配对。
+   * - 带了：核对时间差、密钥、同一连接上不往回走。
+   */
+  private async checkAuth(
+    deviceId: string,
+    request: RemoteRequest,
+    auth: RequestAuth | undefined,
+    lastTs: number,
+  ): Promise<RemoteResponse | undefined> {
+    if (auth === undefined) {
+      if (request.op === "hello") {
+        return undefined;
+      }
+      const peer = (await readHostConfig(this.hostFile)).peers.find((p) => p.deviceId === deviceId);
+      return peer?.features?.includes("pair.rolling") === true
+        ? { ok: false, code: "denied", error: OLD_PAIRING_MESSAGE }
+        : undefined;
+    }
+    const secret = await this.peerSecret(deviceId);
+    if (secret === undefined) {
+      return { ok: false, code: "denied", error: OLD_PAIRING_MESSAGE };
+    }
+    const check = checkRequestAuth(secret, auth, this.now(), lastTs);
+    return check.ok ? undefined : { ok: false, code: check.code, error: check.error };
   }
 
   /** B 端：这台电脑缺不缺本机要求的必需功能（按它上次报的功能）。 */
@@ -821,7 +917,7 @@ export class RemoteService {
       input.viaRelayPort !== undefined
         ? await this.relayTarget(input.viaRelayPort)
         : { host: input.host, port: input.port };
-    const response = await pairWithDevice(
+    const { response, secret } = await pairWithDevice(
       target,
       { deviceId: me.deviceId, privateKey: me.privateKey },
       {
@@ -829,6 +925,7 @@ export class RemoteService {
         code: input.code.trim(),
         myName: me.name,
         features: featureFields(this.features),
+        now: this.now,
       },
     );
     if (!response.ok) {
@@ -847,9 +944,22 @@ export class RemoteService {
       port: input.viaRelayPort !== undefined ? input.viaRelayPort : input.port,
       addedAt: this.now(),
       ...(input.viaRelayPort !== undefined ? { relayPort: input.viaRelayPort } : {}),
+      // 对方是 2.2.x 时没有共享密钥：照样登记，功能商量会说要更新对方。
+      ...(secret !== undefined ? { secretRef: await this.options.vault.storeSecret(secret) } : {}),
     };
     this.pool.disconnect(deviceId);
+    const before = (await readClientConfig(this.clientFile)).devices.find(
+      (d) => d.deviceId === deviceId,
+    );
     await this.updateClient((c) => withDevice(c, device));
+    if (before?.secretRef !== undefined && before.secretRef !== device.secretRef) {
+      await this.options.vault.forgetSecret?.(before.secretRef);
+    }
+    if (secret !== undefined) {
+      this.deviceSecrets.set(deviceId, secret);
+    } else {
+      this.deviceSecrets.delete(deviceId);
+    }
     this.hellos.set(deviceId, {
       name: device.name,
       paused: response["paused"] === true,
@@ -872,7 +982,14 @@ export class RemoteService {
   async removeDevice(deviceId: string): Promise<void> {
     this.pool.disconnect(deviceId);
     this.hellos.delete(deviceId);
+    const removed = (await readClientConfig(this.clientFile)).devices.find(
+      (d) => d.deviceId === deviceId,
+    );
     await this.updateClient((c) => withoutDevice(c, deviceId));
+    this.deviceSecrets.delete(deviceId);
+    if (removed?.secretRef !== undefined) {
+      await this.options.vault.forgetSecret?.(removed.secretRef);
+    }
   }
 
   async addWorkspace(input: {
@@ -928,6 +1045,12 @@ export class RemoteService {
         const missing = missingRequiredMessage(agreement);
         if (missing !== undefined) {
           return { ok: false, code: "missing-required", error: missing };
+        }
+        if (
+          agreement.shared.includes("pair.rolling") &&
+          (await this.deviceSecret(deviceId)) === undefined
+        ) {
+          return { ok: false, code: "denied", error: OLD_PAIRING_MESSAGE };
         }
         if (!agreement.shared.includes(OP_FEATURE[request.op])) {
           return { ok: false, code: "unsupported", error: "这个工作区没有这项操作" };

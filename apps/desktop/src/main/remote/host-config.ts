@@ -40,6 +40,8 @@ export interface PairedPeer {
   readonly projectIds: readonly string[];
   /** 这台电脑上次打招呼报的功能（设计 §5.10）；没有就是没报过，当 2.1.x。B 重启后靠它查必需功能。 */
   readonly features?: readonly string[];
+  /** 共享密钥在系统加密存储里的编号（§4.3）；七-1 以前配对的没有，要重新配对。 */
+  readonly secretRef?: string;
   /** 这台电脑上次打招呼报的功能版本（§11）；没有就是没报过，当 2.2.x 及以前（全是版本 1）。 */
   readonly featureVersions?: FeatureVersionsWire;
 }
@@ -117,6 +119,9 @@ function parsePeer(raw: unknown): PairedPeer | undefined {
       : [],
     ...(features !== undefined ? { features } : {}),
     ...(versions !== undefined ? { featureVersions: encodeFeatureVersions(versions) } : {}),
+    ...(typeof r["secretRef"] === "string" && r["secretRef"] !== ""
+      ? { secretRef: r["secretRef"] }
+      : {}),
   };
 }
 

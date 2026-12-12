@@ -6,21 +6,25 @@
 
 import { expect, type Page, test } from "@playwright/test";
 import { gotoRoute, removeE2eTempDirs } from "./_launch";
-import { pairedPair, runOnRemote } from "./_remote";
+import { pairedPair } from "./_remote";
 
 test.describe.configure({ mode: "serial" });
 test.afterEach(removeE2eTempDirs);
 
 const missing = (page: Page) => page.locator('[data-testid$="-missing"]');
 
-test("B 像 2.1.x 一样不报功能：照常配对、跑命令，两边都没有任何提示", async () => {
+test("B 像 2.1.x 一样不报功能：能配对，但缺七-1 的核心功能，A 写清楚要更新对方", async () => {
   test.setTimeout(150_000);
   const { a, b, cleanup } = await pairedPair({
     host: { extraEnv: { FF_PANE_REMOTE_FEATURES: "baseline" } },
   });
   try {
-    await runOnRemote(a, 'Write-Output ("OLD_PEER_" + 6*7)', "OLD_PEER_42");
-    await expect(missing(a)).toHaveCount(0);
+    await expect(
+      a.locator('[data-testid^="remote-device-"][data-testid$="-missing"]'),
+    ).toContainText(
+      "(pair.rolling missing or version mismatch). Update FF-pane on the other computer",
+    );
+    // 旧版的 B 自己不知道有新功能，不提示（2.1.x 本来就是这样）
     await gotoRoute(b, "/settings?group=remote");
     await expect(b.locator('[data-testid^="remote-peer-"]').first()).toContainText("Online");
     await expect(missing(b)).toHaveCount(0);
@@ -32,7 +36,7 @@ test("B 像 2.1.x 一样不报功能：照常配对、跑命令，两边都没�
 test("B 没有会话记录这项附加功能：A 的会话窗口只有输入框、没有会话记录，也不提示为什么；命令照样在 B 上跑", async () => {
   test.setTimeout(150_000);
   const { a, b, cleanup } = await pairedPair({
-    host: { extraEnv: { FF_PANE_REMOTE_FEATURES: "shell,fs,relay" } },
+    host: { extraEnv: { FF_PANE_REMOTE_FEATURES: "shell,fs,pair.rolling,relay" } },
   });
   try {
     await a.getByTestId("remote-open-sessions").click();
@@ -59,7 +63,7 @@ test("B 要求 A 必须会一项 A 没有的功能：两边都写清楚缺哪项
   const { a, b, cleanup } = await pairedPair({
     host: {
       extraEnv: {
-        FF_PANE_REMOTE_FEATURES: "shell,session.read,fs,relay,x-new",
+        FF_PANE_REMOTE_FEATURES: "shell,session.read,fs,pair.rolling,relay,x-new",
         FF_PANE_REMOTE_REQUIRED_FEATURES: "x-new",
       },
     },
@@ -93,7 +97,7 @@ test("B 要求 A 必须会一项 A 没有的功能：两边都写清楚缺哪项
 test("核心功能版本对不上（§11）：两边都写落后的 A 要更新，命令发不出去", async () => {
   test.setTimeout(150_000);
   const { a, b, cleanup } = await pairedPair({
-    host: { extraEnv: { FF_PANE_REMOTE_FEATURES: "shell@2-2,fs,session.read,relay" } },
+    host: { extraEnv: { FF_PANE_REMOTE_FEATURES: "shell@2-2,fs,pair.rolling,session.read,relay" } },
   });
   try {
     await expect(
