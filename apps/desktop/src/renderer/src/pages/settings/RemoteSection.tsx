@@ -1068,10 +1068,16 @@ function PublicAccessBlock({
   const [publicPort, setPublicPort] = useState(
     view.publicAccess.port !== undefined ? String(view.publicAccess.port) : "",
   );
-  // 存好以后以存的为准（被拒时退回原来的）
+  // 存好以后以存的为准（被拒时退回原来的）。正在输入的那个框不动：先存了地址、接着在填端口时，
+  // 地址存好的结果回来不能把填了一半的端口清掉。
   useEffect(() => {
-    setPublicHost(view.publicAccess.host ?? "");
-    setPublicPort(view.publicAccess.port !== undefined ? String(view.publicAccess.port) : "");
+    const editing = document.activeElement?.getAttribute("data-testid");
+    if (editing !== "remote-host-public-host") {
+      setPublicHost(view.publicAccess.host ?? "");
+    }
+    if (editing !== "remote-host-public-port") {
+      setPublicPort(view.publicAccess.port !== undefined ? String(view.publicAccess.port) : "");
+    }
   }, [view.publicAccess.host, view.publicAccess.port]);
   const saveAddress = (): void => {
     const host = publicHost.trim();
