@@ -9,13 +9,11 @@
  */
 
 import type { DesktopInputAttach, StreamChannel } from "./desktop-host";
-import type { DesktopInjector } from "./desktop-inject-win";
+import type { DesktopInjector } from "./desktop-inject";
 import {
-  absoluteOnVirtualDesk,
   CLIPBOARD_MAX_CHARS,
   ControlArbiter,
   type DesktopInputEvent,
-  keyOf,
   LocalPriority,
   parseInputEvent,
   pointOnScreen,
@@ -178,10 +176,7 @@ export class DesktopInputHost {
       return;
     }
     for (const code of entry.held) {
-      const key = keyOf(code);
-      if (key !== undefined) {
-        injector.key(key.vk, key.extended, false);
-      }
+      injector.key(code, false);
     }
     entry.held.clear();
   }
@@ -240,16 +235,12 @@ export class DesktopInputHost {
 
   private inject(entry: InputSession, injector: DesktopInjector, event: DesktopInputEvent): void {
     if (event.t === "key") {
-      const key = keyOf(event.code);
-      if (key === undefined) {
-        return;
-      }
       if (event.down) {
         entry.held.add(event.code);
       } else {
         entry.held.delete(event.code);
       }
-      injector.key(key.vk, key.extended, event.down);
+      injector.key(event.code, event.down);
       return;
     }
     if (event.t === "wheel") {
@@ -263,14 +254,11 @@ export class DesktopInputHost {
     if (bounds === undefined) {
       return;
     }
-    const { dx, dy } = absoluteOnVirtualDesk(
-      injector.virtualDesk(),
-      pointOnScreen(bounds, event.x, event.y),
-    );
+    const point = pointOnScreen(bounds, event.x, event.y);
     if (event.t === "move") {
-      injector.move(dx, dy);
+      injector.move(point.x, point.y);
     } else {
-      injector.button(event.b, event.down, dx, dy);
+      injector.button(event.b, event.down, point.x, point.y);
     }
   }
 

@@ -80,8 +80,8 @@ test("B 开了「远控电脑」，A 打开远程桌面看得到画面；最小�
         expect.arrayContaining([
           expect.stringMatching(/^button 0 down \d+ \d+$/),
           expect.stringMatching(/^button 0 up /),
-          "key 65 down",
-          "key 65 up",
+          "key KeyA down",
+          "key KeyA up",
         ]),
       );
     // 状态栏写着本机在操作

@@ -19,7 +19,7 @@ import { createSafeStorageBackend, createSecretStore, resolveSecretsFile } from 
 import { clearAuditLog, readAuditEntries } from "./audit";
 import { isValidHost } from "./client-config";
 import { createDesktopCapture, type DesktopCaptureOptions } from "./desktop-capture";
-import { createRecordingInjector, createWindowsInjector } from "./desktop-inject-win";
+import { createInjectorFor, createRecordingInjector } from "./desktop-inject";
 import type { Rect } from "./desktop-input";
 import { DesktopInputHost } from "./desktop-input-host";
 import { type DesktopViewerOptions, DesktopViewers } from "./desktop-viewer";
@@ -369,13 +369,26 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
 /** e2e 里远程桌面收到的键鼠（只记下来，不注入）。 */
 export const e2eDesktopInputLog: string[] = [];
 
-/** 一块显示器在虚拟桌面里的位置（物理像素）。找不到就用主显示器。 */
+/**
+ * 一块显示器在桌面上的位置，单位按注入的要求：Windows 物理像素、Mac 点（就是 Electron 的单位）、
+ * Linux X11 像素（Electron 的单位乘缩放）。找不到就用主显示器。
+ */
 function displayBounds(displayId: string | undefined): Rect {
   const display =
     screen.getAllDisplays().find((d) => String(d.id) === displayId) ?? screen.getPrimaryDisplay();
-  return process.platform === "win32"
-    ? screen.dipToScreenRect(null, display.bounds)
-    : display.bounds;
+  if (process.platform === "win32") {
+    return screen.dipToScreenRect(null, display.bounds);
+  }
+  if (process.platform === "linux") {
+    const scale = display.scaleFactor;
+    return {
+      x: Math.round(display.bounds.x * scale),
+      y: Math.round(display.bounds.y * scale),
+      width: Math.round(display.bounds.width * scale),
+      height: Math.round(display.bounds.height * scale),
+    };
+  }
+  return display.bounds;
 }
 
 /** 主进程里的系统加密存储（Windows 上是 DPAPI）。 */
@@ -531,7 +544,7 @@ export async function startRemoteService(options: {
             injector:
               process.env["FF_PANE_E2E"] === "1"
                 ? createRecordingInjector(e2eDesktopInputLog)
-                : createWindowsInjector(),
+                : createInjectorFor(),
             screenBounds: (deviceId) => displayBounds(capture.screenOf(deviceId)?.displayId),
             now: () => Date.now(),
             clipboard: {

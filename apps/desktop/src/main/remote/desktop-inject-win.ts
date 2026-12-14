@@ -6,22 +6,8 @@
  */
 
 import { createRequire } from "node:module";
-import type { Rect } from "./desktop-input";
-
-/** 注入用的那几样（测试和 e2e 换成只记下来的）。 */
-export interface DesktopInjector {
-  /** 鼠标移到虚拟桌面上的绝对位置（0 到 65535）。 */
-  move(dx: number, dy: number): void;
-  button(button: 0 | 1 | 2, down: boolean, dx: number, dy: number): void;
-  /** 滚轮（120 是一格）。 */
-  wheel(dx: number, dy: number): void;
-  key(vk: number, extended: boolean, down: boolean): void;
-  /** 系统记的最后一次输入时间（毫秒，和 tick 同一个钟）。 */
-  lastInputTick(): number;
-  tick(): number;
-  /** 整个虚拟桌面（物理像素）。 */
-  virtualDesk(): Rect;
-}
+import type { DesktopInjector } from "./desktop-inject";
+import { absoluteOnVirtualDesk, keyOf, type Rect } from "./desktop-input";
 
 const INPUT_MOUSE = 0;
 const INPUT_KEYBOARD = 1;
@@ -104,14 +90,27 @@ export function createWindowsInjector(): DesktopInjector | undefined {
   const send = (...inputs: Buffer[]): void => {
     user32.SendInput(inputs.length, Buffer.concat(inputs), INPUT_SIZE);
   };
-  const absolute = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+  const virtualDesk = (): Rect => ({
+    x: user32.GetSystemMetrics(SM_XVIRTUALSCREEN),
+    y: user32.GetSystemMetrics(SM_YVIRTUALSCREEN),
+    width: user32.GetSystemMetrics(SM_CXVIRTUALSCREEN),
+    height: user32.GetSystemMetrics(SM_CYVIRTUALSCREEN),
+  });
+  /** 本机桌面上的一点（物理像素）→ SendInput 要的整个虚拟桌面上的 0 到 65535。 */
+  const absolute = (x: number, y: number) => absoluteOnVirtualDesk(virtualDesk(), { x, y });
+  const moveFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
   return {
-    move: (dx, dy) => send(mouseInput(dx, dy, 0, absolute)),
-    button: (button, down, dx, dy) => {
+    move: (x, y) => {
+      const { dx, dy } = absolute(x, y);
+      send(mouseInput(dx, dy, 0, moveFlags));
+    },
+    button: (button, down, x, y) => {
+      const { dx, dy } = absolute(x, y);
       const [pressFlag, releaseFlag] = BUTTON_FLAGS[button];
-      send(mouseInput(dx, dy, 0, absolute | (down ? pressFlag : releaseFlag)));
+      send(mouseInput(dx, dy, 0, moveFlags | (down ? pressFlag : releaseFlag)));
     },
     wheel: (dx, dy) => {
+      // Windows 的滚轮正数是往上，浏览器的 deltaY 正数是往下
       if (dy !== 0) {
         send(mouseInput(0, 0, Math.round(-dy), MOUSEEVENTF_WHEEL));
       }
@@ -119,38 +118,22 @@ export function createWindowsInjector(): DesktopInjector | undefined {
         send(mouseInput(0, 0, Math.round(dx), MOUSEEVENTF_HWHEEL));
       }
     },
-    key: (vk, extended, down) =>
-      send(keyInput(vk, (extended ? KEYEVENTF_EXTENDEDKEY : 0) | (down ? 0 : KEYEVENTF_KEYUP))),
+    key: (code, down) => {
+      const key = keyOf(code);
+      if (key !== undefined) {
+        send(
+          keyInput(
+            key.vk,
+            (key.extended ? KEYEVENTF_EXTENDEDKEY : 0) | (down ? 0 : KEYEVENTF_KEYUP),
+          ),
+        );
+      }
+    },
     lastInputTick: () => {
       const info = Buffer.alloc(8);
       info.writeUInt32LE(8, 0);
       return user32.GetLastInputInfo(info) ? info.readUInt32LE(4) : 0;
     },
     tick: () => kernel32.GetTickCount(),
-    virtualDesk: () => ({
-      x: user32.GetSystemMetrics(SM_XVIRTUALSCREEN),
-      y: user32.GetSystemMetrics(SM_YVIRTUALSCREEN),
-      width: user32.GetSystemMetrics(SM_CXVIRTUALSCREEN),
-      height: user32.GetSystemMetrics(SM_CYVIRTUALSCREEN),
-    }),
-  };
-}
-
-/** e2e 用：只记下来，不动真鼠标（开发机正被人用着）。 */
-export function createRecordingInjector(
-  log: string[],
-  virtual: Rect = { x: 0, y: 0, width: 1920, height: 1080 },
-): DesktopInjector {
-  const started = Date.now();
-  return {
-    move: (dx, dy) => log.push(`move ${dx} ${dy}`),
-    button: (button, down, dx, dy) =>
-      log.push(`button ${button} ${down ? "down" : "up"} ${dx} ${dy}`),
-    wheel: (dx, dy) => log.push(`wheel ${dx} ${dy}`),
-    key: (vk, extended, down) =>
-      log.push(`key ${vk}${extended ? " ext" : ""} ${down ? "down" : "up"}`),
-    lastInputTick: () => 0,
-    tick: () => Date.now() - started,
-    virtualDesk: () => virtual,
   };
 }

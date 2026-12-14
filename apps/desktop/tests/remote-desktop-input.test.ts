@@ -6,11 +6,13 @@
 import { describe, expect, it } from "vitest";
 import type { StreamChannel } from "../src/main/remote/desktop-host";
 import {
+  createInjectorFor,
   createRecordingInjector,
   type DesktopInjector,
-  keyInput,
-  mouseInput,
-} from "../src/main/remote/desktop-inject-win";
+  isWayland,
+} from "../src/main/remote/desktop-inject";
+import { macMoveType } from "../src/main/remote/desktop-inject-mac";
+import { keyInput, mouseInput } from "../src/main/remote/desktop-inject-win";
 import {
   absoluteOnVirtualDesk,
   CONTROL_IDLE_MS,
@@ -20,8 +22,15 @@ import {
   LocalPriority,
   parseInputEvent,
   pointOnScreen,
+  VK_BY_CODE,
 } from "../src/main/remote/desktop-input";
 import { DesktopInputHost } from "../src/main/remote/desktop-input-host";
+import {
+  MAC_KEYCODE_BY_CODE,
+  MAC_MODIFIER_FLAG_BY_CODE,
+  wheelNotches,
+  X11_KEYSYM_BY_CODE,
+} from "../src/main/remote/desktop-keymaps";
 
 describe("A 发来的键鼠", () => {
   it("位置夹在 0 到 1；按键只认表里有的；认不出的丢掉", () => {
@@ -161,7 +170,7 @@ describe("B 端的键鼠", () => {
     a1.send({ t: "button", b: 0, down: true, x: 0, y: 0 });
     a1.send({ t: "key", code: "KeyA", down: true });
     a2.send({ t: "key", code: "KeyB", down: true });
-    expect(log).toEqual(["button 0 down 0 0", "key 65 down"]);
+    expect(log).toEqual(["button 0 down 0 0", "key KeyA down"]);
     expect(a2.channel.lines.at(-1)).toMatchObject({
       type: "control",
       you: false,
@@ -170,11 +179,11 @@ describe("B 端的键鼠", () => {
     expect(a1.channel.lines.at(-1)).toMatchObject({ type: "control", you: true });
     // A 一号走了：它按着的 A 键放开；A 二号能操作了
     a1.stop();
-    expect(log.at(-1)).toBe("key 65 up");
+    expect(log.at(-1)).toBe("key KeyA up");
     a2.send({ t: "key", code: "KeyB", down: true });
-    expect(log.at(-1)).toBe("key 66 down");
+    expect(log.at(-1)).toBe("key KeyB down");
     host.closeAll();
-    expect(log.at(-1)).toBe("key 66 up");
+    expect(log.at(-1)).toBe("key KeyB up");
   });
 
   it("本机的人在动：远程输入停下（松开的键照样放），A 上写着对方本机有人在操作", async () => {
@@ -202,7 +211,7 @@ describe("B 端的键鼠", () => {
     expect(a1.channel.lines.at(-1)).toMatchObject({ type: "control", localBusy: true });
     a1.send({ t: "move", x: 0.5, y: 0.5 });
     a1.send({ t: "key", code: "KeyA", down: false });
-    expect(log).toEqual(["key 65 down", "key 65 up"]);
+    expect(log).toEqual(["key KeyA down", "key KeyA up"]);
     // 2 秒以后恢复
     tick += LOCAL_PRIORITY_MS + 10;
     await new Promise((r) => setTimeout(r, 40));
@@ -265,5 +274,60 @@ describe("剪贴板文字（§14.5）", () => {
   it("太长的不收", () => {
     expect(parseInputEvent({ t: "clipboard", text: "x".repeat(20_000) })).toBeUndefined();
     expect(parseInputEvent({ t: "clipboard", text: "好" })).toEqual({ t: "clipboard", text: "好" });
+  });
+});
+
+describe("Mac、Linux 的键（十一）", () => {
+  it("Mac 键码：字母按 ANSI 键盘的位置；Command、Option、方向键；修饰键带标记", () => {
+    expect(MAC_KEYCODE_BY_CODE.get("KeyA")).toBe(0x00);
+    expect(MAC_KEYCODE_BY_CODE.get("KeyZ")).toBe(0x06);
+    expect(MAC_KEYCODE_BY_CODE.get("Enter")).toBe(0x24);
+    expect(MAC_KEYCODE_BY_CODE.get("MetaLeft")).toBe(0x37);
+    expect(MAC_KEYCODE_BY_CODE.get("AltLeft")).toBe(0x3a);
+    expect(MAC_KEYCODE_BY_CODE.get("ArrowUp")).toBe(0x7e);
+    expect(MAC_KEYCODE_BY_CODE.get("Backspace")).toBe(0x33);
+    expect(MAC_KEYCODE_BY_CODE.get("Delete")).toBe(0x75);
+    expect(MAC_MODIFIER_FLAG_BY_CODE.get("MetaRight")).toBe(0x100000);
+    expect(MAC_MODIFIER_FLAG_BY_CODE.get("KeyA")).toBeUndefined();
+    // 26 个字母、10 个数字都有，各不相同
+    const letters = Array.from({ length: 26 }, (_, i) => `Key${String.fromCharCode(65 + i)}`);
+    const digits = Array.from({ length: 10 }, (_, i) => `Digit${i}`);
+    const codes = [...letters, ...digits].map((c) => MAC_KEYCODE_BY_CODE.get(c));
+    expect(codes.every((c) => c !== undefined)).toBe(true);
+    expect(new Set(codes).size).toBe(36);
+  });
+
+  it("X11 keysym：字母按小写、F 键、方向键、小键盘", () => {
+    expect(X11_KEYSYM_BY_CODE.get("KeyA")).toBe(0x61);
+    expect(X11_KEYSYM_BY_CODE.get("F1")).toBe(0xffbe);
+    expect(X11_KEYSYM_BY_CODE.get("F12")).toBe(0xffc9);
+    expect(X11_KEYSYM_BY_CODE.get("ArrowLeft")).toBe(0xff51);
+    expect(X11_KEYSYM_BY_CODE.get("Numpad5")).toBe(0xffb5);
+    expect(X11_KEYSYM_BY_CODE.get("Enter")).toBe(0xff0d);
+    // Windows 能发的键，X11 表里都有
+    for (const code of VK_BY_CODE.keys()) {
+      expect(X11_KEYSYM_BY_CODE.has(code), code).toBe(true);
+    }
+  });
+
+  it("滚轮按格算、至少一格；Mac 按着键移动发拖动事件", () => {
+    expect(wheelNotches(0)).toBe(0);
+    expect(wheelNotches(120)).toBe(1);
+    expect(wheelNotches(-360)).toBe(-3);
+    expect(wheelNotches(30)).toBe(1);
+    expect(macMoveType(new Set())).toBe(5);
+    expect(macMoveType(new Set([0]))).toBe(6);
+    expect(macMoveType(new Set([2]))).toBe(7);
+    expect(macMoveType(new Set([1]))).toBe(27);
+  });
+
+  it("按系统挑注入的：Linux Wayland、没有 DISPLAY 的只能看；别的系统不认", () => {
+    expect(
+      createInjectorFor("linux", { XDG_SESSION_TYPE: "wayland", DISPLAY: ":0" }),
+    ).toBeUndefined();
+    expect(createInjectorFor("linux", {})).toBeUndefined();
+    expect(createInjectorFor("freebsd", {})).toBeUndefined();
+    expect(isWayland("linux", { XDG_SESSION_TYPE: "wayland" })).toBe(true);
+    expect(isWayland("darwin", { XDG_SESSION_TYPE: "wayland" })).toBe(false);
   });
 });
