@@ -5,7 +5,11 @@
  * - 没有钥匙环（basic_text）时不存密钥。
  */
 
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { stablePosixHostScript } from "../src/main/remote/remote-main";
 import { LINUX_USERNS_COMMANDS, linuxSandboxStatus } from "../src/main/remote/sandbox-admin";
 import {
   type SandboxSessionSpec,
@@ -81,5 +85,27 @@ describe("密钥存储：Linux 上没有钥匙环时不存", () => {
         throw new Error("app not ready");
       }),
     ).toBe(false);
+  });
+});
+
+describe("会话脚本放在固定的位置（AppImage 的路径每次都变）", () => {
+  it("复制到 <数据目录>/remote/session-host.sh，内容变了才重写；源文件没了就用原路径", () => {
+    const root = mkdtempSync(join(tmpdir(), "ffpane-stable-"));
+    try {
+      const res = join(root, "res");
+      mkdirSync(res);
+      writeFileSync(join(res, "session-host.sh"), "echo v1\n");
+      const data = join(root, "data");
+      const target = stablePosixHostScript(join(res, "session-host.ps1"), data);
+      expect(target).toBe(join(data, "remote", "session-host.sh"));
+      expect(readFileSync(target, "utf8")).toBe("echo v1\n");
+      writeFileSync(join(res, "session-host.sh"), "echo v2\n");
+      stablePosixHostScript(join(res, "session-host.ps1"), data);
+      expect(readFileSync(target, "utf8")).toBe("echo v2\n");
+      const missing = join(root, "nowhere", "session-host.ps1");
+      expect(stablePosixHostScript(missing, data)).toBe(join(root, "nowhere", "session-host.sh"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

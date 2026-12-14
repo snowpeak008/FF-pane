@@ -57,6 +57,7 @@ jobs:
           pnpm exec vitest run
           tests/remote-posix-session.test.ts
           tests/remote-posix-sandbox.test.ts
+          tests/remote-linux.test.ts
           tests/remote-session.test.ts
           tests/remote-basics.test.ts
           tests/remote-public.test.ts

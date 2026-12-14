@@ -3,7 +3,7 @@
  * 规矩在 remote-service.ts 和各个模块里；这里只把界面的请求转过去，出错回人能看懂的话。
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { isWorkbenchPermissionLevel, sandboxNetworkDomainsFor } from "@ff-pane/shared";
@@ -383,6 +383,26 @@ export function resolveSrtWinPath(): string {
 }
 
 /**
+ * Mac、Linux：会话脚本复制一份到 ~/.aiworkbench/remote/session-host.sh 再用（九）。
+ * Linux 的 AppImage 每次启动把程序挂在 /tmp/.mount_<随机> 下，路径会变，沙盒里也不一定读得到 FUSE 挂载；
+ * 放在本人目录里路径固定、沙盒读得到。内容变了（升级）才重写。复制不了就用原来的。
+ */
+export function stablePosixHostScript(hostScriptPs1: string, globalRoot: string): string {
+  const source = hostScriptPs1.replace(/\.ps1$/i, ".sh");
+  const target = join(globalRoot, "remote", "session-host.sh");
+  try {
+    const content = readFileSync(source, "utf8");
+    if (!existsSync(target) || readFileSync(target, "utf8") !== content) {
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content, "utf8");
+    }
+    return target;
+  } catch {
+    return source;
+  }
+}
+
+/**
  * Linux 沙盒用的 apply-seccomp 在哪（九；安装版里被解包到 app.asar.unpacked）。没有就是 undefined，
  * sandbox-runtime 照样能跑，只是挡不住沙盒里的程序连 Unix 套接字。
  */
@@ -490,6 +510,9 @@ export async function startRemoteService(options: {
       new HostSessions({
         globalRoot: options.globalRoot,
         hostScript: options.hostScript,
+        ...(process.platform !== "win32"
+          ? { hostScriptSh: stablePosixHostScript(options.hostScript, options.globalRoot) }
+          : {}),
         sandboxEntry: options.sandboxEntry,
         execPath: options.execPath,
         srtWinPath: resolveSrtWinPath,

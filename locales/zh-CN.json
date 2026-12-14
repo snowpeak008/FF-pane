@@ -1828,7 +1828,7 @@
       "addresses": "本机报给配对过的电脑的地址（{{count}} 个）",
       "addressesHint": "对方按局域网 → Tailscale → 公网 → 云服务器中转的顺序试。公网地址只在开了「允许从公网连接」时报。",
       "firewallMac": "第一次会问「是否允许 FF-pane 接受传入网络连接」，选「允许」。macOS 15 起还要在 系统设置 → 隐私与安全性 → 本地网络 里打开 FF-pane，不然连不到局域网里的电脑。",
-      "firewallLinux": "开着防火墙的要放行端口 {{port}}：ufw 用 sudo ufw allow {{port}}/tcp；firewalld 用 sudo firewall-cmd --add-port={{port}}/tcp --permanent，再 sudo firewall-cmd --reload。"
+      "firewallLinux": "开着防火墙的要放行 TCP 端口 {{port}}（连接）和 UDP 端口 47211（局域网里找设备）：ufw 用 sudo ufw allow {{port}}/tcp 和 sudo ufw allow 47211/udp；firewalld 用 sudo firewall-cmd --permanent --add-port={{port}}/tcp --add-port=47211/udp，再 sudo firewall-cmd --reload。"
     },
     "shares": {
       "title": "开放的项目",

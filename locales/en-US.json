@@ -1828,7 +1828,7 @@
       "addresses": "Addresses this computer tells paired computers ({{count}})",
       "addressesHint": "The other side tries LAN → Tailscale → internet → cloud relay in that order. Public addresses are only told when \"Allow connections from the internet\" is on.",
       "firewallMac": "The first time, macOS asks whether FF-pane may accept incoming network connections: choose Allow. From macOS 15 on, also turn on FF-pane in System Settings → Privacy & Security → Local Network, or it cannot reach computers on the LAN.",
-      "firewallLinux": "With a firewall on, open port {{port}}: for ufw run sudo ufw allow {{port}}/tcp; for firewalld run sudo firewall-cmd --add-port={{port}}/tcp --permanent and then sudo firewall-cmd --reload."
+      "firewallLinux": "With a firewall on, open TCP port {{port}} (connections) and UDP port 47211 (finding devices on the LAN): for ufw run sudo ufw allow {{port}}/tcp and sudo ufw allow 47211/udp; for firewalld run sudo firewall-cmd --permanent --add-port={{port}}/tcp --add-port=47211/udp and then sudo firewall-cmd --reload."
     },
     "shares": {
       "title": "Opened projects",
