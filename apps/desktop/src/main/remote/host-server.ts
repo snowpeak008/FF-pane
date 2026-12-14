@@ -451,6 +451,8 @@ export async function startHostServer(
   // 连上一声不吭的连接它管不着（七-3 第 1 步）。
   const sockets = new Set<Socket>();
   const tcp = createServer((socket) => {
+    // 和 A 那边一样关掉攒小包：每条请求都是几个小包一来一回
+    socket.setNoDelay(true);
     const ip = socket.remoteAddress ?? "";
     const kind = classify(ip);
     const origin: ConnectionOrigin | undefined =

@@ -336,6 +336,9 @@ async function chaosProxy(
   const sockets = new Set<Socket>();
   const server: Server = createServer((client) => {
     const upstream = createConnection({ host: "127.0.0.1", port: targetPort });
+    // 代理只是模拟断线，自己不攒小包（真的网络上路由器也不攒）
+    client.setNoDelay(true);
+    upstream.setNoDelay(true);
     sockets.add(client);
     sockets.add(upstream);
     const cut = () => {

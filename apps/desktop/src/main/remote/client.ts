@@ -201,6 +201,8 @@ export function openConnection(
         next(false as never);
       },
     });
+    // 关掉 TCP 攒小包（Nagle）：ssh2 默认不关，一来一回的小包在 Linux 上每次要多等约 40 毫秒
+    client.setNoDelay(true);
   });
 }
 
