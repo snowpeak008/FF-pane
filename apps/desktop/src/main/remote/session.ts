@@ -71,13 +71,43 @@ export function clipOutput(
   };
 }
 
-/** 解析会话脚本的一行输出。 */
+/**
+ * 解析会话脚本的一行输出。`outr` 是 zsh / bash 版的原样输出（不编码，八），当成 out；
+ * 别的种类后面是 base64。
+ */
 export function parseHostLine(line: string): { kind: string; text: string } | undefined {
-  const match = /^@@FF (\w+) ?(.*)$/.exec(line.trim());
+  const match = /^@@FF (\w+) ?(.*)$/.exec(line.replace(/\r$/, ""));
   if (match?.[1] === undefined) {
     return undefined;
   }
-  return { kind: match[1], text: Buffer.from(match[2] ?? "", "base64").toString("utf8") };
+  if (match[1] === "outr") {
+    return { kind: "out", text: match[2] ?? "" };
+  }
+  return { kind: match[1], text: Buffer.from((match[2] ?? "").trim(), "base64").toString("utf8") };
+}
+
+/**
+ * 连同子进程一起结束。Windows 用 taskkill /T；Mac、Linux 上会话进程起的时候自成一个进程组（detached），
+ * 结束整个进程组（八）。
+ */
+export function killProcessGroup(
+  child: ChildProcess,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  const pid = child.pid;
+  if (pid !== undefined) {
+    if (platform === "win32") {
+      // 沙盒里的命令由 srt-win 的 --held-by 跟着结束
+      spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
+    } else {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // 进程组已经没了
+      }
+    }
+  }
+  child.kill("SIGKILL");
 }
 
 export class RemoteSession {
@@ -310,11 +340,9 @@ export class RemoteSession {
     const child = this.child;
     this.child = undefined;
     this.ready = undefined;
-    if (child?.pid !== undefined) {
-      // 连同子进程一起结束（沙盒里的命令由 srt-win 的 --held-by 跟着结束）
-      spawn("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+    if (child !== undefined) {
+      killProcessGroup(child);
     }
-    child?.kill();
   }
 
   async close(): Promise<void> {

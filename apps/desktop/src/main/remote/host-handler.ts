@@ -7,7 +7,13 @@ import { minPermissionLevel, type WorkbenchPermissionLevel } from "@ff-pane/shar
 import type { AuditLogger } from "./audit";
 import type { HostAddress } from "./host-addresses";
 import type { HostConfig, PairedPeer, RemoteShare } from "./host-config";
-import { peerShares, sameFeatures, sameFeatureVersions, switchOn } from "./host-config";
+import {
+  isPosixShell,
+  peerShares,
+  sameFeatures,
+  sameFeatureVersions,
+  switchOn,
+} from "./host-config";
 import type { ConnectionOrigin } from "./host-server";
 import type { MsgLedger } from "./msg-ledger";
 import {
@@ -220,6 +226,20 @@ export function createHostHandler(deps: HostHandlerDeps) {
     if (share === undefined || project === undefined) {
       audit(false, "没开放这个项目");
       return remoteError("no-project", "对方没给这台电脑开放这个项目（或者已经收回）");
+    }
+    // 八：A 不会 shell.posix（2.5.0 及以前）会把 zsh / bash 当成 PowerShell 写命令，不给它跑
+    if (
+      isPosixShell(share.shell) &&
+      (request.op === "shell.exec" ||
+        request.op === "shell.poll" ||
+        request.op === "shell.interrupt") &&
+      !agreement.shared.includes("shell.posix")
+    ) {
+      audit(false, "A 太旧，不会 zsh / bash");
+      return remoteError(
+        "unsupported",
+        `对方（B）的这个项目用 ${share.shell} 跑命令，本机（A）的 FF-pane 太旧，会把它当成 PowerShell：先更新本机的 FF-pane。看文件、写文件照常能用`,
+      );
     }
     // 管理记录同步（§6）：不是执行者的操作，不受档位和暂停管；带编号的只执行一次。
     if (

@@ -40,7 +40,7 @@ export interface RemoteWorkspaceInfo {
   readonly remoteProjectId: string;
   readonly remoteProjectName?: string;
   readonly maxPermission?: WorkbenchPermissionLevel;
-  readonly shell?: "powershell" | "cmd";
+  readonly shell?: "powershell" | "cmd" | "zsh" | "bash";
   readonly state?: string;
   /** 两边都会的操作（设计 §5.10）；还没打过招呼就没有。 */
   readonly ops?: readonly RemoteOp[];
@@ -170,6 +170,14 @@ function waitSec(args: Record<string, unknown>): number {
   }
   return Math.min(SHELL_WAIT_MAX_SEC, Math.max(0, Math.floor(value)));
 }
+
+/** 对方的命令行怎么叫（八：多了 zsh、bash）。 */
+const SHELL_NAME: Readonly<Record<"powershell" | "cmd" | "zsh" | "bash", string>> = {
+  powershell: "PowerShell",
+  cmd: "cmd",
+  zsh: "zsh",
+  bash: "bash",
+};
 
 const LEVEL_NAME: Readonly<Record<WorkbenchPermissionLevel, string>> = {
   "read-only": "只读",
@@ -314,7 +322,7 @@ async function runRemoteTool(
           (w) =>
             `- ${w.label}：${w.deviceName} 上的「${w.remoteProjectName ?? w.remoteProjectId}」${
               w.maxPermission !== undefined ? `，对方上限「${LEVEL_NAME[w.maxPermission]}」` : ""
-            }${w.shell !== undefined ? `，命令行 ${w.shell === "cmd" ? "cmd" : "PowerShell"}` : ""}${
+            }${w.shell !== undefined ? `，命令行 ${SHELL_NAME[w.shell]}` : ""}${
               w.state !== undefined ? `，${w.state === "online" ? "在线" : "现在连不上"}` : ""
             }${w.mirror !== undefined ? `\n  ${mirrorLine(w.mirror, deps.now())}` : ""}${
               w.blocked !== undefined
@@ -889,7 +897,7 @@ export function remoteRoleNote(list: readonly RemoteWorkspaceInfo[]): string | u
     ),
     "",
     `- 你自带的执行命令、改文件工具只作用于本机。要动对方电脑上的东西，一律用工作台工具：看文件、列目录、看会话记录用 ${REMOTE_VIEW_TOOL_NAME}；跑命令、写文件用 ${REMOTE_TOOL_NAME}。不要在本机建同名文件冒充。`,
-    "- 命令在对方的一个常驻 PowerShell（或 cmd）会话里跑，当前目录和变量会保留；长命令先返回「还在跑」，用 poll 取后面的输出。",
+    `- 命令在对方的一个常驻会话里跑（${[...new Set(list.map((w) => SHELL_NAME[w.shell ?? "powershell"]))].join("、")}，按对方的命令行写命令；zsh、bash 里标准输出和标准错误合在一起），当前目录和变量会保留；长命令先返回「还在跑」，用 poll 取后面的输出。`,
     "- 在对方那里能做什么，取你窗口的档和对方给这个项目的上限里低的那个。被拒、对方暂停了，照结果里说的办，不要换着法子绕过。",
     ...list.flatMap((w) =>
       w.mirror !== undefined

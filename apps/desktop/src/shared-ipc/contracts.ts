@@ -639,7 +639,7 @@ export interface ExternalLinksActionResult {
 
 // ---------- 远程主机（docs/远程主机开发计划.md） ----------
 
-export type RemoteShellKind = "powershell" | "cmd";
+export type RemoteShellKind = "powershell" | "cmd" | "zsh" | "bash";
 
 /** B 端：一个开放项目。 */
 export interface RemoteShareView {
@@ -828,6 +828,8 @@ export interface RemoteBlockedSourceView {
 
 /** B 端（本机）：设置里「本机」一栏。 */
 export interface RemoteHostView {
+  /** 本机是哪个系统（win32、darwin、linux；八）：命令行能选哪些、防火墙说明怎么写。 */
+  readonly platform: string;
   readonly deviceId: string;
   readonly name: string;
   readonly fingerprint: string;

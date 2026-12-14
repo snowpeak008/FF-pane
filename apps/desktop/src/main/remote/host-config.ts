@@ -26,8 +26,26 @@ import {
 import { parseRecipes, type Recipe } from "./recipes";
 
 export const DEFAULT_REMOTE_PORT = 47210;
-export const REMOTE_SHELLS = ["powershell", "cmd"] as const;
+export const REMOTE_SHELLS = ["powershell", "cmd", "zsh", "bash"] as const;
 export type RemoteShell = (typeof REMOTE_SHELLS)[number];
+/** zsh、bash（Mac、Linux，八）。 */
+export type PosixShell = "zsh" | "bash";
+
+export function isPosixShell(shell: string): shell is PosixShell {
+  return shell === "zsh" || shell === "bash";
+}
+
+/** 每个系统能选的命令行，第一个是默认的（Mac 默认 zsh，Linux 默认 bash）。 */
+export function remoteShellsFor(platform: NodeJS.Platform): readonly RemoteShell[] {
+  if (platform === "win32") {
+    return ["powershell", "cmd"];
+  }
+  return platform === "darwin" ? ["zsh", "bash"] : ["bash", "zsh"];
+}
+
+export function defaultRemoteShell(platform: NodeJS.Platform = process.platform): RemoteShell {
+  return remoteShellsFor(platform)[0] ?? "powershell";
+}
 
 export interface RemoteShare {
   readonly projectId: string;
@@ -127,7 +145,7 @@ function parseShare(raw: unknown): RemoteShare | undefined {
     maxPermission: isWorkbenchPermissionLevel(r["maxPermission"])
       ? r["maxPermission"]
       : "read-only",
-    shell: isRemoteShell(r["shell"]) ? r["shell"] : "powershell",
+    shell: isRemoteShell(r["shell"]) ? r["shell"] : defaultRemoteShell(),
     ...(Array.isArray(r["recipes"]) && r["recipes"].length > 0
       ? { recipes: parseRecipes(r["recipes"]) }
       : {}),

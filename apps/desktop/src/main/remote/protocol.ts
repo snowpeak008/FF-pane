@@ -71,6 +71,11 @@ export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "recipe", version: 1, min: 1, core: false },
   /** 存代码（七-2 第 4 步，§6.3）：A 上留一份 B 项目源码的只读镜像。附加功能。 */
   { name: "mirror", version: 1, min: 1, core: false },
+  /**
+   * zsh、bash 会话（八，§10）。附加功能。没有它的 A（2.5.0 及以前）把不是 cmd 的命令行都当成 PowerShell，
+   * B 不给它在 zsh / bash 里跑命令，只能用文件功能。
+   */
+  { name: "shell.posix", version: 1, min: 1, core: false },
   /** 地址列表（七-3 第 2 步，§5）：B 打招呼时报自己的各个地址，A 按局域网 → 公网 → 中转选路。附加功能。 */
   { name: "addrs", version: 1, min: 1, core: false },
   { name: "session.read", version: 1, min: 1, core: false },

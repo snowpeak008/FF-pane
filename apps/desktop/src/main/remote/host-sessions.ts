@@ -23,9 +23,11 @@ import {
   sha256Of,
   writeRemoteFile,
 } from "./fs-ops";
+import { isPosixShell, type PosixShell, type RemoteShell } from "./host-config";
 import type { ApprovedRequest } from "./host-handler";
 import { remoteDir } from "./identity";
 import { type RemoteRequest, type RemoteResponse, remoteError } from "./protocol";
+import type { SandboxSessionSpec } from "./sandbox-session-entry";
 import { type ExecResult, RemoteSession, type SessionEvent } from "./session";
 import { placeTransfer } from "./transfer-host";
 
@@ -38,12 +40,46 @@ export function resolvePowerShell(exists: (path: string) => boolean = existsSync
   return exists(POWERSHELL_7) ? POWERSHELL_7 : WINDOWS_POWERSHELL;
 }
 
+/** zsh、bash 在哪（八）。系统自带的位置优先，不走 PATH（PATH 能被改）。 */
+export function resolvePosixShell(
+  shell: PosixShell,
+  exists: (path: string) => boolean = existsSync,
+): string {
+  const candidates =
+    shell === "zsh"
+      ? ["/bin/zsh", "/usr/bin/zsh", "/usr/local/bin/zsh", "/opt/homebrew/bin/zsh"]
+      : ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"];
+  const found = candidates.find((path) => exists(path));
+  if (found === undefined) {
+    throw new Error(`这台电脑上没有 ${shell}：在设置 → 远程的开放项目里换一个命令行`);
+  }
+  return found;
+}
+
+/**
+ * zsh / bash 会话的启动参数：用登录 shell 起（读 .zprofile / .bash_profile，PATH 里才有 Homebrew 这类工具），
+ * 参数是收件目录和起始目录。
+ */
+export function posixSessionArgv(
+  shellPath: string,
+  hostScriptSh: string,
+  inbox: string,
+  startDir: string,
+): readonly string[] {
+  return [shellPath, "-l", hostScriptSh, inbox, startDir];
+}
+
 export type SessionMode = "sandbox" | "full";
 
 export interface HostSessionsDeps {
   readonly globalRoot: string;
   /** session-host.ps1 的完整路径。 */
   readonly hostScript: string;
+  /** session-host.sh 的完整路径（zsh / bash 会话，八）。没给就是 session-host.ps1 旁边那个。 */
+  readonly hostScriptSh?: string;
+  /** 测试用：假装是哪个系统、zsh / bash 在哪。 */
+  readonly platform?: NodeJS.Platform;
+  readonly posixShellPath?: (shell: PosixShell) => string;
   /** 沙盒小进程脚本（remote-sandbox-session.js）。 */
   readonly sandboxEntry: string;
   /** 跑沙盒小进程的 Electron（以 node 身份）。 */
@@ -63,7 +99,7 @@ export interface HostSessionsDeps {
       readonly inbox: string;
       readonly startDir: string;
       readonly projectRoot: string;
-      readonly shell: "powershell" | "cmd";
+      readonly shell: RemoteShell;
       readonly projectId: string;
     },
   ) => ChildProcess;
@@ -76,7 +112,7 @@ export interface HostSessionInfo {
   readonly projectId: string;
   readonly projectName: string;
   readonly mode: SessionMode;
-  readonly shell: "powershell" | "cmd";
+  readonly shell: RemoteShell;
   readonly busy: boolean;
   readonly manual: boolean;
   readonly cwd: string;
@@ -126,6 +162,20 @@ export class HostSessions {
           projectId: approved.project.id,
         });
       }
+      if (mode === "full" && isPosixShell(shell)) {
+        // Mac、Linux：用 B 主人的身份起 zsh / bash，自成一个进程组（停的时候整组结束）
+        const [exe = "", ...args] = posixSessionArgv(
+          this.posixShell(shell),
+          this.hostScriptSh,
+          inbox,
+          startDir,
+        );
+        return spawn(exe, args, {
+          cwd: projectRoot,
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+      }
       if (mode === "full") {
         return spawn(
           resolvePowerShell(),
@@ -152,6 +202,28 @@ export class HostSessions {
     };
   }
 
+  private get platform(): NodeJS.Platform {
+    return this.deps.platform ?? process.platform;
+  }
+
+  /** 这个系统上能不能用这个命令行（Windows 上没有 zsh / bash 会话，Mac、Linux 上没有 PowerShell 会话）。 */
+  private checkShell(shell: RemoteShell): void {
+    const windows = this.platform === "win32";
+    if (windows === isPosixShell(shell)) {
+      throw new Error(
+        `这台电脑（${windows ? "Windows" : this.platform === "darwin" ? "macOS" : "Linux"}）上没有 ${shell} 会话：请 B 的主人在设置 → 远程的开放项目里换一个命令行`,
+      );
+    }
+  }
+
+  private get hostScriptSh(): string {
+    return this.deps.hostScriptSh ?? this.deps.hostScript.replace(/\.ps1$/i, ".sh");
+  }
+
+  private posixShell(shell: PosixShell): string {
+    return (this.deps.posixShellPath ?? resolvePosixShell)(shell);
+  }
+
   private async ensureSession(approved: ApprovedRequest, mode: SessionMode): Promise<Entry> {
     const id = this.key(approved.peer.deviceId, approved.project.id, mode);
     const existing = this.entries.get(id);
@@ -159,16 +231,22 @@ export class HostSessions {
       return existing;
     }
     const inbox = join(remoteDir(this.deps.globalRoot), "sessions", id);
+    if (this.deps.launcher === undefined) {
+      this.checkShell(approved.share.shell);
+    }
     let launch = this.launcherFor(mode, approved);
     if (mode === "sandbox" && this.deps.launcher === undefined) {
       const domains = await this.deps.allowedDomains(approved.project.id);
       const projectRoot = approved.project.rootPath;
       const shell = approved.share.shell;
       launch = ({ inbox: box, startDir }) => {
-        const spec = {
-          srtWin: this.deps.srtWinPath(),
-          powershell: resolvePowerShell(),
-          hostScript: this.deps.hostScript,
+        const posix = isPosixShell(shell);
+        const spec: SandboxSessionSpec = {
+          platform: this.platform,
+          srtWin: posix ? "" : this.deps.srtWinPath(),
+          powershell: posix ? "" : resolvePowerShell(),
+          hostScript: posix ? this.hostScriptSh : this.deps.hostScript,
+          ...(posix ? { shellPath: this.posixShell(shell) } : {}),
           inbox: box,
           projectRoot,
           startDir,
@@ -181,6 +259,8 @@ export class HostSessions {
           {
             cwd: projectRoot,
             windowsHide: true,
+            // Mac、Linux：沙盒小进程自成一个进程组，停的时候连同沙盒里的会话整组结束
+            detached: posix,
             stdio: ["ignore", "pipe", "pipe"],
             env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
           },

@@ -62,12 +62,14 @@ import {
   type HostConfig,
   hostConfigFile,
   isDeviceId,
+  isRemoteShell,
   type PairedPeer,
   type PublicAccess,
   projectOwner,
   publicEnabled,
   type RemoteShare,
   readHostConfig,
+  remoteShellsFor,
   withEnabled,
   withoutPeer,
   withoutShare,
@@ -307,7 +309,7 @@ function parseShares(raw: unknown): RemotePeerShareView[] {
           r["maxPermission"] === "yolo"
             ? r["maxPermission"]
             : "read-only",
-        shell: r["shell"] === "cmd" ? "cmd" : "powershell",
+        shell: isRemoteShell(r["shell"]) ? r["shell"] : "powershell",
       });
     }
   }
@@ -1441,6 +1443,7 @@ export class RemoteService {
     const me = this.me();
     const pairing = this.pairing.current();
     return {
+      platform: process.platform,
       deviceId: me.deviceId,
       name: me.name,
       fingerprint: me.fingerprint,
@@ -1583,6 +1586,10 @@ export class RemoteService {
     const projects = await this.options.listProjects();
     if (!projects.some((p) => p.id === share.projectId)) {
       throw new Error("没有这个项目");
+    }
+    // 八：只能选这个系统上有的命令行（Windows 上 PowerShell、cmd，Mac、Linux 上 zsh、bash）
+    if (!remoteShellsFor(process.platform).includes(share.shell)) {
+      throw new Error(`这台电脑上没有 ${share.shell} 会话`);
     }
     await this.updateHost((c) => withShare(c, share));
   }

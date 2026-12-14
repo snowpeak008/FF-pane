@@ -249,7 +249,7 @@ describe("B 端配置", () => {
       JSON.stringify({
         enabled: true,
         port: 80,
-        shares: [{ projectId: "p1", maxPermission: "超级", shell: "bash" }, { projectId: "" }],
+        shares: [{ projectId: "p1", maxPermission: "超级", shell: "fish" }, { projectId: "" }],
         peers: [{ deviceId: PEER_ID, publicKey: key, projectIds: ["p1", 3] }, { deviceId: "x y" }],
       }),
     );

@@ -237,7 +237,10 @@ describe.skipIf(!onWindows)("B 端按有效档执行", () => {
       addNote: (_id, note) => notes.push(note),
       now: () => Date.now(),
       launcher: (_mode, spec) =>
-        launchFull(spec.shell)({ inbox: spec.inbox, startDir: spec.startDir }),
+        launchFull(spec.shell === "cmd" ? "cmd" : "powershell")({
+          inbox: spec.inbox,
+          startDir: spec.startDir,
+        }),
     });
     cleanups.push(() => sessions.close());
     const approved = (permission: ApprovedRequest["permission"]): ApprovedRequest => ({

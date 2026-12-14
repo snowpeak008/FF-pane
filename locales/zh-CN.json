@@ -1792,7 +1792,9 @@
     },
     "shell": {
       "powershell": "PowerShell",
-      "cmd": "cmd"
+      "cmd": "cmd",
+      "zsh": "zsh",
+      "bash": "bash"
     },
     "host": {
       "title": "本机",

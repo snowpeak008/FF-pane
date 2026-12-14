@@ -41,7 +41,13 @@ import { RemoteSessionsDialog } from "../remote/RemoteSessionsDialog";
 import { RemoteRecipesButton } from "./RemoteRecipesDialog";
 
 const selectClass = cn(inputVariants({}), "w-40 cursor-pointer");
-const SHELLS: readonly RemoteShellKind[] = ["powershell", "cmd"];
+/** 每个系统能选的命令行，第一个是默认的（和主进程 remoteShellsFor 一样，八）。 */
+function shellsFor(platform: string): readonly RemoteShellKind[] {
+  if (platform === "win32") {
+    return ["powershell", "cmd"];
+  }
+  return platform === "darwin" ? ["zsh", "bash"] : ["bash", "zsh"];
+}
 
 function shortFp(fingerprint: string): string {
   return fingerprint.replace(/^SHA256:/, "").slice(0, 8);
@@ -412,7 +418,7 @@ function ThisDevicePanel(): ReactElement {
                 );
               }}
             >
-              {SHELLS.map((shell) => (
+              {shellsFor(view.platform).map((shell) => (
                 <option key={shell} value={shell}>
                   {t(`remote.shell.${shell}`)}
                 </option>
@@ -464,7 +470,7 @@ function ThisDevicePanel(): ReactElement {
                   invokeQuery("remote:share-set", {
                     projectId,
                     maxPermission: "edit-exec",
-                    shell: "powershell",
+                    shell: shellsFor(view.platform)[0] ?? "powershell",
                   }),
                 );
               }}
