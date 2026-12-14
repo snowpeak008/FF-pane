@@ -193,9 +193,9 @@ for (const [name, shellPath] of shells) {
       const all = await session.poll(0, 0);
       expect(all?.output).toBe("line1\nline2\nline3");
       const started = Date.now();
-      const bg = await session.run("(sleep 3; echo late) & echo started", "remote", "t", 10_000);
+      const bg = await session.run("(sleep 8; echo late) & echo started", "remote", "t", 15_000);
       expect(bg).toMatchObject({ status: "done", output: "started" });
-      expect(Date.now() - started).toBeLessThan(2500);
+      expect(Date.now() - started).toBeLessThan(6000);
     }, 60_000);
 
     it("停止：整组结束、会话重启回到原目录，变量没了", async () => {

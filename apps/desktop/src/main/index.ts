@@ -399,7 +399,9 @@ async function bootstrap(): Promise<void> {
         devRendererUrl !== undefined
           ? { url: `${devRendererUrl.replace(/\/$/, "")}/desktop-capture.html` }
           : { file: join(moduleDir, "../renderer/desktop-capture.html") },
-      fake: process.env["FF_PANE_E2E"] === "1" || process.env["FF_PANE_DESKTOP_FAKE"] === "1",
+      fake:
+        (process.env["FF_PANE_E2E"] === "1" && process.env["FF_PANE_DESKTOP_REAL"] !== "1") ||
+        process.env["FF_PANE_DESKTOP_FAKE"] === "1",
       log: (message) => console.warn(`[remote] ${message}`),
     },
     // 十：远程桌面 A 端看画面的窗口
