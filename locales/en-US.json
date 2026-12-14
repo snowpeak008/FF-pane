@@ -2014,7 +2014,8 @@
       "install": "Install sandbox",
       "hint": "At \"Edit + run commands\", commands from other computers run under a sandbox account and can only write this project. Without the sandbox such commands are refused. It is the same sandbox Claude windows use; install once.",
       "confirmTitle": "Install the sandbox?",
-      "confirmBody": "Windows asks once for administrator approval. It creates a restricted account named srt-sandbox and lets it read the tools in your user folder (credential stores excluded); the first time can take a few minutes."
+      "confirmBody": "Windows asks once for administrator approval. It creates a restricted account named srt-sandbox and lets it read the tools in your user folder (credential stores excluded); the first time can take a few minutes.",
+      "linuxInstall": "Install with the line for your system in a terminal (needs sudo), then come back to this page:"
     },
     "relay": {
       "title": "Cloud relay",

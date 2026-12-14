@@ -1,12 +1,16 @@
 /**
- * 远程主机：B 上的沙盒装没装、装一次（R2.8）。
+ * 远程主机：B 上的沙盒装没装、装一次（R2.8；八、九加了 Mac、Linux）。
  *
  * 用的是 Anthropic 的 sandbox-runtime（和 Claude 窗口的沙盒是同一套，装一次两边都能用）。
- * 状态：跑 `srt-win user status`（不用管理员）；安装：库里的 installWindowsSandboxAsync（弹一次 UAC），
- * 装完会让沙盒能读本机用户目录里的工具（凭据存放处除外），第一次可能要几分钟。
+ * - Windows：状态跑 `srt-win user status`（不用管理员）；安装用库里的 installWindowsSandboxAsync（弹一次 UAC），
+ *   装完会让沙盒能读本机用户目录里的工具（凭据存放处除外），第一次可能要几分钟。
+ * - Mac：用系统自带的 sandbox-exec，不用装。
+ * - Linux：要 bubblewrap、socat、ripgrep（sandbox-runtime 查得出缺哪个）。FF-pane 不替人装（要 sudo），
+ *   给出各发行版的安装命令；没装好就不跑命令，不退成用主人的身份跑。
  */
 
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 
 /** 这一版 sandbox-runtime 要的安装版本（0.0.83 是 3）。 */
 export const EXPECTED_SETUP_VERSION = 3;
@@ -21,6 +25,33 @@ export type RemoteSandboxState =
 export interface RemoteSandboxStatus {
   readonly state: RemoteSandboxState;
   readonly detail?: string;
+  /** 能不能在 FF-pane 里点一下装（只有 Windows 能）。 */
+  readonly canInstall?: boolean;
+  /** 要人自己在终端里跑的安装命令（Linux）。 */
+  readonly installCommands?: readonly string[];
+}
+
+/** Linux 上装沙盒要的东西：各发行版一行。 */
+export const LINUX_INSTALL_COMMANDS: readonly string[] = [
+  "Debian / Ubuntu：sudo apt install bubblewrap socat ripgrep",
+  "Fedora：sudo dnf install bubblewrap socat ripgrep",
+  "Arch：sudo pacman -S bubblewrap socat ripgrep",
+  "openSUSE：sudo zypper install bubblewrap socat ripgrep",
+];
+
+/** Mac 自带的 sandbox-exec。 */
+export const MAC_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
+
+/** Linux：sandbox-runtime 查出来缺的东西 → 状态。 */
+export function linuxSandboxStatus(errors: readonly string[]): RemoteSandboxStatus {
+  if (errors.length === 0) {
+    return { state: "installed" };
+  }
+  return {
+    state: "not-installed",
+    detail: `缺：${errors.join("；")}`,
+    installCommands: LINUX_INSTALL_COMMANDS,
+  };
 }
 
 export function parseUserStatus(text: string): RemoteSandboxStatus {
@@ -44,10 +75,34 @@ export function parseUserStatus(text: string): RemoteSandboxStatus {
   }
 }
 
-export function readSandboxStatus(srtWin: string): Promise<RemoteSandboxStatus> {
-  if (process.platform !== "win32") {
-    return Promise.resolve({ state: "unsupported" });
+export async function readSandboxStatus(
+  srtWin: string,
+  platform: NodeJS.Platform = process.platform,
+  exists: (path: string) => boolean = existsSync,
+): Promise<RemoteSandboxStatus> {
+  if (platform === "darwin") {
+    return exists(MAC_SANDBOX_EXEC)
+      ? { state: "installed", detail: "macOS 自带，不用装" }
+      : { state: "unsupported", detail: `这台 Mac 上没有 ${MAC_SANDBOX_EXEC}` };
   }
+  if (platform === "linux") {
+    try {
+      const { SandboxManager } = await import("@anthropic-ai/sandbox-runtime");
+      return linuxSandboxStatus(SandboxManager.checkDependencies().errors);
+    } catch (error) {
+      return { state: "unknown", detail: error instanceof Error ? error.message : String(error) };
+    }
+  }
+  if (platform !== "win32") {
+    return { state: "unsupported" };
+  }
+  const windows = await readWindowsStatus(srtWin);
+  return windows.state === "not-installed" || windows.state === "outdated"
+    ? { ...windows, canInstall: true }
+    : windows;
+}
+
+function readWindowsStatus(srtWin: string): Promise<RemoteSandboxStatus> {
   return new Promise((resolve) => {
     execFile(
       srtWin,
@@ -67,7 +122,17 @@ export function readSandboxStatus(srtWin: string): Promise<RemoteSandboxStatus> 
 /** 安装（弹一次 UAC）。返回是否装好；用户点了「否」返回 cancelled。 */
 export async function installSandbox(
   srtWin: string,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<{ readonly ok: boolean; readonly cancelled?: boolean; readonly error?: string }> {
+  if (platform !== "win32") {
+    return {
+      ok: false,
+      error:
+        platform === "darwin"
+          ? "Mac 用系统自带的沙盒，不用装"
+          : "Linux 上要自己在终端里装（要 sudo）：照设置里写的命令装好，再回来刷新",
+    };
+  }
   try {
     const lib = await import("@anthropic-ai/sandbox-runtime");
     const result = await lib.installWindowsSandboxAsync({

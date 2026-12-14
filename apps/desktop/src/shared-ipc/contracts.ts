@@ -1055,6 +1055,10 @@ export interface RemoteClientSessionView {
 export interface RemoteSandboxStatusView {
   readonly state: "installed" | "not-installed" | "outdated" | "unsupported" | "unknown";
   readonly detail?: string;
+  /** 能不能在 FF-pane 里点一下装（只有 Windows 能）。 */
+  readonly canInstall?: boolean;
+  /** 要人自己在终端里跑的安装命令（Linux）。 */
+  readonly installCommands?: readonly string[];
 }
 
 /** 云服务器中转（第四期）。 */

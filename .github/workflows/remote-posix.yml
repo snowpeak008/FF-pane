@@ -1,0 +1,66 @@
+# 远程主机在 Mac、Linux 上的真测试（docs/远程多平台与联机方式计划.md §19、§20）。
+# 开发机只有 Windows：zsh / bash 会话脚本、按进程组停、Mac 的 sandbox-exec、Linux 的 bubblewrap 沙盒都在这里真跑。
+# 只跑远程这几组单测，不跑整套（整套 CI 见 ci.yml）。
+name: Remote POSIX (macOS / Linux)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/desktop/src/main/remote/**"
+      - "apps/desktop/resources/remote/**"
+      - "apps/desktop/tests/remote-*.test.ts"
+      - ".github/workflows/remote-posix.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: remote-posix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  remote-posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm + Node.js
+        uses: pnpm/setup@v2
+        with:
+          runtime: node@24
+          cache: true
+          install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Linux 沙盒要 bubblewrap、socat、ripgrep；zsh 拿来再跑一遍会话脚本。
+      # Ubuntu 24.04 默认不让普通用户建用户命名空间（AppArmor），bubblewrap 起不来：测试机上放开（§20 第 1 步给用户的说明里也写）。
+      - name: Install sandbox tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat ripgrep zsh
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      # workspace 包的 dist/ 是 desktop 测试的前置
+      - name: Build workspace packages
+        run: pnpm -r --filter "./packages/**" run build
+
+      - name: Remote tests
+        working-directory: apps/desktop
+        run: >-
+          pnpm exec vitest run
+          tests/remote-posix-session.test.ts
+          tests/remote-posix-sandbox.test.ts
+          tests/remote-session.test.ts
+          tests/remote-basics.test.ts
+          tests/remote-public.test.ts
+          tests/remote-addresses.test.ts
+          tests/remote-route.test.ts
+          tests/remote-connection.test.ts
+          tests/remote-msg-ack.test.ts

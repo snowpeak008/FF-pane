@@ -140,7 +140,7 @@ function SandboxRow(): ReactElement {
       {status.detail !== undefined ? (
         <span className="text-2xs text-fg-subtle">{status.detail}</span>
       ) : null}
-      {status.state === "not-installed" || status.state === "outdated" ? (
+      {status.canInstall === true ? (
         <Button
           size="sm"
           variant="secondary"
@@ -150,6 +150,16 @@ function SandboxRow(): ReactElement {
         >
           {t("remote.sandbox.install")}
         </Button>
+      ) : null}
+      {status.installCommands !== undefined ? (
+        <div className="flex w-full flex-col gap-0.5" data-testid="remote-sandbox-commands">
+          <span className="text-2xs text-fg-muted">{t("remote.sandbox.linuxInstall")}</span>
+          {status.installCommands.map((line) => (
+            <code key={line} className="select-all text-2xs text-fg">
+              {line}
+            </code>
+          ))}
+        </div>
       ) : null}
       <p className="w-full text-2xs text-fg-subtle">{t("remote.sandbox.hint")}</p>
       <ConfirmDialog
