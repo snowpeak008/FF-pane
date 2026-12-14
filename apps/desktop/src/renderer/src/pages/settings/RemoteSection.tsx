@@ -227,14 +227,20 @@ function ThisDevicePanel(): ReactElement {
       prev.some((id) => given.has(id)) ? prev.filter((id) => !given.has(id)) : prev,
     );
   }, [view]);
-  // 配对自己关了（10 分钟没配上）：说一声
-  const hadPairing = useRef(false);
+  // 配对自己关了（10 分钟没配上）：说一声。配上了、自己点了取消的不说（码在到点之前就没了）。
+  const lastPairingEnd = useRef<number | undefined>(undefined);
   useEffect(() => {
-    const has = view?.pairing !== undefined;
-    if (hadPairing.current && !has && view !== undefined) {
+    const endsAt = view?.pairing?.endsAt;
+    const before = lastPairingEnd.current;
+    if (
+      before !== undefined &&
+      endsAt === undefined &&
+      view !== undefined &&
+      Date.now() >= before - 3000
+    ) {
       toast.message(t("remote.pairing.closed"));
     }
-    hadPairing.current = has;
+    lastPairingEnd.current = endsAt;
   }, [view, t]);
   const pausedFor = useCountdown(view?.pairing?.pausedUntil);
   // 码到点就换：倒数到 0 时马上取新码，不等下一次 3 秒的刷新。
