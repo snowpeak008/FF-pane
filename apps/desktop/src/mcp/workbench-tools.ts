@@ -805,7 +805,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_remote",
     description:
-      "在本项目挂在别的电脑上的远程工作区里干活（命令经 FF-pane 的 SSH 发过去，输出原文传回来）。结果最前面如果写着你的命令被用户手动停了，先用 action=ack、interruption=中断编号 回一声知道了，不要重试。action=shell 在对方的常驻 PowerShell（或 cmd）会话里执行 command，当前目录和变量会保留，最多等 waitSec 秒（默认 30，最多 120），没跑完返回「还在跑」；poll 取还在跑的命令后来的输出；interrupt 停掉（会话重启、回到原目录）；write 写对方项目里的文件（path、content，二进制传 base64: true，2 MB 以内）；大文件、二进制、整个目录用 send（本机项目里的 path → 对方）或 fetch（对方项目里的 path → 本机），后台传、马上回编号，先进收件区，到了再用 place（id、dest）放进项目，要对方开了「传文件」才行；recipe 按对方登记的做法跑程序（recipe 写做法的名字，params 只能填登记过的参数，最多等 waitSec 秒，没跑完回运行编号），recipe_stop 按 runId 停。能做什么取你窗口的档和对方上限里低的那个。你自带的执行命令、改文件工具只作用于本机。",
+      "在本项目挂在别的电脑上的远程工作区里干活（命令经 FF-pane 的 SSH 发过去，输出原文传回来）。结果最前面如果写着你的命令被用户手动停了，先用 action=ack、interruption=中断编号 回一声知道了，不要重试。action=shell 在对方的常驻 PowerShell（或 cmd）会话里执行 command，当前目录和变量会保留，最多等 waitSec 秒（默认 30，最多 120），没跑完返回「还在跑」；poll 取还在跑的命令后来的输出；interrupt 停掉（会话重启、回到原目录）；write 写对方项目里的文件（path、content，二进制传 base64: true，2 MB 以内）；大文件、二进制、整个目录用 send（本机项目里的 path → 对方）或 fetch（对方项目里的 path → 本机），后台传、马上回编号，先进收件区，到了再用 place（id、dest）放进项目，要对方开了「传文件」才行；recipe 按对方登记的做法跑程序（recipe 写做法的名字，params 只能填登记过的参数，最多等 waitSec 秒，没跑完回运行编号），recipe_stop 按 runId 停；screenshot 截做法里对方定好的那个窗口（recipe 写做法的名字，比如看 Unity 编辑器的画面），回一张图。能做什么取你窗口的档和对方上限里低的那个。你自带的执行命令、改文件工具只作用于本机。",
     inputSchema: {
       type: "object",
       properties: {
@@ -822,6 +822,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
             "place",
             "recipe",
             "recipe_stop",
+            "screenshot",
           ],
         },
         workspace: { type: "string", description: "远程工作区的名字。项目只有一个时可不填。" },
@@ -833,7 +834,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
             "write、fetch：相对对方项目根目录的路径；send：相对本机项目根目录的文件或目录。",
         },
         id: { type: "string", description: "place：传输编号（send、fetch 回的）。" },
-        recipe: { type: "string", description: "recipe：做法的名字。" },
+        recipe: { type: "string", description: "recipe、screenshot：做法的名字。" },
         params: {
           type: "object",
           description: "recipe：AI 能填的参数，名字对值，值是字符串。",

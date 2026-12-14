@@ -46,7 +46,7 @@ import {
   resolveProjectLayout,
 } from "@ff-pane/storage";
 import { app, type BrowserWindow, shell } from "electron";
-import type { McpToolResult } from "../../mcp/protocol";
+import { type McpToolResult, toolImagesOf } from "../../mcp/protocol";
 import {
   WORKBENCH_MCP_SERVER_VERSION,
   workbenchToolCallTimeoutMs,
@@ -1534,11 +1534,18 @@ export async function createWorkbenchCliLayer(
           if (!decided.ok) {
             return { text: "控制通道拒绝了这次工具调用。", isError: true };
           }
-          const result = decided.result as { readonly text?: unknown; readonly isError?: unknown };
+          const result = decided.result as {
+            readonly text?: unknown;
+            readonly isError?: unknown;
+            readonly images?: unknown;
+          };
           const text = typeof result?.text === "string" ? result.text : "";
+          // 十二：远程截窗口回的图跟着带过去
+          const images = toolImagesOf(result?.images);
           return {
             text: text.length > 0 ? text : "工具没有返回内容。",
             ...(result?.isError === true ? { isError: true } : {}),
+            ...(images.length > 0 ? { images } : {}),
           };
         });
         try {

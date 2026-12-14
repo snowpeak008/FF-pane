@@ -79,6 +79,21 @@ export interface McpToolResult {
    * 模型要能看见失败原因并自己调整，走协议错误它就只知道"调用没成功"。
    */
   readonly isError?: boolean;
+  /** 给模型看的图（十二：截窗口）：MCP 的 image 内容，跟在文本后面。 */
+  readonly images?: readonly { readonly data: string; readonly mimeType: string }[];
+}
+
+/** 从别处转来的结果里挑出能用的图（data、mimeType 都是字符串的才要；十二）。 */
+export function toolImagesOf(raw: unknown): NonNullable<McpToolResult["images"]> {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.flatMap((item: unknown) => {
+    const image = item as { readonly data?: unknown; readonly mimeType?: unknown } | null;
+    return typeof image?.data === "string" && typeof image.mimeType === "string"
+      ? [{ data: image.data, mimeType: image.mimeType }]
+      : [];
+  });
 }
 
 /** 工具执行器（由宿主注入；本层不认识 SQLite）。 */
@@ -181,7 +196,14 @@ export async function handleMcpMessage(
         };
       }
       return ok(id, {
-        content: [{ type: "text", text: result.text }],
+        content: [
+          { type: "text", text: result.text },
+          ...(result.images ?? []).map((image) => ({
+            type: "image",
+            data: image.data,
+            mimeType: image.mimeType,
+          })),
+        ],
         ...(result.isError === true ? { isError: true } : {}),
       });
     }

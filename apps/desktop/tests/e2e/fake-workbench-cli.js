@@ -123,6 +123,9 @@ function toolText(response) {
   return {
     text: typeof content?.text === "string" ? content.text : "",
     isError: result.isError === true,
+    images: Array.isArray(result.content)
+      ? result.content.filter((item) => item?.type === "image")
+      : [],
   };
 }
 
@@ -297,6 +300,16 @@ async function main() {
     const long = await tool("ffpane_remote", { action: "recipe", recipe: "E2E Long", waitSec: 0 });
     process.stdout.write(
       `FFPANE_RECIPE_LONG=${long.text.includes("还在跑") ? "running" : `bad:${long.text.slice(0, 200)}`}\n`,
+    );
+    // 十二：截做法里写死的那个窗口（e2e 里 B 用假窗口），结果里有一张图
+    const shot = await tool("ffpane_remote", { action: "screenshot", recipe: "E2E Long" });
+    const image = shot.images[0];
+    process.stdout.write(
+      `FFPANE_RECIPE_SHOT=${!shot.isError && image?.mimeType === "image/png" && image.data.length > 20 && shot.text.includes("Unity 2022") ? "ok" : `bad:${shot.text.slice(0, 200)}`}\n`,
+    );
+    const noShot = await tool("ffpane_remote", { action: "screenshot", recipe: "E2E Tests" });
+    process.stdout.write(
+      `FFPANE_RECIPE_NOSHOT=${noShot.isError && noShot.images.length === 0 ? "denied" : "allowed"}\n`,
     );
     process.stdout.write("FFPANE_RECIPE_DONE=1\n");
     keepAlive();

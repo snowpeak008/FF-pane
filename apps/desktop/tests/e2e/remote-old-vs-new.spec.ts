@@ -46,6 +46,10 @@ const old = previousApp();
 const legacy =
   old?.version !== undefined &&
   old.version.localeCompare("2.3.0", undefined, { numeric: true }) < 0;
+/** 上一个正式版在七-3（2.5.0）以前：不报地址列表，A 只能照配对时的地址连。 */
+const noAddrs =
+  old?.version !== undefined &&
+  old.version.localeCompare("2.5.0", undefined, { numeric: true }) < 0;
 
 test.skip(
   old === undefined,
@@ -65,13 +69,14 @@ test("B 是上一个正式版、A 是这次的", async () => {
       );
       return;
     }
-    // 核心功能一样：连得上、命令照跑；旧版 B 不报地址列表，A 照配对时的地址连
+    // 核心功能一样：连得上、命令照跑。2.5.0 以前的 B 不报地址列表，A 照配对时的地址连；
+    // 2.5.0 及以后的 B 报地址，A 可能换到它报的局域网地址上
     await expect(a.locator('[data-testid^="remote-device-"][data-testid$="-missing"]')).toHaveCount(
       0,
     );
     await expect(
       a.locator('[data-testid^="remote-device-"][data-testid$="-route-detail"]'),
-    ).toContainText(/Via 127\.0\.0\.1:\d+/);
+    ).toContainText(noAddrs ? /Via 127\.0\.0\.1:\d+/ : /Via [0-9.]+:\d+/);
     await runOnRemote(a, 'Write-Output ("OLD_B_" + 6*7)', "OLD_B_42");
   } finally {
     await cleanup();

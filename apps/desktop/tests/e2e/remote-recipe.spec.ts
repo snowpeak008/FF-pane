@@ -153,6 +153,8 @@ test("做法：B 从模板登记、A 的 AI 只能按登记的做法跑、拿到
         params: [],
         maxMinutes: 10,
         protectedDirs: [],
+        // 十二：AI 能截的窗口（e2e 里 B 用假窗口，有一个像 Unity 编辑器）
+        captureWindow: "- Unity",
       },
     })) as { ok: boolean; error?: string };
     expect(saved.error).toBeUndefined();
@@ -257,6 +259,8 @@ test("做法：B 从模板登记、A 的 AI 只能按登记的做法跑、拿到
     expect(replay).toContain("FFPANE_RECIPE_MISSING=denied");
     expect(replay).toContain("FFPANE_RECIPE_RUN=ok");
     expect(replay).toContain("FFPANE_RECIPE_LONG=running");
+    expect(replay).toContain("FFPANE_RECIPE_SHOT=ok");
+    expect(replay).toContain("FFPANE_RECIPE_NOSHOT=denied");
 
     // ---- §15.2：人关掉这个执行者的窗口：先说清楚它在 B 上跑着什么、属于哪个任务，再点一次才关 ----
     await win.getByRole("button", { name: "Close window" }).click();

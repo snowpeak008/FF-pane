@@ -82,6 +82,7 @@ const ACTION_OP: Readonly<Record<string, RemoteOp>> = {
   recipe_stop: "recipe.stop",
   recipes: "recipe.list",
   recipe_status: "recipe.status",
+  screenshot: "recipe.capture",
 };
 
 /** 这个工作区能用的 action；ops 不知道时当都能用（真发出去时还会再查）。 */
@@ -151,10 +152,22 @@ export interface RemoteToolDeps {
   };
 }
 
+/** 给模型看的图（MCP 的 image 内容）。 */
+export interface ToolImage {
+  /** base64。 */
+  readonly data: string;
+  readonly mimeType: string;
+}
+
 export interface RemoteToolResult {
   readonly text: string;
   readonly isError?: boolean;
+  /** 截窗口回的图（十二）。 */
+  readonly images?: readonly ToolImage[];
 }
+
+/** 截图最多多大（base64 的字数）：B 那边压到 3 MB 以内，这里再挡一下。 */
+const SHOT_MAX_BASE64 = 4.5 * 1024 * 1024;
 
 const fail = (text: string): RemoteToolResult => ({ text, isError: true });
 
@@ -300,6 +313,7 @@ async function runRemoteTool(
     "place",
     "recipe",
     "recipe_stop",
+    "screenshot",
   ];
   if (
     name === REMOTE_VIEW_TOOL_NAME ? !viewActions.includes(action) : !doActions.includes(action)
@@ -386,7 +400,8 @@ async function runRemoteTool(
     action === "recipe" ||
     action === "recipe_stop" ||
     action === "recipes" ||
-    action === "recipe_status"
+    action === "recipe_status" ||
+    action === "screenshot"
   ) {
     return runRecipeAction(action, args, caller, workspace, deps, (request, timeoutMs) =>
       send(request, timeoutMs),
@@ -593,7 +608,7 @@ const RECIPE_STATUS_TEXT: Readonly<Record<string, string>> = {
 
 /** 做法（§9.2）：列、跑、查、停。只能用对方登记过的做法，参数只能填登记过的、格式对的。 */
 async function runRecipeAction(
-  action: "recipe" | "recipe_stop" | "recipes" | "recipe_status",
+  action: "recipe" | "recipe_stop" | "recipes" | "recipe_status" | "screenshot",
   args: Record<string, unknown>,
   caller: RemoteToolCaller,
   workspace: RemoteWorkspaceInfo,
@@ -619,6 +634,7 @@ async function runRecipeAction(
       minFreeMemoryGb?: number;
       protectsDirs: number;
       needsReview?: boolean;
+      capture?: boolean;
     }[];
     if (list.length === 0) {
       return {
@@ -641,8 +657,10 @@ async function runRecipeAction(
             }；最长 ${r.maxMinutes} 分钟${r.lock !== undefined ? `，要拿「${r.lock}」锁（同一台电脑一次一个）` : ""}${
               r.minFreeMemoryGb !== undefined ? `，要 ${r.minFreeMemoryGb} GB 可用内存` : ""
             }${r.protectsDirs > 0 ? `，有 ${r.protectsDirs} 个保护的目录（碰了会被停）` : ""}${
-              r.needsReview === true ? "。现在用不了：上次碰了保护的目录，等对方的主人看过" : ""
-            }`,
+              r.capture === true
+                ? `，能截它的窗口（${REMOTE_TOOL_NAME} 的 screenshot，只截对方定好的那个窗口）`
+                : ""
+            }${r.needsReview === true ? "。现在用不了：上次碰了保护的目录，等对方的主人看过" : ""}`,
         )
         .join("\n")}${notesText(response)}`,
     };
@@ -726,7 +744,7 @@ async function runRecipeAction(
   }
   const name = str(args, "recipe")?.trim() ?? "";
   if (name === "") {
-    return fail("recipe 要带 recipe（做法的名字，用 ffpane_remote_view 的 recipes 看有哪些）");
+    return fail(`${action} 要带 recipe（做法的名字，用 ffpane_remote_view 的 recipes 看有哪些）`);
   }
   // §9.3：执行者只能用自己当前任务里管理者允许的做法；不问人、不弹窗，直接拒并让它汇报
   const task = await deps.taskOf?.(caller.projectId, caller.id);
@@ -739,6 +757,35 @@ async function runRecipeAction(
             allowed.length > 0 ? `（允许的：${task.allow?.recipes?.join("、")}）` : ""
           }。要的话汇报给管理者，请它在任务里允许；不要换着法子绕过。`,
     );
+  }
+  if (action === "screenshot") {
+    const response = await send(
+      { op: "recipe.capture", projectId, recipe: name, caller: remoteCaller },
+      60_000,
+    );
+    if (!response.ok) {
+      return fail(errorText(response, workspace));
+    }
+    const image = response["image"] as Record<string, unknown> | undefined;
+    const data = image?.["data"];
+    const mimeType = image?.["mimeType"];
+    if (
+      typeof data !== "string" ||
+      data.length === 0 ||
+      data.length > SHOT_MAX_BASE64 ||
+      (mimeType !== "image/jpeg" && mimeType !== "image/png")
+    ) {
+      return fail(`[${workspace.label}] 对方回的截图不对（空的或者太大）`);
+    }
+    const title = typeof image?.["title"] === "string" ? image["title"] : "";
+    const size =
+      typeof image?.["width"] === "number" && typeof image?.["height"] === "number"
+        ? `，${image["width"]}×${image["height"]}`
+        : "";
+    return {
+      text: `[${workspace.label}] 按做法「${name}」截的窗口「${title.slice(0, 200)}」${size}：${notesText(response)}`,
+      images: [{ data, mimeType }],
+    };
   }
   const raw = args["params"];
   const params: Record<string, string> = {};
@@ -910,6 +957,7 @@ export function remoteRoleNote(list: readonly RemoteWorkspaceInfo[]): string | u
     "- 管理者派活时在任务里写明在哪个工作区做；汇报时写明在哪个工作区改了什么。",
     `- 管理者：派要出沙盒的活（跑 Unity 这类）或要传可执行文件时，先用 ${REMOTE_VIEW_TOOL_NAME} 的 recipes 看清每个做法的风险（占哪把锁、最长多久、要多少内存、保护哪些目录），再用 ffpane_tasks 的 allow 在那条任务里写明允许哪些做法、哪些文件类型；执行者只能用自己当前任务里允许的。`,
     `- 必须出沙盒的事（比如跑 Unity）只能用对方登记的「做法」：${REMOTE_VIEW_TOOL_NAME} 的 recipes 看有哪些，${REMOTE_TOOL_NAME} 的 recipe 跑（只能填登记过的参数），recipe_status 查。不要用 shell 自己去跑这些程序。只能用你当前任务里管理者允许的做法，没允许的会被拒，要用就汇报给管理者。碰了保护的目录会被停，停了就汇报，不要再跑。`,
+    `- 要看对方程序的画面（比如 Unity 编辑器），用 ${REMOTE_TOOL_NAME} 的 screenshot（recipe 写做法的名字）：只能截做法里对方定好的那个窗口，规矩和按做法跑一样（任务里要允许这个做法）。`,
     `- 大文件、二进制文件、整个目录用传文件：${REMOTE_TOOL_NAME} 的 send（本机 → 对方）、fetch（对方 → 本机），后台传、马上回编号；先进收件区，用 ${REMOTE_VIEW_TOOL_NAME} 的 transfers 查，到了再用 place 放进项目。要对方的主人开了「传文件」才能传；可执行文件（.exe、.dll、.bat、.ps1、.sh 这类）不收。`,
   ].join("\n");
 }

@@ -50,6 +50,11 @@ export interface Recipe {
    * （30 秒内有输入）时先不开，回「用户正在操作」；命令行的做法照常跑。
    */
   readonly gui?: boolean;
+  /**
+   * 截窗口（十二，§9.4）：AI 用这个做法能截的窗口，按标题里包含的字认（不分大小写）。
+   * 只截对得上的那一个窗口，不截整个屏幕。不写就不能截。
+   */
+  readonly captureWindow?: string;
   /** 上次碰了保护的目录：B 的主人点「我看过了」之前这个做法不能再用。 */
   readonly needsReview?: {
     readonly at: number;
@@ -156,6 +161,8 @@ export function recipeTemplates(platform: NodeJS.Platform): readonly RecipeTempl
       template: "unity-capture",
       name: "Unity 有界面拍图",
       gui: true,
+      // Unity 编辑器的标题是「场景 - 项目 - 平台 - Unity 2022.3……」；Unity Hub 的标题对不上
+      captureWindow: "- Unity",
       program: unity,
       args: [
         "-noaudio",
@@ -250,6 +257,12 @@ export function recipeError(recipe: Recipe): string | undefined {
   ) {
     return "结束标记最长 200 个字";
   }
+  if (
+    recipe.captureWindow !== undefined &&
+    (recipe.captureWindow.trim().length < 2 || recipe.captureWindow.length > 200)
+  ) {
+    return "截窗口写窗口标题里包含的字，2 到 200 个字";
+  }
   return undefined;
 }
 
@@ -305,6 +318,9 @@ export function coerceRecipe(item: unknown): Recipe | undefined {
       ? { endMarker: r["endMarker"] }
       : {}),
     ...(r["gui"] === true ? { gui: true } : {}),
+    ...(typeof r["captureWindow"] === "string" && r["captureWindow"].trim() !== ""
+      ? { captureWindow: r["captureWindow"].trim() }
+      : {}),
     ...(typeof review === "object" &&
     review !== null &&
     typeof review["at"] === "number" &&

@@ -10,7 +10,7 @@ import { createConnection } from "node:net";
 import { createInterface } from "node:readline";
 import { FF_PANE_WB_PIPE_ENV, FF_PANE_WINDOW_TOKEN_ENV } from "@ff-pane/core";
 import { clampWaitSeconds } from "../main/workbench/online-hub";
-import { handleMcpLine, type McpServerOptions, type McpToolResult } from "./protocol";
+import { handleMcpLine, type McpServerOptions, type McpToolResult, toolImagesOf } from "./protocol";
 import { WORKBENCH_MCP_SERVER_NAME, WORKBENCH_MCP_TOOLS } from "./workbench-tools";
 
 export const WORKBENCH_MCP_SERVER_VERSION = "1.0.0";
@@ -91,16 +91,22 @@ export function callControlTool(
       try {
         const parsed = JSON.parse(line) as {
           readonly ok?: unknown;
-          readonly result?: { readonly text?: unknown; readonly isError?: unknown };
+          readonly result?: {
+            readonly text?: unknown;
+            readonly isError?: unknown;
+            readonly images?: unknown;
+          };
         };
         if (parsed.ok !== true) {
           finish({ text: "控制通道拒绝了这次工具调用。", isError: true });
           return;
         }
         const text = typeof parsed.result?.text === "string" ? parsed.result.text : "";
+        const images = toolImagesOf(parsed.result?.images);
         finish({
           text: text.length > 0 ? text : "工具没有返回内容。",
           ...(parsed.result?.isError === true ? { isError: true } : {}),
+          ...(images.length > 0 ? { images } : {}),
         });
       } catch {
         finish({ text: "控制通道返回了无法解析的内容。", isError: true });

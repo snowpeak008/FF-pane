@@ -404,6 +404,10 @@ async function bootstrap(): Promise<void> {
         process.env["FF_PANE_DESKTOP_FAKE"] === "1",
       log: (message) => console.warn(`[remote] ${message}`),
     },
+    // 十二：截窗口给 AI 看。e2e 用假窗口（不截开发机上真的窗口）。
+    windowCapture: {
+      fake: process.env["FF_PANE_E2E"] === "1" && process.env["FF_PANE_WINDOW_REAL"] !== "1",
+    },
     // 十：远程桌面 A 端看画面的窗口
     desktopViewer: {
       preload: join(moduleDir, "../preload/desktop.cjs"),

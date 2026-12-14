@@ -4,6 +4,7 @@
 
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, symlink } from "node:fs/promises";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildCodexMcpOverrides } from "@ff-pane/adapters";
@@ -1590,6 +1591,37 @@ describe("sidecar", () => {
     expect(result.isError).toBe(true);
     expect(result.content?.[0]?.text).toContain("字面量");
     expect(result.content?.[0]?.text).toContain("重启");
+  });
+
+  it("工具回的图（十二：远程截窗口）经控制通道原样带回来", async () => {
+    const pipe =
+      process.platform === "win32"
+        ? `\\\\.\\pipe\\ffpane-img-${Date.now().toString(36)}`
+        : join(tempDir(), "img.sock");
+    const server = createNetServer((socket) => {
+      socket.once("data", () => {
+        socket.end(
+          `${JSON.stringify({
+            v: 1,
+            ok: true,
+            result: {
+              text: "截到了",
+              images: [{ data: "QUJD", mimeType: "image/png" }, { data: 1 }],
+            },
+          })}\n`,
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(pipe, resolve));
+    try {
+      const result = await callControlTool(pipe, "token", "ffpane_remote", {});
+      expect(result).toEqual({
+        text: "截到了",
+        images: [{ data: "QUJD", mimeType: "image/png" }],
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("控制通道断开时返回中文错误", async () => {

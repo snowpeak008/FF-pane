@@ -748,6 +748,8 @@ export interface RemoteRecipeView {
   readonly endMarker?: string;
   /** 带界面：有人在远程桌面上操作时先不开（十，§15.2）。 */
   readonly gui?: boolean;
+  /** 截窗口：AI 能截的窗口，按标题里包含的字认（十二，§9.4）。 */
+  readonly captureWindow?: string;
   /** 上次碰了保护的目录，等 B 的主人点「我看过了」。 */
   readonly needsReview?: {
     readonly at: number;

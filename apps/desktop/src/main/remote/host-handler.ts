@@ -341,7 +341,9 @@ export function createHostHandler(deps: HostHandlerDeps) {
     // 做法（§9.2）：暂停时不能起、不能停（停也算动手）；列、查照常。带编号的只执行一次。
     if (isRecipeRequest(request)) {
       if (
-        (request.op === "recipe.run" || request.op === "recipe.stop") &&
+        (request.op === "recipe.run" ||
+          request.op === "recipe.stop" ||
+          request.op === "recipe.capture") &&
         deps.isPaused(peer.deviceId)
       ) {
         audit(false, "暂停中");

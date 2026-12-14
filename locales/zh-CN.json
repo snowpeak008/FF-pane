@@ -2084,7 +2084,8 @@
         "transferCancel": "取消传输",
         "switchRequest": "请求打开开关",
         "recipeRun": "按做法跑",
-        "recipeStop": "停做法"
+        "recipeStop": "停做法",
+        "recipeCapture": "截窗口"
       },
       "exitOk": "成功",
       "exitFailed": "失败（代码 {{code}}）",
@@ -2180,7 +2181,9 @@
       },
       "endMarker": "结束标记（可不填）",
       "endMarkerHint": "程序自己跑完时一定会写到输出或任务目录日志里的一句话（比如 Unity 日志最后那句）。退出了却没看到它，就算「被外部结束」，那台电脑的任务转给用户定。不写就不认。",
-      "gui": "带界面（会开窗口、抢屏幕）：有人在远程桌面上操作这台电脑时先不开"
+      "gui": "带界面（会开窗口、抢屏幕）：有人在远程桌面上操作这台电脑时先不开",
+      "captureWindow": "截窗口（AI 能截的窗口，写窗口标题里包含的字）",
+      "captureWindowHint": "只截标题里有这些字的那一个窗口（不分大小写），不截整个屏幕、不截 FF-pane 自己的窗口；对得上的有好几个就不截。Unity 编辑器写「- Unity」（Unity Hub 对不上）。不写就不能截。"
     },
     "address": {
       "source": {

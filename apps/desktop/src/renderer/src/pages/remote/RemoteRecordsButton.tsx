@@ -36,6 +36,7 @@ const OP_KEYS: Readonly<Record<string, string>> = {
   "switch.request": "switchRequest",
   "recipe.run": "recipeRun",
   "recipe.stop": "recipeStop",
+  "recipe.capture": "recipeCapture",
 };
 const THREAD_STATUS = ["done", "blocked", "failed", "progress"];
 

@@ -192,6 +192,7 @@ import { createTransferHost, TransferQuota, transferQuotaFile } from "./transfer
 import { type TransferRecord, TransferRunner } from "./transfer-runner";
 import { cancelInbox, chunkSha, listInbox, readFileChunk } from "./transfer-store";
 import { type SsdpAnswer, UpnpMapper } from "./upnp";
+import type { CaptureWindow } from "./window-capture";
 
 /** 只经云服务器连的设备，局域网地址处填这个。 */
 export const RELAY_ONLY_HOST = "relay";
@@ -243,6 +244,8 @@ export interface RemoteServiceOptions {
   readonly powerBlocker?: { readonly start: () => number; readonly stop: (id: number) => void };
   /** 远程桌面 B 端的截屏、注入（十第 2、4 步；测试里换成假的）。 */
   readonly desktopDeps?: Pick<DesktopHostDeps, "screens" | "attachVideo" | "attachInput">;
+  /** 截窗口给 AI 看（十二，§9.4）：按做法里写的标题截一个窗口。没给就不能截。 */
+  readonly captureWindow?: CaptureWindow;
   /** 测试用：怎么找路由器（UPnP）。 */
   readonly upnpDiscover?: () => Promise<readonly SsdpAnswer[]>;
   /** 做法怎么起进程、查内存（测试用）。 */
@@ -2080,6 +2083,7 @@ export class RemoteService {
             ...(r.minFreeMemoryGb !== undefined ? { minFreeMemoryGb: r.minFreeMemoryGb } : {}),
             protectsDirs: r.protectedDirs.length,
             ...(r.needsReview !== undefined ? { needsReview: true } : {}),
+            ...(r.captureWindow !== undefined ? { capture: true } : {}),
           })),
         };
       case "recipe.run": {
@@ -2146,6 +2150,43 @@ export class RemoteService {
         const stopped = this.recipeRunner.stop(run.runId, `被 ${who} 停了`);
         audit(true, { command: `停 ${run.recipeName}` });
         return runResponse(stopped ?? run);
+      }
+      case "recipe.capture": {
+        // 十二（§9.4）：和按做法跑一样的规矩：要「可改+跑命令」；只截做法里写死的那个窗口
+        if (!canRun) {
+          audit(false, { command: `截窗口 ${request.recipe}`, error: "权限不够" });
+          return remoteError(
+            "denied",
+            `权限不够：截窗口要「可改+跑命令」，你在对方这个项目上的有效档是「${approved.permission}」`,
+          );
+        }
+        const recipe = findRecipe(recipes, request.recipe);
+        if (recipe === undefined) {
+          audit(false, { command: `截窗口 ${request.recipe}`, error: "没有这个做法" });
+          return remoteError(
+            "not-found",
+            `对方没登记「${request.recipe}」这个做法。登记了的：${recipes.map((r) => r.name).join("、") || "（没有）"}`,
+          );
+        }
+        if (recipe.captureWindow === undefined) {
+          audit(false, { command: `截窗口 ${recipe.name}`, error: "做法里没写截哪个窗口" });
+          return remoteError(
+            "denied",
+            `做法「${recipe.name}」没写要截哪个窗口：只能截做法里写死的窗口。要的话汇报给管理者，请用户让 B 的主人在做法里填「截窗口」`,
+          );
+        }
+        const capture = this.options.captureWindow;
+        if (capture === undefined) {
+          return remoteError("unsupported", "对方的 FF-pane 截不了窗口");
+        }
+        const shot = await capture(recipe.captureWindow);
+        audit(shot.ok, {
+          command: `截窗口 ${recipe.name}${shot.ok ? `：${shot.shot.title}` : ""}`,
+          ...(shot.ok ? {} : { error: shot.error }),
+        });
+        return shot.ok
+          ? { ok: true, recipeName: recipe.name, image: shot.shot }
+          : remoteError(shot.code, shot.error);
       }
     }
   }

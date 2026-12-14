@@ -108,6 +108,8 @@ const INBOX_MAX_LIMIT = 50;
 export interface ToolTextResult {
   readonly text: string;
   readonly isError?: boolean;
+  /** 给模型看的图（十二：远程截窗口）。 */
+  readonly images?: readonly { readonly data: string; readonly mimeType: string }[];
 }
 
 export interface ToolWindowView {

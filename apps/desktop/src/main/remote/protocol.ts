@@ -80,6 +80,8 @@ export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "shell.posix", version: 1, min: 1, core: false },
   /** 地址列表（七-3 第 2 步，§5）：B 打招呼时报自己的各个地址，A 按局域网 → 公网 → 中转选路。附加功能。 */
   { name: "addrs", version: 1, min: 1, core: false },
+  /** 截窗口给 AI 看（十二，§9.4）：只截做法里写死的那个窗口，回一张图。附加功能。 */
+  { name: "screen.window", version: 1, min: 1, core: false },
   { name: "session.read", version: 1, min: 1, core: false },
   { name: "relay", version: 1, min: 1, core: false },
 ];
@@ -555,6 +557,13 @@ export type RemoteRequest =
       readonly msgId?: string;
     }
   | {
+      /** 截做法里写死的那个窗口（十二，§9.4）：B 只截标题对得上的那一个，回一张图。 */
+      readonly op: "recipe.capture";
+      readonly projectId: string;
+      readonly recipe: string;
+      readonly caller: RemoteCaller;
+    }
+  | {
       /** A 请 B 的主人打开一个开关（§4.5）：只进 B 的远程面板，不弹窗。 */
       readonly op: "switch.request";
       readonly projectId: string;
@@ -611,6 +620,7 @@ export const OP_FEATURE: Readonly<Record<Exclude<RemoteOp, "hello">, string>> = 
   "recipe.run": "recipe",
   "recipe.status": "recipe",
   "recipe.stop": "recipe",
+  "recipe.capture": "screen.window",
   "mirror.list": "mirror",
   "mirror.read": "mirror",
 };
@@ -1015,6 +1025,13 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
         ok: true,
         request: { op, projectId, recipe, params, waitSec: waitSec(raw), caller, ...msgIdOf(raw) },
       };
+    }
+    case "recipe.capture": {
+      const recipe = str(raw, "recipe", 200);
+      if (recipe === undefined || recipe.trim() === "") {
+        return { ok: false, error: "缺做法的名字" };
+      }
+      return { ok: true, request: { op, projectId, recipe, caller } };
     }
     case "recipe.status":
     case "recipe.stop": {

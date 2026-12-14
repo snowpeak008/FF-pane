@@ -36,6 +36,7 @@ interface Draft {
   readonly protectedDirs: string;
   readonly endMarker: string;
   readonly gui: boolean;
+  readonly captureWindow: string;
 }
 
 function newId(): string {
@@ -55,6 +56,7 @@ function toDraft(recipe: Omit<RemoteRecipeView, "id">, id: string): Draft {
     protectedDirs: recipe.protectedDirs.join("\n"),
     endMarker: recipe.endMarker ?? "",
     gui: recipe.gui === true,
+    captureWindow: recipe.captureWindow ?? "",
   };
 }
 
@@ -88,6 +90,7 @@ function fromDraft(draft: Draft): RemoteRecipeView {
     protectedDirs: lines(draft.protectedDirs),
     ...(draft.endMarker.trim() !== "" ? { endMarker: draft.endMarker.trim() } : {}),
     ...(draft.gui ? { gui: true } : {}),
+    ...(draft.captureWindow.trim() !== "" ? { captureWindow: draft.captureWindow.trim() } : {}),
   };
 }
 
@@ -356,6 +359,16 @@ function RecipesBody({ projectId }: { readonly projectId: string }): ReactElemen
             onChange={(e) => set({ gui: e.target.checked })}
           />
           {t("remote.recipes.gui")}
+        </label>
+        <label className="flex flex-col gap-1" htmlFor="recipe-captureWindow">
+          {t("remote.recipes.captureWindow")}
+          <Input
+            id="recipe-captureWindow"
+            value={draft.captureWindow}
+            data-testid="remote-recipe-capture-window"
+            onChange={(e) => set({ captureWindow: e.target.value })}
+          />
+          <span className="text-2xs text-fg-subtle">{t("remote.recipes.captureWindowHint")}</span>
         </label>
         <div className="flex gap-2">
           <Button

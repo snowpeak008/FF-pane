@@ -40,6 +40,7 @@ import { coerceRecipe } from "./recipes";
 import { isRelayUser } from "./relay";
 import { RemoteService } from "./remote-service";
 import { installSandbox, readSandboxStatus } from "./sandbox-admin";
+import { createWindowCapture, type WindowCaptureOptions } from "./window-capture";
 
 type RemoteChannel = Extract<keyof InvokeHandlers, `remote:${string}`>;
 
@@ -538,6 +539,8 @@ export async function startRemoteService(options: {
   readonly desktopCapture?: DesktopCaptureOptions;
   /** 远程桌面 A 端看画面的窗口（十）。没给就开不了远程桌面。 */
   readonly desktopViewer?: Pick<DesktopViewerOptions, "preload" | "page">;
+  /** 截窗口给 AI 看（十二）。没给就不能截。 */
+  readonly windowCapture?: WindowCaptureOptions;
 }): Promise<RemoteService | undefined> {
   try {
     const registry = createProjectRegistry(join(options.globalRoot, "projects.json"));
@@ -586,6 +589,9 @@ export async function startRemoteService(options: {
       ...(options.onChanged !== undefined ? { onChanged: options.onChanged } : {}),
       ...(e2eFeatures !== undefined ? { features: e2eFeatures } : {}),
       ...(desktopDeps !== undefined ? { desktopDeps } : {}),
+      ...(options.windowCapture !== undefined
+        ? { captureWindow: createWindowCapture(options.windowCapture) }
+        : {}),
       // 十：有电脑开了「远控电脑」时不让屏幕熄灭、不让睡眠（§14.6）
       powerBlocker: {
         start: () => powerSaveBlocker.start("prevent-display-sleep"),
