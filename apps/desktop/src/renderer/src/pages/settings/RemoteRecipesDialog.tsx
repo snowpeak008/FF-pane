@@ -35,6 +35,7 @@ interface Draft {
   readonly maxMinutes: string;
   readonly protectedDirs: string;
   readonly endMarker: string;
+  readonly gui: boolean;
 }
 
 function newId(): string {
@@ -53,6 +54,7 @@ function toDraft(recipe: Omit<RemoteRecipeView, "id">, id: string): Draft {
     maxMinutes: String(recipe.maxMinutes),
     protectedDirs: recipe.protectedDirs.join("\n"),
     endMarker: recipe.endMarker ?? "",
+    gui: recipe.gui === true,
   };
 }
 
@@ -85,6 +87,7 @@ function fromDraft(draft: Draft): RemoteRecipeView {
     maxMinutes: Number(draft.maxMinutes),
     protectedDirs: lines(draft.protectedDirs),
     ...(draft.endMarker.trim() !== "" ? { endMarker: draft.endMarker.trim() } : {}),
+    ...(draft.gui ? { gui: true } : {}),
   };
 }
 
@@ -344,6 +347,15 @@ function RecipesBody({ projectId }: { readonly projectId: string }): ReactElemen
             onChange={(e) => set({ endMarker: e.target.value })}
           />
           <span className="text-2xs text-fg-subtle">{t("remote.recipes.endMarkerHint")}</span>
+        </label>
+        <label className="flex items-center gap-2 text-xs text-fg">
+          <input
+            type="checkbox"
+            checked={draft.gui}
+            data-testid="remote-recipe-gui"
+            onChange={(e) => set({ gui: e.target.checked })}
+          />
+          {t("remote.recipes.gui")}
         </label>
         <div className="flex gap-2">
           <Button

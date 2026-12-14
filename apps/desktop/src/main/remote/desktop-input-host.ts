@@ -12,6 +12,7 @@ import type { DesktopInputAttach, StreamChannel } from "./desktop-host";
 import type { DesktopInjector } from "./desktop-inject-win";
 import {
   absoluteOnVirtualDesk,
+  CLIPBOARD_MAX_CHARS,
   ControlArbiter,
   type DesktopInputEvent,
   keyOf,
@@ -29,6 +30,10 @@ export interface DesktopInputHostDeps {
   readonly now: () => number;
   /** 看本机有没有人在动的间隔（测试里改短）。 */
   readonly pollMs?: number;
+  /** 本机剪贴板（十，§14.5）。没给就不同步。 */
+  readonly clipboard?: { read(): string | Promise<string>; write(text: string): void };
+  /** 多久看一次本机剪贴板（测试里改短）。 */
+  readonly clipboardPollMs?: number;
 }
 
 interface InputSession {
@@ -45,6 +50,9 @@ export class DesktopInputHost {
   private timer: NodeJS.Timeout | undefined;
   private localBusy = false;
   private lastRemoteInput = 0;
+  private clipboardTimer: NodeJS.Timeout | undefined;
+  /** 本机剪贴板上次看到的（变了才发）。 */
+  private lastClipboard: string | undefined;
 
   constructor(private readonly deps: DesktopInputHostDeps) {
     this.arbiter = new ControlArbiter(deps.now);
@@ -69,6 +77,7 @@ export class DesktopInputHost {
     }
     this.broadcast();
     this.startPolling();
+    this.startClipboard();
     return () => {
       this.releaseKeys(entry);
       if (this.sessions.get(entry.deviceId) === entry) {
@@ -78,6 +87,7 @@ export class DesktopInputHost {
       this.broadcast();
       if (this.sessions.size === 0) {
         this.stopPolling();
+        this.stopClipboard();
       }
     };
   };
@@ -119,6 +129,38 @@ export class DesktopInputHost {
       }
     }, this.deps.pollMs ?? 250);
     this.timer.unref?.();
+  }
+
+  /** 远程桌面开着时每秒看一眼本机剪贴板，变了发给在看的 A（只发文字）。 */
+  private startClipboard(): void {
+    const clipboard = this.deps.clipboard;
+    if (this.clipboardTimer !== undefined || clipboard === undefined) {
+      return;
+    }
+    void Promise.resolve(clipboard.read()).then((text) => {
+      this.lastClipboard ??= text;
+    });
+    this.clipboardTimer = setInterval(async () => {
+      const text = await Promise.resolve(clipboard.read()).catch(() => this.lastClipboard ?? "");
+      if (text === this.lastClipboard) {
+        return;
+      }
+      this.lastClipboard = text;
+      if (text === "" || text.length > CLIPBOARD_MAX_CHARS) {
+        return;
+      }
+      for (const entry of this.sessions.values()) {
+        this.send(entry, { type: "clipboard", text });
+      }
+    }, this.deps.clipboardPollMs ?? 1000);
+    this.clipboardTimer.unref?.();
+  }
+
+  private stopClipboard(): void {
+    if (this.clipboardTimer !== undefined) {
+      clearInterval(this.clipboardTimer);
+      this.clipboardTimer = undefined;
+    }
   }
 
   private stopPolling(): void {
@@ -166,6 +208,14 @@ export class DesktopInputHost {
       this.releaseKeys(entry);
       this.arbiter.release(entry.deviceId);
       this.broadcast();
+      return;
+    }
+    if (event.t === "clipboard") {
+      // 只有在操作的那台能改本机剪贴板；写了记下来，免得又原样发回去
+      if (this.deps.clipboard !== undefined && this.arbiter.use(entry.deviceId)) {
+        this.lastClipboard = event.text;
+        this.deps.clipboard.write(event.text);
+      }
       return;
     }
     const injector = this.deps.injector;
@@ -229,5 +279,6 @@ export class DesktopInputHost {
       this.releaseKeys(entry);
     }
     this.stopPolling();
+    this.stopClipboard();
   }
 }

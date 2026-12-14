@@ -45,6 +45,11 @@ export interface Recipe {
    * 程序退出了却没看到它，就认成「被外部结束」（B 的主人在 FF-pane 外面关了它）。不写就不认。
    */
   readonly endMarker?: string;
+  /**
+   * 带界面（十，§15.2）：会开窗口、抢屏幕的程序（有界面的 Unity 拍图）。有人在远程桌面上操作这台电脑
+   * （30 秒内有输入）时先不开，回「用户正在操作」；命令行的做法照常跑。
+   */
+  readonly gui?: boolean;
   /** 上次碰了保护的目录：B 的主人点「我看过了」之前这个做法不能再用。 */
   readonly needsReview?: {
     readonly at: number;
@@ -150,6 +155,7 @@ export function recipeTemplates(platform: NodeJS.Platform): readonly RecipeTempl
     {
       template: "unity-capture",
       name: "Unity 有界面拍图",
+      gui: true,
       program: unity,
       args: [
         "-noaudio",
@@ -298,6 +304,7 @@ export function coerceRecipe(item: unknown): Recipe | undefined {
     ...(typeof r["endMarker"] === "string" && r["endMarker"].trim() !== ""
       ? { endMarker: r["endMarker"] }
       : {}),
+    ...(r["gui"] === true ? { gui: true } : {}),
     ...(typeof review === "object" &&
     review !== null &&
     typeof review["at"] === "number" &&

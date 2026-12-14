@@ -19,7 +19,12 @@ export type DesktopInputEvent =
   | { readonly t: "wheel"; readonly dx: number; readonly dy: number }
   | { readonly t: "key"; readonly code: string; readonly down: boolean }
   | { readonly t: "request-control" }
-  | { readonly t: "release" };
+  | { readonly t: "release" }
+  /** 剪贴板文字（十，§14.5：只同步文字，只在远程桌面开着时）。 */
+  | { readonly t: "clipboard"; readonly text: string };
+
+/** 剪贴板文字最长多少（一行键鼠消息最长 64K 字节）。 */
+export const CLIPBOARD_MAX_CHARS = 16_000;
 
 function ratio(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value)
@@ -60,6 +65,10 @@ export function parseInputEvent(raw: Record<string, unknown>): DesktopInputEvent
   }
   if (t === "request-control" || t === "release") {
     return { t };
+  }
+  if (t === "clipboard") {
+    const text = raw["text"];
+    return typeof text === "string" && text.length <= CLIPBOARD_MAX_CHARS ? { t, text } : undefined;
   }
   return undefined;
 }

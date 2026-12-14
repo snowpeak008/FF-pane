@@ -223,3 +223,47 @@ describe("B 端的键鼠", () => {
     a1.stop();
   });
 });
+
+describe("剪贴板文字（§14.5）", () => {
+  it("B 的剪贴板变了发给在看的 A；在操作的 A 发来的写进 B 的剪贴板、不再原样发回；没在操作的不许改", async () => {
+    let board = "开头";
+    const writes: string[] = [];
+    const host = new DesktopInputHost({
+      injector: createRecordingInjector([]),
+      screenBounds: () => ({ x: 0, y: 0, width: 100, height: 100 }),
+      now: () => Date.now(),
+      pollMs: 10_000,
+      clipboardPollMs: 10,
+      clipboard: {
+        read: async () => board,
+        write: (text) => {
+          writes.push(text);
+          board = text;
+        },
+      },
+    });
+    const a1 = attach(host, "a1", "A 一号");
+    const a2 = attach(host, "a2", "A 二号");
+    await new Promise((r) => setTimeout(r, 30));
+    board = "B 上复制的字";
+    await new Promise((r) => setTimeout(r, 50));
+    expect(a1.channel.lines).toContainEqual({ type: "clipboard", text: "B 上复制的字" });
+    expect(a2.channel.lines).toContainEqual({ type: "clipboard", text: "B 上复制的字" });
+    // A 一号先动，拿到操作权；它发来的写进 B 的剪贴板
+    a1.send({ t: "move", x: 0, y: 0 });
+    a1.send({ t: "clipboard", text: "A 上复制的字" });
+    expect(writes).toEqual(["A 上复制的字"]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(a1.channel.lines.filter((l) => l["text"] === "A 上复制的字")).toEqual([]);
+    // A 二号没在操作：不许改
+    a2.send({ t: "clipboard", text: "不该写进去" });
+    expect(writes).toEqual(["A 上复制的字"]);
+    a1.stop();
+    a2.stop();
+  });
+
+  it("太长的不收", () => {
+    expect(parseInputEvent({ t: "clipboard", text: "x".repeat(20_000) })).toBeUndefined();
+    expect(parseInputEvent({ t: "clipboard", text: "好" })).toEqual({ t: "clipboard", text: "好" });
+  });
+});

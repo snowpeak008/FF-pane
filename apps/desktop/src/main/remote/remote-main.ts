@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { isWorkbenchPermissionLevel, sandboxNetworkDomainsFor } from "@ff-pane/shared";
 import { createProjectRegistry } from "@ff-pane/storage";
-import { powerSaveBlocker, screen } from "electron";
+import { clipboard, powerSaveBlocker, screen } from "electron";
 import type {
   RemoteClientResult,
   RemoteHostResult,
@@ -534,6 +534,10 @@ export async function startRemoteService(options: {
                 : createWindowsInjector(),
             screenBounds: (deviceId) => displayBounds(capture.screenOf(deviceId)?.displayId),
             now: () => Date.now(),
+            clipboard: {
+              read: () => clipboard.readText(),
+              write: (text) => clipboard.writeText(text),
+            },
           })
         : undefined;
     const desktopDeps =
@@ -579,6 +583,10 @@ export async function startRemoteService(options: {
             (await service.readClientConfig()).devices.find((d) => d.deviceId === deviceId)?.name ??
             deviceId,
           log: (message) => console.warn(`[remote] ${message}`),
+          clipboard: {
+            read: () => clipboard.readText(),
+            write: (text) => clipboard.writeText(text),
+          },
         }),
       );
     }

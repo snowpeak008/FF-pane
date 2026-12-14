@@ -306,6 +306,24 @@ describe("按做法跑", () => {
     }
   });
 
+  it("被外部结束时有人正在用远程桌面操作本机（十，§15.2）：记上一笔", async () => {
+    const runner = new RecipeRunner({ now: () => Date.now(), desktopInUse: () => true });
+    closers.push(() => runner.dispose());
+    const killed = await runner.start({
+      recipe: recipe({ lock: "desk", endMarker: "NEVER_PRINTED" }),
+      project: project(),
+      device,
+      by: "执行者 1",
+      values: {},
+    });
+    expect(killed.ok).toBe(true);
+    if (killed.ok) {
+      const ext = await runner.wait(killed.run.runId, 20_000);
+      expect(ext?.status).toBe("external-ended");
+      expect(ext?.desktopInUse).toBe(true);
+    }
+  });
+
   it("结束标记（§15.2）：退出了却没看到它，认成被外部结束；看到了就是跑完了", async () => {
     const runner = new RecipeRunner({ now: () => Date.now() });
     closers.push(() => runner.dispose());

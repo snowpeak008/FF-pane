@@ -283,3 +283,43 @@ describe("真的走一遍：远程桌面的通道", () => {
     expect(second.closed()).toBe(true);
   }, 60_000);
 });
+
+describe("§15.2：有人在远程桌面上操作时，带界面的做法先不开", () => {
+  it("30 秒内有远程键鼠：带界面的做法回「用户正在操作」，不带界面的照常往下走", async () => {
+    const { a, b, device } = await pairUp();
+    const base = {
+      id: "r-gui-1234",
+      name: "有界面的拍图",
+      program: process.execPath,
+      args: [],
+      params: [],
+      maxMinutes: 5,
+      protectedDirs: [],
+      // 内存要求高到跑不起来：走到「开始跑」那一步就停，不真的起程序
+      minFreeMemoryGb: 1024,
+    };
+    await b.saveRecipe("bp", { ...base, gui: true });
+    await b.saveRecipe("bp", { ...base, id: "r-cli-1234", name: "命令行的" });
+    let last = Date.now();
+    b.setDesktopInputActivity(() => last);
+    const caller = { permission: "edit-exec" as const, windowTitle: "执行者" };
+    const run = (recipe: string) =>
+      a.request(device.deviceId, {
+        op: "recipe.run",
+        projectId: "bp",
+        recipe,
+        params: {},
+        waitSec: 0,
+        caller,
+      });
+    const gui = await run("有界面的拍图");
+    expect(gui).toMatchObject({ ok: false, code: "busy" });
+    expect(gui.ok ? "" : gui.error).toContain("用户正在用远程桌面操作这台电脑");
+    const cli = await run("命令行的");
+    expect(cli.ok ? "" : cli.error).not.toContain("远程桌面");
+    // 30 秒没操作了：带界面的也往下走（这里卡在内存要求上）
+    last = Date.now() - 31_000;
+    const later = await run("有界面的拍图");
+    expect(later.ok ? "" : later.error).not.toContain("远程桌面");
+  }, 60_000);
+});

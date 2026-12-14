@@ -30,7 +30,12 @@ export interface DesktopViewerOptions {
   ) => Promise<ClientChannel>;
   readonly deviceName: (deviceId: string) => Promise<string>;
   readonly log: (message: string) => void;
+  /** 本机剪贴板（十，§14.5：只同步文字，只在远程桌面开着时）。没给就不同步。 */
+  readonly clipboard?: { read(): string | Promise<string>; write(text: string): void };
 }
+
+/** 剪贴板文字最长多少（和 B 那边一样）。 */
+const CLIPBOARD_MAX_CHARS = 16_000;
 
 /** 小页面上显示的字（中文写在主进程，小页面里不放）。 */
 const LABELS = {
@@ -60,6 +65,9 @@ interface ViewerEntry {
 
 export class DesktopViewers {
   private readonly entries = new Map<string, ViewerEntry>();
+  private clipboardTimer: NodeJS.Timeout | undefined;
+  /** 本机剪贴板上次看到的（变了才发；对方发来的写进去后也记在这里，免得又发回去）。 */
+  private lastClipboard: string | undefined;
 
   constructor(private readonly options: DesktopViewerOptions) {
     ipcMain.on("desktop:view-ready", (event) => {
@@ -259,10 +267,17 @@ export class DesktopViewers {
         return;
       }
       entry.input = input;
+      this.startClipboard();
       const lines = new JsonLineReader();
       input.on("data", (chunk: Buffer) => {
         try {
           for (const value of lines.push(chunk)) {
+            if (value["type"] === "clipboard" && typeof value["text"] === "string") {
+              const text = value["text"].slice(0, CLIPBOARD_MAX_CHARS);
+              this.lastClipboard = text;
+              this.options.clipboard?.write(text);
+              continue;
+            }
             this.status(entry, { input: value });
           }
         } catch {
@@ -279,7 +294,41 @@ export class DesktopViewers {
     }
   }
 
+  /** 远程桌面开着时每秒看一眼本机剪贴板，变了发给开着的远程桌面（只发文字）。 */
+  private startClipboard(): void {
+    const clipboard = this.options.clipboard;
+    if (this.clipboardTimer !== undefined || clipboard === undefined) {
+      return;
+    }
+    void Promise.resolve(clipboard.read()).then((text) => {
+      this.lastClipboard ??= text;
+    });
+    this.clipboardTimer = setInterval(async () => {
+      if (this.entries.size === 0) {
+        clearInterval(this.clipboardTimer);
+        this.clipboardTimer = undefined;
+        return;
+      }
+      const text = await Promise.resolve(clipboard.read()).catch(() => this.lastClipboard ?? "");
+      if (text === this.lastClipboard) {
+        return;
+      }
+      this.lastClipboard = text;
+      if (text === "" || text.length > CLIPBOARD_MAX_CHARS) {
+        return;
+      }
+      for (const entry of this.entries.values()) {
+        entry.input?.write(`${JSON.stringify({ t: "clipboard", text })}\n`);
+      }
+    }, 1000);
+    this.clipboardTimer.unref?.();
+  }
+
   closeAll(): void {
+    if (this.clipboardTimer !== undefined) {
+      clearInterval(this.clipboardTimer);
+      this.clipboardTimer = undefined;
+    }
     for (const entry of this.entries.values()) {
       if (!entry.window.isDestroyed()) {
         entry.window.destroy();

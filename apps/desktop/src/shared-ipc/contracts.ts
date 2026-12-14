@@ -746,6 +746,8 @@ export interface RemoteRecipeView {
   readonly protectedDirs: readonly string[];
   /** 结束标记：程序自己跑完时一定会写的一句话；退出了却没看到就认成被外部结束（§15.2）。 */
   readonly endMarker?: string;
+  /** 带界面：有人在远程桌面上操作时先不开（十，§15.2）。 */
+  readonly gui?: boolean;
   /** 上次碰了保护的目录，等 B 的主人点「我看过了」。 */
   readonly needsReview?: {
     readonly at: number;

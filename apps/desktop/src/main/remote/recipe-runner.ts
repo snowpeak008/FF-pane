@@ -28,6 +28,8 @@ export type RecipeRunStatus =
   | "external-ended";
 
 export interface RecipeRunView {
+  /** 被外部结束时有人正在用远程桌面操作本机（十，§15.2）。 */
+  readonly desktopInUse?: boolean;
   readonly runId: string;
   readonly projectId: string;
   readonly recipeId: string;
@@ -86,6 +88,8 @@ export interface RecipeRunnerDeps {
   }) => Promise<void> | void;
   readonly onChanged?: () => void;
   readonly log?: (message: string) => void;
+  /** 现在有没有人在用远程桌面操作本机（十，§15.2：被外部结束时记上一句）。 */
+  readonly desktopInUse?: () => boolean;
 }
 
 const OUTPUT_KEEP = 32 * 1024;
@@ -345,6 +349,7 @@ export class RecipeRunner {
     ) {
       run.view = {
         ...run.view,
+        ...(this.deps.desktopInUse?.() === true ? { desktopInUse: true } : {}),
         status: "external-ended",
         error: `程序退出了，但没看到结束标记「${run.endMarker}」：不是自己跑完的，可能被人在 FF-pane 外面关了`,
       };

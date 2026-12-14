@@ -521,6 +521,7 @@ export class RemoteService {
     this.recipeRunner = new RecipeRunner({
       now: this.now,
       log: this.log,
+      desktopInUse: () => this.desktopInUse(),
       ...(options.recipeRunner ?? {}),
       onProtectedTouched: async ({ projectId, recipeId, runId, changed }) => {
         await this.updateHost((c) =>
@@ -1273,7 +1274,9 @@ export class RemoteService {
       {
         windowId,
         windowTitle: watch?.windowTitle ?? caller.windowTitle ?? windowId,
-        command: `做法「${watch?.recipeName ?? String(run["recipeName"] ?? "")}」`,
+        command: `做法「${watch?.recipeName ?? String(run["recipeName"] ?? "")}」${
+          run["desktopInUse"] === true ? "（当时有人正在用远程桌面操作那台电脑）" : ""
+        }`,
       },
       "external",
     );
@@ -2093,6 +2096,14 @@ export class RemoteService {
           return remoteError(
             "not-found",
             `对方没登记「${request.recipe}」这个做法。登记了的：${recipes.map((r) => r.name).join("、") || "（没有）"}。没登记的跑不了，要的话汇报给管理者，请用户让 B 的主人登记`,
+          );
+        }
+        // §15.2：有人在远程桌面上操作这台电脑（30 秒内有输入）时，带界面的做法先不开
+        if (recipe.gui === true && this.desktopInUse()) {
+          audit(false, { command: recipe.name, error: "用户正在操作桌面" });
+          return remoteError(
+            "busy",
+            `用户正在用远程桌面操作这台电脑，带界面的做法「${recipe.name}」先不开：等用户停下（30 秒没操作）再跑。不带界面的做法照常能跑`,
           );
         }
         const started = await this.recipeRunner.start({
