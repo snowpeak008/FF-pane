@@ -76,6 +76,8 @@ export interface PublicAccess {
   readonly host?: string;
   /** 路由器上对外的端口（端口映射可以和本机端口不一样）；没写就是本机端口。 */
   readonly port?: number;
+  /** 用 UPnP 让路由器自己开口子（七-3 第 4 步），默认关。 */
+  readonly upnp?: boolean;
 }
 
 export interface HostConfig {
@@ -372,6 +374,7 @@ function parsePublicAccess(raw: unknown): PublicAccess | undefined {
     enabled: r["enabled"] === true,
     ...(isPublicHost(r["host"]) ? { host: r["host"] } : {}),
     ...(isPublicPort(r["port"]) ? { port: r["port"] } : {}),
+    ...(r["upnp"] === true ? { upnp: true } : {}),
   };
 }
 
@@ -379,10 +382,18 @@ export function publicEnabled(config: HostConfig): boolean {
   return config.publicAccess?.enabled === true;
 }
 
-/** 改公网设置。host：不给是不动，空字符串是清掉；port：不给是不动，null 是清掉（用本机端口）。 */
+/**
+ * 改公网设置。host：不给是不动，空字符串是清掉；port：不给是不动，null 是清掉（用本机端口）；
+ * upnp：不给是不动。
+ */
 export function withPublicAccess(
   config: HostConfig,
-  input: { readonly enabled: boolean; readonly host?: string; readonly port?: number | null },
+  input: {
+    readonly enabled: boolean;
+    readonly host?: string;
+    readonly port?: number | null;
+    readonly upnp?: boolean;
+  },
 ): HostConfig {
   const host = input.host !== undefined ? input.host.trim() : (config.publicAccess?.host ?? "");
   if (host !== "" && !isPublicHost(host)) {
@@ -392,12 +403,14 @@ export function withPublicAccess(
     throw new Error(`对外端口要在 1 到 65535 之间：${String(input.port)}`);
   }
   const port = input.port === undefined ? config.publicAccess?.port : (input.port ?? undefined);
+  const upnp = input.upnp ?? config.publicAccess?.upnp === true;
   return {
     ...config,
     publicAccess: {
       enabled: input.enabled,
       ...(host !== "" ? { host } : {}),
       ...(port !== undefined ? { port } : {}),
+      ...(upnp ? { upnp: true } : {}),
     },
   };
 }

@@ -178,6 +178,7 @@ import type { Client } from "./ssh2-lib";
 import { createTransferHost, TransferQuota, transferQuotaFile } from "./transfer-host";
 import { type TransferRecord, TransferRunner } from "./transfer-runner";
 import { cancelInbox, chunkSha, listInbox, readFileChunk } from "./transfer-store";
+import { type SsdpAnswer, UpnpMapper } from "./upnp";
 
 /** 只经云服务器连的设备，局域网地址处填这个。 */
 export const RELAY_ONLY_HOST = "relay";
@@ -225,6 +226,8 @@ export interface RemoteServiceOptions {
   readonly routeTimeouts?: Partial<Record<RouteKind, number>>;
   readonly routeUpgradeMs?: number;
   readonly networkPollMs?: number;
+  /** 测试用：怎么找路由器（UPnP）。 */
+  readonly upnpDiscover?: () => Promise<readonly SsdpAnswer[]>;
   /** 做法怎么起进程、查内存（测试用）。 */
   readonly recipeRunner?: Partial<
     Pick<
@@ -322,6 +325,8 @@ export class RemoteService {
   }
   /** 按来源地址防乱试（七-3）：只在内存里，B 重启就清掉。 */
   private readonly guard = new SourceGuard(() => this.now());
+  /** UPnP 端口映射（七-3 第 4 步），B 的主人打开才用。在构造函数里建（要用 options）。 */
+  private readonly upnp: UpnpMapper;
   private responder: DiscoveryResponder | undefined;
   private readonly pairing: PairingCodes;
   private readonly paused = new Set<string>();
@@ -537,6 +542,11 @@ export class RemoteService {
           this.routes.set(deviceId, { ...route, rttMs: ms });
         }
       },
+    });
+    this.upnp = new UpnpMapper({
+      log: (message) => this.log(message),
+      onState: () => this.options.onChanged?.(),
+      ...(options.upnpDiscover !== undefined ? { discover: options.upnpDiscover } : {}),
     });
     this.publisher = new RelayPublisher({
       config: () => this.readRelay(),
@@ -1374,6 +1384,7 @@ export class RemoteService {
       );
       this.log(`允许连接：在端口 ${this.server.port} 上听`);
       this.publisher.start();
+      this.syncUpnp();
     } catch (error) {
       this.server = undefined;
       const message = error instanceof Error ? error.message : String(error);
@@ -1386,6 +1397,8 @@ export class RemoteService {
 
   private async stopServer(): Promise<void> {
     this.publisher.stop();
+    // 关掉「允许连接」时把路由器上的口子删掉
+    await this.cleanupForQuit();
     this.responder?.close();
     this.responder = undefined;
     const server = this.server;
@@ -1437,7 +1450,10 @@ export class RemoteService {
         enabled: publicEnabled(config),
         ...(config.publicAccess?.host !== undefined ? { host: config.publicAccess.host } : {}),
         ...(config.publicAccess?.port !== undefined ? { port: config.publicAccess.port } : {}),
+        upnp: config.publicAccess?.upnp === true,
       },
+      upnp: this.upnp.state,
+      addresses: this.localAddressList(config.port),
       blockedSources: this.guard.blocked(),
       listening: this.server !== undefined,
       ...(this.server !== undefined ? { listeningPort: this.server.port } : {}),
@@ -1500,22 +1516,54 @@ export class RemoteService {
     readonly enabled: boolean;
     readonly host?: string;
     readonly port?: number | null;
+    readonly upnp?: boolean;
   }): Promise<void> {
     await this.updateHost((c) => withPublicAccess(c, input));
     if (!input.enabled) {
       this.server?.disconnectOrigin("public");
     }
+    this.syncUpnp();
     this.options.onChanged?.();
+  }
+
+  /** 退出前有没有要收拾的（路由器上用 UPnP 开的口子）。 */
+  hasQuitCleanup(): boolean {
+    return this.upnp.state.state !== "off";
+  }
+
+  /** 退出前删掉路由器上的口子：最多等 3 秒，路由器不回就算了（口子到期自己没）。 */
+  async cleanupForQuit(): Promise<void> {
+    if (this.upnp.state.state === "off") {
+      return;
+    }
+    await Promise.race([
+      this.upnp.stop(),
+      new Promise((resolve) => setTimeout(resolve, 3000).unref?.()),
+    ]);
+  }
+
+  /** 开着「允许连接」「允许从公网连接」和 UPnP 时在路由器上开口子，不然删掉。 */
+  private syncUpnp(): void {
+    const access = this.publicAccess;
+    if (this.server !== undefined && access?.enabled === true && access.upnp === true) {
+      void this.upnp.start(this.server.port);
+    } else if (this.upnp.state.state !== "off") {
+      void this.upnp.stop();
+    }
   }
 
   /** 本机能被连到的地址（七-3 第 2 步）：打招呼时报给对方，设置里也显示。 */
   localAddressList(configPort: number): readonly HostAddress[] {
     const access = this.publicAccess;
+    const upnp = this.upnp.state;
     return localAddresses(networkInterfaces(), {
       port: this.server?.port ?? configPort,
       publicEnabled: access?.enabled === true,
       ...(access?.host !== undefined ? { publicHost: access.host } : {}),
       ...(access?.port !== undefined ? { publicPort: access.port } : {}),
+      ...(upnp.state === "on"
+        ? { upnp: { host: upnp.externalHost, port: upnp.externalPort } }
+        : {}),
     });
   }
 

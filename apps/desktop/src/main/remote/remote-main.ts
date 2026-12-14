@@ -86,10 +86,11 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
         }
         return service.setPort(port);
       }),
-    "remote:set-public": ({ enabled, host: publicHost, port }) =>
+    "remote:set-public": ({ enabled, host: publicHost, port, upnp }) =>
       host(() =>
         service.setPublicAccess({
           enabled: enabled === true,
+          ...(typeof upnp === "boolean" ? { upnp } : {}),
           ...(typeof publicHost === "string" ? { host: publicHost } : {}),
           ...(typeof port === "number" || port === null ? { port } : {}),
         }),

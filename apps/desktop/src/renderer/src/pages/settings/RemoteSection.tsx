@@ -814,6 +814,55 @@ function ThisDevicePanel(): ReactElement {
 
 // ---------- 我连的设备 ----------
 
+/** 本机：UPnP 开口子的状态；没用 UPnP 时给手动设置路由器的说明（七-3 第 4 步）。 */
+function UpnpStatus({ view }: { readonly view: RemoteHostView }): ReactElement {
+  const { t } = useTranslation();
+  const upnp = view.upnp;
+  const port = view.listeningPort ?? view.port;
+  const lan = view.addresses.find((a) => a.kind === "lan" && !a.host.includes(":"));
+  const manual = (
+    <p className="text-2xs text-fg-subtle" data-testid="remote-host-portmap-guide">
+      {t("remote.host.public.manualGuide", {
+        external: view.publicAccess.port ?? port,
+        lan: lan?.host ?? t("remote.host.public.thisLanIp"),
+        port,
+      })}
+    </p>
+  );
+  if (!view.publicAccess.upnp) {
+    return manual;
+  }
+  if (upnp.state === "on") {
+    return (
+      <p className="text-2xs text-success-text" data-testid="remote-host-upnp-state">
+        {t("remote.host.public.upnpOn", { host: upnp.externalHost, port: upnp.externalPort })}
+      </p>
+    );
+  }
+  if (upnp.state === "no-public") {
+    return (
+      <p className="text-2xs text-warning-text" data-testid="remote-host-upnp-state">
+        {t("remote.host.public.upnpNoPublic", { host: upnp.externalHost })}
+      </p>
+    );
+  }
+  if (upnp.state === "error") {
+    return (
+      <>
+        <p className="text-2xs text-warning-text" data-testid="remote-host-upnp-state">
+          {t("remote.host.public.upnpError", { error: upnp.error })}
+        </p>
+        {manual}
+      </>
+    );
+  }
+  return (
+    <p className="text-2xs text-fg-muted" data-testid="remote-host-upnp-state">
+      {t("remote.host.public.upnpWorking")}
+    </p>
+  );
+}
+
 /** 本机：「允许从公网连接」、被封的来源地址（七-3）。 */
 function PublicAccessBlock({
   view,
@@ -892,6 +941,20 @@ function PublicAccessBlock({
             />
           </div>
           <p className="text-2xs text-fg-subtle">{t("remote.host.public.addressHint")}</p>
+          <label className="flex items-center gap-2 text-xs text-fg">
+            <input
+              type="checkbox"
+              checked={view.publicAccess.upnp}
+              disabled={busy}
+              data-testid="remote-host-upnp"
+              onChange={(e) => {
+                const upnp = e.target.checked;
+                void apply(() => invokeQuery("remote:set-public", { enabled: true, upnp }));
+              }}
+            />
+            {t("remote.host.public.upnp")}
+          </label>
+          <UpnpStatus view={view} />
         </>
       ) : null}
       {view.blockedSources.length > 0 ? (

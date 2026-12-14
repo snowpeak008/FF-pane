@@ -1814,7 +1814,14 @@
         "hostPlaceholder": "Public address: domain or IP (optional)",
         "port": "External port",
         "portPlaceholder": "External port (default {{port}})",
-        "addressHint": "Paired computers are told this address, so they can still connect after switching networks. If the router forwards a different external port to this computer's port, enter the router's port here; otherwise leave it empty."
+        "addressHint": "Paired computers are told this address, so they can still connect after switching networks. If the router forwards a different external port to this computer's port, enter the router's port here; otherwise leave it empty.",
+        "upnp": "Let the router open the port forward via UPnP (off by default; UPnP must be on in the router)",
+        "upnpWorking": "Talking to the router…",
+        "upnpOn": "The router is forwarding {{host}}:{{port}} from the internet to this computer. Paired computers have been told.",
+        "upnpNoPublic": "The router's internet address {{host}} is not a public address (the ISP did not give a public IP, or there is another router in front): direct connections from the internet will not work. Use the cloud relay below.",
+        "upnpError": "UPnP did not work: {{error}}. You can set up the router by hand as described below.",
+        "manualGuide": "By hand: in the router's \"Port forwarding\" or \"Virtual server\" page, add a TCP rule with external port {{external}} going to port {{port}} on {{lan}}.",
+        "thisLanIp": "this computer's LAN address"
       }
     },
     "shares": {

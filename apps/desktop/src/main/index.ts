@@ -304,9 +304,14 @@ async function bootstrap(): Promise<void> {
     prepare: async () => undefined,
     // T11.0d：退出前先杀终端、等它们的原生退出回调都送到，再让 Electron 拆 JS 环境。
     // 回调晚到会被 node-addon-api 变成 C++ 异常，主进程 abort（10-20 至 10-27 的崩溃）。
-    hasRuntimeResources: () => terminalLayer?.manager.hasUnsettledExits() ?? false,
+    // 七-3：路由器上用 UPnP 开的口子退出时删掉（远程服务自己限时 3 秒）。
+    hasRuntimeResources: () =>
+      (terminalLayer?.manager.hasUnsettledExits() ?? false) ||
+      remoteService?.hasQuitCleanup() === true,
     closeRuntimes: async () => {
+      const remoteCleanup = remoteService?.cleanupForQuit();
       const left = await terminalLayer?.manager.settleForQuit(TERMINAL_SETTLE_BUDGET_MS);
+      await remoteCleanup;
       if (left !== undefined && left > 0) {
         console.error(`[main] ${left} terminal exit callback(s) still pending at quit`);
       }
