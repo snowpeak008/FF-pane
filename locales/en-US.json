@@ -1920,7 +1920,8 @@
       "notTried": "not tried",
       "tryOk": "reachable ({{ms}} ms)",
       "tryFailed": "unreachable ({{ms}} ms)",
-      "triedAt": "Last route pick: {{time}}. Tried in the order LAN → Tailscale → internet → relay; addresses in the same tier are tried together and the first to connect wins."
+      "triedAt": "Last route pick: {{time}}. Tried in the order LAN → Tailscale → internet → relay; addresses in the same tier are tried together and the first to connect wins.",
+      "openDesktop": "Open remote desktop"
     },
     "add": {
       "title": "Add a device",

@@ -18,6 +18,8 @@ import type { InvokeHandlers } from "../../shared-ipc/server";
 import { createSafeStorageBackend, createSecretStore, resolveSecretsFile } from "../secrets";
 import { clearAuditLog, readAuditEntries } from "./audit";
 import { isValidHost } from "./client-config";
+import { createDesktopCapture, type DesktopCaptureOptions } from "./desktop-capture";
+import { type DesktopViewerOptions, DesktopViewers } from "./desktop-viewer";
 import { isRemoteShell, isValidPort } from "./host-config";
 import { HostSessions } from "./host-sessions";
 import type { KeyVault } from "./identity";
@@ -216,6 +218,7 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
       }),
     "remote:device-remove": ({ deviceId }) => client(() => service.removeDevice(String(deviceId))),
     "remote:device-reconnect": ({ deviceId }) => client(() => service.reconnect(String(deviceId))),
+    "remote:desktop-open": ({ deviceId }) => client(() => service.showDesktop(String(deviceId))),
     "remote:device-reroute": ({ deviceId }) =>
       client(() => service.rerouteDevice(String(deviceId))),
     "remote:records-view": ({ projectId }) => service.recordsView(String(projectId)),
@@ -490,6 +493,10 @@ export async function startRemoteService(options: {
   /** 沙盒小进程脚本（out/main/remote-sandbox-session.js）。 */
   readonly sandboxEntry: string;
   readonly execPath: string;
+  /** 远程桌面 B 端截屏（十）。没给就不能被远控。 */
+  readonly desktopCapture?: DesktopCaptureOptions;
+  /** 远程桌面 A 端看画面的窗口（十）。没给就开不了远程桌面。 */
+  readonly desktopViewer?: Pick<DesktopViewerOptions, "preload" | "page">;
 }): Promise<RemoteService | undefined> {
   try {
     const registry = createProjectRegistry(join(options.globalRoot, "projects.json"));
@@ -505,6 +512,9 @@ export async function startRemoteService(options: {
         })),
       ...(options.onChanged !== undefined ? { onChanged: options.onChanged } : {}),
       ...(e2eFeatures !== undefined ? { features: e2eFeatures } : {}),
+      ...(options.desktopCapture !== undefined
+        ? { desktopDeps: createDesktopCapture(options.desktopCapture) }
+        : {}),
       // 十：有电脑开了「远控电脑」时不让屏幕熄灭、不让睡眠（§14.6）
       powerBlocker: {
         start: () => powerSaveBlocker.start("prevent-display-sleep"),
@@ -516,6 +526,18 @@ export async function startRemoteService(options: {
       },
     });
     await service.start();
+    if (options.desktopViewer !== undefined) {
+      service.setDesktopViewers(
+        new DesktopViewers({
+          ...options.desktopViewer,
+          openStream: (deviceId, kind, screen) => service.openDesktopStream(deviceId, kind, screen),
+          deviceName: async (deviceId) =>
+            (await service.readClientConfig()).devices.find((d) => d.deviceId === deviceId)?.name ??
+            deviceId,
+          log: (message) => console.warn(`[remote] ${message}`),
+        }),
+      );
+    }
     service.attachSessions(
       new HostSessions({
         globalRoot: options.globalRoot,

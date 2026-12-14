@@ -1920,7 +1920,8 @@
       "notTried": "没试",
       "tryOk": "通了（{{ms}} 毫秒）",
       "tryFailed": "不通（{{ms}} 毫秒）",
-      "triedAt": "上次选路：{{time}}。按局域网 → Tailscale → 公网 → 中转的顺序试，同一层一起试、谁先通用谁。"
+      "triedAt": "上次选路：{{time}}。按局域网 → Tailscale → 公网 → 中转的顺序试，同一层一起试、谁先通用谁。",
+      "openDesktop": "打开远程桌面"
     },
     "add": {
       "title": "添加设备",

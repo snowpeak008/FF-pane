@@ -2709,6 +2709,11 @@ export interface IpcInvokeContracts {
     request: { readonly deviceId: string };
     response: RemoteClientResult;
   };
+  /** 十：开（或拿到前面）这台设备的远程桌面窗口。 */
+  "remote:desktop-open": {
+    request: { readonly deviceId: string };
+    response: RemoteClientResult;
+  };
   /** 七-3：断开现在的连接，按局域网 → Tailscale → 公网 → 中转重新选一次路。 */
   "remote:device-reroute": {
     request: { readonly deviceId: string };
@@ -3203,6 +3208,7 @@ export const INVOKE_CHANNELS = [
   "remote:device-remove",
   "remote:device-reconnect",
   "remote:device-reroute",
+  "remote:desktop-open",
   "remote:records-view",
   "remote:records-has",
   "remote:records-note",

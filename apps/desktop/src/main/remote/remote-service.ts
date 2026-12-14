@@ -356,6 +356,8 @@ export class RemoteService {
   private readonly guard = new SourceGuard(() => this.now());
   /** 远程桌面 B 端（十）：谁在看、两条通道。 */
   readonly desktop: DesktopHost;
+  /** 远程桌面 A 端的窗口（十第 3 步，要 Electron，由 remote-main 接上）。 */
+  private desktopViewers: { show(deviceId: string): Promise<void>; closeAll(): void } | undefined;
   /** 开着「远控电脑」时不让屏幕熄灭、不让睡眠（§14.6）。 */
   private powerBlockId: number | undefined;
   /** 配对过的电脑打招呼时报的系统（八，只在内存里）。 */
@@ -915,6 +917,19 @@ export class RemoteService {
           await this.upgradeRoute(device.deviceId);
         }),
     );
+  }
+
+  /** 接上 A 端的远程桌面窗口（十第 3 步）。 */
+  setDesktopViewers(viewers: { show(deviceId: string): Promise<void>; closeAll(): void }): void {
+    this.desktopViewers = viewers;
+  }
+
+  /** A 端：开（或拿到前面）这台设备的远程桌面窗口。只给人点，AI 的工具里没有（§14.1）。 */
+  async showDesktop(deviceId: string): Promise<void> {
+    if (this.desktopViewers === undefined) {
+      throw new Error("这个 FF-pane 开不了远程桌面窗口");
+    }
+    await this.desktopViewers.show(deviceId);
   }
 
   /**
@@ -3001,6 +3016,7 @@ export class RemoteService {
   }
 
   async close(): Promise<void> {
+    this.desktopViewers?.closeAll();
     if (this.recordsTimer !== undefined) {
       clearInterval(this.recordsTimer);
     }

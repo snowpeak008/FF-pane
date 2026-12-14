@@ -28,7 +28,8 @@ export interface StreamChannel {
   on(event: "data", listener: (chunk: Buffer) => void): unknown;
   on(event: "close", listener: () => void): unknown;
   on(event: "drain", listener: () => void): unknown;
-  once(event: "close", listener: () => void): unknown;
+  on(event: "end", listener: () => void): unknown;
+  once(event: "close" | "drain", listener: () => void): unknown;
   removeListener(event: string, listener: (...args: never[]) => void): unknown;
 }
 
@@ -191,6 +192,8 @@ export class DesktopHost {
     const entry = { channel, stop };
     session[kind] = entry;
     channel.on("data", feed);
+    // A 关了它那头（关窗口）：这边也关
+    channel.on("end", () => shut(channel));
     if (open.rest.length > 0) {
       feed(open.rest);
     }

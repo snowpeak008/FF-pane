@@ -1779,6 +1779,23 @@ function MyDevicesPanel(): ReactElement {
           {device.switches !== undefined && device.features?.includes("desktop") === true ? (
             <SwitchLine device={device} name="desktop" />
           ) : null}
+          {device.switches?.desktop === true && device.features?.includes("desktop") === true ? (
+            <div className="pl-3">
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid={`remote-device-${device.deviceId}-desktop-open`}
+                onClick={() =>
+                  void act<RemoteClientResult>(
+                    () => invokeQuery("remote:desktop-open", { deviceId: device.deviceId }),
+                    t("remote.saveFailed"),
+                  )
+                }
+              >
+                {t("remote.devices.openDesktop")}
+              </Button>
+            </div>
+          ) : null}
         </div>
       ))}
       <AddDeviceForm onPaired={setView} />

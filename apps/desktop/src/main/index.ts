@@ -392,6 +392,24 @@ async function bootstrap(): Promise<void> {
       : join(app.getAppPath(), "resources", "remote", "session-host.ps1"),
     sandboxEntry: join(moduleDir, "remote-sandbox-session.js"),
     execPath: process.execPath,
+    // 十：远程桌面 B 端截屏的小窗口。e2e 用假画面（不截开发机的真屏幕）。
+    desktopCapture: {
+      preload: join(moduleDir, "../preload/desktop.cjs"),
+      page:
+        devRendererUrl !== undefined
+          ? { url: `${devRendererUrl.replace(/\/$/, "")}/desktop-capture.html` }
+          : { file: join(moduleDir, "../renderer/desktop-capture.html") },
+      fake: process.env["FF_PANE_E2E"] === "1" || process.env["FF_PANE_DESKTOP_FAKE"] === "1",
+      log: (message) => console.warn(`[remote] ${message}`),
+    },
+    // 十：远程桌面 A 端看画面的窗口
+    desktopViewer: {
+      preload: join(moduleDir, "../preload/desktop.cjs"),
+      page:
+        devRendererUrl !== undefined
+          ? { url: `${devRendererUrl.replace(/\/$/, "")}/desktop-view.html` }
+          : { file: join(moduleDir, "../renderer/desktop-view.html") },
+    },
   });
   if (remoteService !== undefined) {
     const service = remoteService;

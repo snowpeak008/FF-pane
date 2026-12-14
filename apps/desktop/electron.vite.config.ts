@@ -89,6 +89,11 @@ export default defineConfig({
       rollupOptions: {
         // sandbox: true 要求 preload 为 CJS 单文件（Electron 的 ESM preload 必须关沙箱），
         // 输出 .cjs 以免被 package.json 的 "type": "module" 判定为 ESM
+        // 十：远程桌面的两个小窗口（B 的截屏、A 的看画面）用的 preload 另外一份
+        input: {
+          index: resolve(__dirname, "src/preload/index.ts"),
+          desktop: resolve(__dirname, "src/preload/desktop.ts"),
+        },
         output: { format: "cjs", entryFileNames: "[name].cjs" },
       },
     },
@@ -97,5 +102,15 @@ export default defineConfig({
     // tailwindcss()：Tailwind v4 走 vite 插件，无 postcss/tailwind.config 文件；
     // 主题 token 与扫描范围均在 src/renderer/src/styles/theme.css 内声明（W3.1a）
     plugins: [react(), tailwindcss()],
+    build: {
+      rollupOptions: {
+        // 十：远程桌面的小页面（不加载主界面）
+        input: {
+          index: resolve(__dirname, "src/renderer/index.html"),
+          "desktop-capture": resolve(__dirname, "src/renderer/desktop-capture.html"),
+          "desktop-view": resolve(__dirname, "src/renderer/desktop-view.html"),
+        },
+      },
+    },
   },
 });
