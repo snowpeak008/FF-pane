@@ -179,6 +179,8 @@ export function createOutsideRunner(deps: OutsideRunnerDeps): OutsideRunner {
           env,
           windowsHide: true,
           windowsVerbatimArguments: target.windowsVerbatimArguments,
+          // Mac、Linux：自成进程组，停的时候连孙进程一起结束（八）
+          detached: process.platform !== "win32",
           stdio: ["ignore", "pipe", "pipe"],
         });
         job.child = child;

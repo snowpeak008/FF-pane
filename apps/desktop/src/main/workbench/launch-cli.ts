@@ -70,6 +70,7 @@ import {
   CLAUDE_SANDBOX_GATE_ENV,
   type ClaudeSandboxCheck,
   claudeSandboxSettings,
+  needsClaudeSandboxGate,
   usesClaudeSandbox,
 } from "./claude-sandbox";
 import {
@@ -101,6 +102,7 @@ import {
   writeCursorProjectHooks,
   writeCursorProjectMcpAllow,
 } from "./cursor-hook-config";
+import { electronNodeShim } from "./electron-node";
 import {
   bundledGrokHookPath,
   resolveGrokHookCommand,
@@ -641,6 +643,7 @@ async function launchCliWindowBody(
       }
     }
     claudeSandbox = claudeSandboxSettings({
+      platform: process.platform,
       outsideDirs: cleanOutsideDirs(outsideDirs),
       extraDomains:
         deps.sandboxNetworkDomains !== undefined
@@ -734,10 +737,11 @@ ${manualMount.index}`;
       : resolveDirectCliTarget(command, [], process.env);
   // Cursor / agy 的钩子写在项目文件里、跨次启动都在：用系统 node（路径稳定）。
   // agy 是原生 exe，没有自带 node，找不到系统 node 就不装钩子。
+  // Mac、Linux 上没装 node（只装了 Claude 的原生版）时，用 FF-pane 自己（Electron 当 node 跑）执行钩子（八）
   const nodePath =
     runtime === "cursor"
       ? (resolveHookNodeExecutable(process.env) ?? cursorTarget?.nodeFile)
-      : resolveHookNodeExecutable(process.env, probed);
+      : (resolveHookNodeExecutable(process.env, probed) ?? electronNodeShim());
   const scriptPath =
     deps.hookScriptPath ??
     resolveWorkbenchHookScriptPath({
@@ -806,7 +810,7 @@ ${manualMount.index}`;
   let agyMcpPath: string | undefined;
   let agyContextFile: string | undefined;
   const extraProcessEnv: Record<string, string> = { ...compact.env };
-  if (sandboxed) {
+  if (sandboxed && needsClaudeSandboxGate()) {
     extraProcessEnv[CLAUDE_SANDBOX_GATE_ENV] = "1";
   }
   if (claudeProvider?.apiKeyHelper !== undefined && secret !== undefined) {

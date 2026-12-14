@@ -266,9 +266,9 @@ interface HelloInfo {
   readonly system?: RemoteSystemInfo;
 }
 
-function peerSystemField(
-  system: RemoteSystemInfo | undefined,
-): { readonly system?: RemoteSystemInfo } {
+function peerSystemField(system: RemoteSystemInfo | undefined): {
+  readonly system?: RemoteSystemInfo;
+} {
   return system !== undefined ? { system } : {};
 }
 

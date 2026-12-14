@@ -40,8 +40,7 @@ export async function runPtyCheck(): Promise<PtyCheckReport> {
         })
       : manager.create({
           cwd,
-          shell,
-          args: ["-lc", `printf '%s\\n' ${CHECK_MARKER}`],
+          direct: { file: shell, args: ["-lc", `printf '%s\\n' ${CHECK_MARKER}`] },
           cols: 80,
           rows: 24,
         });

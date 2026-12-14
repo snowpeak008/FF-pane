@@ -4,7 +4,8 @@
  */
 
 import { execFile } from "node:child_process";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { type ClaudeSandboxCheck, judgeClaudeSandbox, parseClaudeVersion } from "./claude-sandbox";
 
 const PROBE_TIMEOUT_MS = 15_000;
@@ -26,6 +27,13 @@ function run(file: string, args: readonly string[]): Promise<{ ok: boolean; stdo
 
 /** 按可执行文件路径和修改时间缓存版本号：升级 Claude 后文件变了，自动重查。 */
 const versionCache = new Map<string, string | undefined>();
+
+/** PATH 上有没有这个程序（Mac、Linux）。 */
+function onPath(name: string): boolean {
+  return (process.env["PATH"] ?? "")
+    .split(delimiter)
+    .some((dir) => dir !== "" && existsSync(join(dir, name)));
+}
 /** 装上了就不会自己消失，记一次；没装每次都重查（用户可能刚装完）。 */
 let sandboxInstalled = false;
 
@@ -52,9 +60,19 @@ export async function probeClaudeVersion(target: {
   return version;
 }
 
-/** 本机有没有 srt-sandbox 账户（`net user` 查到即算装了）。 */
+/**
+ * Claude 的沙盒能不能用：Windows 查 srt-sandbox 账户（`net user` 查到即算装了）；
+ * Linux 查 PATH 上有没有 bwrap 和 socat（八）；Mac 系统自带。
+ */
 export async function probeClaudeSandboxInstalled(): Promise<boolean> {
-  if (sandboxInstalled || process.platform !== "win32") {
+  if (sandboxInstalled || process.platform === "darwin") {
+    return true;
+  }
+  if (process.platform === "linux") {
+    sandboxInstalled = onPath("bwrap") && onPath("socat");
+    return sandboxInstalled;
+  }
+  if (process.platform !== "win32") {
     return true;
   }
   const result = await run("net", ["user", SANDBOX_USER]);

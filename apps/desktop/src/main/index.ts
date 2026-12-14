@@ -34,6 +34,7 @@ import type { MemoryIndexService } from "./memory-index";
 import { createRemoteHandlers, startRemoteService } from "./remote/remote-main";
 import type { RemoteService } from "./remote/remote-service";
 import { createQuitCoordinator, type QuitCoordinatorDeps } from "./session/quit";
+import { importLoginShellEnv } from "./shell-env";
 import { startSmokeMode } from "./smoke";
 import { runSqliteCheck } from "./sqlite-check";
 import {
@@ -229,6 +230,8 @@ function registerAppHandlers(): void {
 }
 
 async function bootstrap(): Promise<void> {
+  // 八：Mac、Linux 上从程序坞打开时 PATH 不全，先从登录 shell 拿（最多等 5 秒，Windows 不用）
+  await importLoginShellEnv(process.platform, (message) => console.warn(`[main] ${message}`));
   if (!isSmokeMode) {
     installMainLogFile(join(resolveGlobalRoot(), "logs"));
     mainWatchdog = startMainWatchdog({ logDir: diagnosticsLogDir() });

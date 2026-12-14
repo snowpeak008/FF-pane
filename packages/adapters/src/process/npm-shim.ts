@@ -175,12 +175,8 @@ export function resolveDirectCliTarget(
         };
       }
     }
-    return {
-      file: command,
-      args,
-      resolvedCommand: command,
-      kind: "native",
-    };
+    // PATH 上没有：说清楚找不到，不交给 spawn 碰运气（窗口开了马上就死，看不出为什么）
+    return undefined;
   }
 
   const found = findExecutableOnWindowsPath(command, env);

@@ -217,7 +217,8 @@ export class PtyManager {
     }
     session.job = this.assignJob(pid);
     const reason = session.job === undefined ? jobObjectUnavailableReason() : null;
-    if (reason !== null) {
+    // Job Object 只有 Windows 有：别的系统关窗按进程组结束，不用记
+    if (reason !== null && process.platform === "win32") {
       // 没圈禁时关窗只能按父子关系结束，后台脱离出去的进程会留下。留个记录方便查。
       console.error(`[terminal] job object unavailable for pid ${pid}: ${reason}`);
     }
@@ -596,6 +597,10 @@ export function baseEnvForCreate(options: CreateTerminalOptions): NodeJS.Process
   // 我们的终端就是 xterm（xterm.js），如实告诉 CLI；用户自己设了就不动。
   if (base["TERM"] === undefined || base["TERM"] === "") {
     base["TERM"] = TERMINAL_TERM;
+  }
+  // Mac 上从程序坞、Finder 打开的 FF-pane 没有 LANG：AI 跑的 git、python 用 C 语言环境，中文成乱码（八）
+  if (process.platform !== "win32" && (base["LANG"] === undefined || base["LANG"] === "")) {
+    base["LANG"] = "en_US.UTF-8";
   }
   return base;
 }

@@ -152,11 +152,21 @@ export function prepareWindowHooks(input: {
 export function codexMidTurnHookConfig(
   nodePath: string,
   scriptPath: string,
+  platform: NodeJS.Platform = process.platform,
 ): Readonly<Record<string, string>> {
-  const command = `& ${JSON.stringify(nodePath)} ${JSON.stringify(scriptPath)} CodexPostToolUse`;
+  // Mac、Linux 上 Codex 用 sh 跑命令串：单引号包路径，没有 PowerShell 的 `&`（八）
+  const command =
+    platform === "win32"
+      ? `& ${JSON.stringify(nodePath)} ${JSON.stringify(scriptPath)} CodexPostToolUse`
+      : `${posixQuote(nodePath)} ${posixQuote(scriptPath)} CodexPostToolUse`;
   return {
     "hooks.PostToolUse": `[{hooks=[{type="command",command=${JSON.stringify(command)},timeout=10}]}]`,
   };
+}
+
+/** sh 的单引号字符串（里面的单引号写成 '\''）。 */
+function posixQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /** 本窗口的钩子临时目录（装了钩子才有）。Cursor 的插件和说明文件也放这里，关窗一起删。 */

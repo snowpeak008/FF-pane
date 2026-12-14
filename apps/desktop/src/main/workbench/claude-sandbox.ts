@@ -28,17 +28,26 @@ const STARTUP_FAILURE = /sandbox required but unavailable:\s*([^\r\n]*)/i;
 /** 终端颜色码（CSI 序列）。用字符码拼，免得正则字面量里出现控制字符。 */
 const CSI_SEQUENCE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
 
-/** 这个窗口要不要上沙盒：只有 Windows 上 edit-exec 档的 Claude（含 DeepSeek 那一路）。 */
+/**
+ * 这个窗口要不要上沙盒：edit-exec 档的 Claude（含 DeepSeek 那一路）。
+ * Windows 上用沙盒账户；Mac、Linux 上用 Claude 自带的（Mac 是系统的 sandbox-exec，Linux 要 bwrap、socat；八）。
+ */
 export function usesClaudeSandbox(input: {
   readonly runtime: string;
   readonly permission: WorkbenchPermissionLevel;
   readonly platform?: NodeJS.Platform;
 }): boolean {
+  const platform = input.platform ?? process.platform;
   return (
     input.runtime === "claude-code" &&
     input.permission === "edit-exec" &&
-    (input.platform ?? process.platform) === "win32"
+    (platform === "win32" || platform === "darwin" || platform === "linux")
   );
+}
+
+/** Windows 的沙盒还要内部开关（Mac、Linux 上 Claude 的沙盒已经正式开放，不用）。 */
+export function needsClaudeSandboxGate(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === "win32";
 }
 
 /**
@@ -48,14 +57,17 @@ export function usesClaudeSandbox(input: {
 export function claudeSandboxSettings(input: {
   readonly outsideDirs: readonly string[];
   readonly extraDomains?: readonly string[];
+  readonly platform?: NodeJS.Platform;
 }): Record<string, unknown> {
   return {
     enabled: true,
     failIfUnavailable: true,
     allowUnsandboxedCommands: false,
-    // Windows 上暂时不起作用（官方写明只管 macOS 和 Linux），留着免得以后支持了还要改
+    // Mac、Linux 上沙盒里的命令不问；Windows 上不起作用（靠 --allowedTools）
     autoAllowBashIfSandboxed: true,
-    windows: { backend: "sandboxuser" },
+    ...((input.platform ?? process.platform) === "win32"
+      ? { windows: { backend: "sandboxuser" } }
+      : {}),
     filesystem: { allowWrite: [...input.outsideDirs] },
     network: {
       allowedDomains: [...sandboxNetworkDomainsFor(input.extraDomains)],
@@ -86,11 +98,28 @@ export type ClaudeSandboxCheck =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: "version" | "not-installed"; readonly message: string };
 
-/** 开窗前的检查结果。版本认不出时不拦：交给 failIfUnavailable 在启动时兜底。 */
+/**
+ * 开窗前的检查结果。版本认不出时不拦：交给 failIfUnavailable 在启动时兜底。
+ * 最低版本只管 Windows（sandboxuser 后端）；Mac、Linux 的沙盒早就有。
+ * Linux 上 installed 是「bwrap、socat 都装了」。
+ */
 export function judgeClaudeSandbox(input: {
   readonly version: string | undefined;
   readonly installed: boolean;
+  readonly platform?: NodeJS.Platform;
 }): ClaudeSandboxCheck {
+  const platform = input.platform ?? process.platform;
+  if (platform === "linux" && !input.installed) {
+    return {
+      ok: false,
+      reason: "not-installed",
+      message:
+        "Claude 在 Linux 上的沙盒要 bubblewrap 和 socat，没装齐，可改可跑命令的 Claude 窗口开不了。在终端里装好（Debian / Ubuntu：sudo apt install bubblewrap socat；Fedora：sudo dnf install bubblewrap socat）再重开窗口；或者把这个窗口改成全放开（只在你确定时）。",
+    };
+  }
+  if (platform !== "win32") {
+    return { ok: true };
+  }
   if (
     input.version !== undefined &&
     compareVersions(input.version, CLAUDE_SANDBOX_MIN_VERSION) < 0

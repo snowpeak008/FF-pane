@@ -30,13 +30,13 @@ import { WorkbenchMcpTempRegistry } from "../src/main/workbench/mcp-temp";
 import type { LaunchCliRoute } from "../src/main/workbench/resolve-config";
 
 describe("claude-sandbox 纯函数", () => {
-  it("只有 Windows 上 edit-exec 的 Claude 上沙盒", () => {
+  it("只有 edit-exec 的 Claude 上沙盒（八起 Mac、Linux 也上）", () => {
     expect(
       usesClaudeSandbox({ runtime: "claude-code", permission: "edit-exec", platform: "win32" }),
     ).toBe(true);
     expect(
       usesClaudeSandbox({ runtime: "claude-code", permission: "edit-exec", platform: "darwin" }),
-    ).toBe(false);
+    ).toBe(true);
     for (const permission of ["read-only", "edit", "yolo"] as const) {
       expect(usesClaudeSandbox({ runtime: "claude-code", permission, platform: "win32" })).toBe(
         false,

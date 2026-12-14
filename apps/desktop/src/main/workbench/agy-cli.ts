@@ -11,7 +11,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { stripAnsi } from "@ff-pane/adapters";
 
 /** agy 默认可执行文件名。 */
@@ -52,7 +52,7 @@ function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
 export function agyInstallRoots(env: NodeJS.ProcessEnv, fs: AgyFs = realFs): string[] {
   const found: string[] = [];
   const pathEnv = envValue(env, "PATH") ?? "";
-  for (const dir of pathEnv.split(";")) {
+  for (const dir of pathEnv.split(delimiter)) {
     const trimmed = dir.trim();
     if (trimmed === "") {
       continue;
