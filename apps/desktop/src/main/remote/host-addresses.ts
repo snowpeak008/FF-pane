@@ -38,11 +38,33 @@ export interface LocalAddressOptions {
   readonly upnp?: { readonly host: string; readonly port: number };
 }
 
-function order(a: HostAddress): number {
-  const kind = HOST_ADDRESS_KINDS.indexOf(a.kind) * 10;
+/** 虚拟网卡（WSL、Hyper-V、虚拟机、Docker、代理软件）：别的电脑多半连不上，排在真网卡后面。 */
+const VIRTUAL_NIC =
+  /vEthernet|WSL|Hyper-V|VMware|VirtualBox|vbox|docker|br-|veth|virbr|utun|tun|tap|Clash|Meta|Tailscale|ZeroTier/i;
+
+/** 局域网里常见的家用网段排前面：192.168 → 10 → 172.16/12 → 链路本地 → IPv6。 */
+function lanRank(host: string): number {
+  if (host.includes(":")) {
+    return 4;
+  }
+  if (host.startsWith("192.168.")) {
+    return 0;
+  }
+  if (host.startsWith("10.")) {
+    return 1;
+  }
+  if (host.startsWith("169.254.")) {
+    return 3;
+  }
+  return 2;
+}
+
+function order(a: HostAddress, virtual: boolean): number {
+  const kind = HOST_ADDRESS_KINDS.indexOf(a.kind) * 100;
+  const source = a.source === "nic" ? 0 : a.source === "manual" ? 40 : 60;
   const v6 = a.host.includes(":") ? 1 : 0;
-  const source = a.source === "nic" ? 0 : a.source === "manual" ? 2 : 4;
-  return kind + source + v6;
+  const lan = a.kind === "lan" ? lanRank(a.host) : 0;
+  return kind + source + (virtual ? 20 : 0) + lan * 2 + v6;
 }
 
 /** B：本机现在的地址列表。网卡列表由调用方给（`os.networkInterfaces()`），方便测试。 */
@@ -50,16 +72,17 @@ export function localAddresses(
   interfaces: NodeJS.Dict<readonly NetworkInterfaceInfo[]>,
   options: LocalAddressOptions,
 ): readonly HostAddress[] {
-  const out: HostAddress[] = [];
+  const out: { readonly address: HostAddress; readonly virtual: boolean }[] = [];
   const seen = new Set<string>();
-  const add = (address: HostAddress): void => {
+  const add = (address: HostAddress, virtual = false): void => {
     const key = `${address.host.toLowerCase()}|${address.port}`;
     if (!seen.has(key)) {
       seen.add(key);
-      out.push(address);
+      out.push({ address, virtual });
     }
   };
-  for (const list of Object.values(interfaces)) {
+  for (const [name, list] of Object.entries(interfaces)) {
+    const virtual = VIRTUAL_NIC.test(name);
     for (const item of list ?? []) {
       if (item.internal) {
         continue;
@@ -71,9 +94,9 @@ export function localAddresses(
       }
       const kind = classifySource(host);
       if (kind === "lan" || kind === "vpn") {
-        add({ host, port: options.port, kind, source: "nic" });
+        add({ host, port: options.port, kind, source: "nic" }, virtual && kind === "lan");
       } else if (kind === "public" && options.publicEnabled) {
-        add({ host, port: options.port, kind: "public", source: "nic" });
+        add({ host, port: options.port, kind: "public", source: "nic" }, virtual);
       }
     }
   }
@@ -89,8 +112,8 @@ export function localAddresses(
     add({ host: options.upnp.host, port: options.upnp.port, kind: "public", source: "upnp" });
   }
   return out
-    .map((address, index) => ({ address, index }))
-    .sort((a, b) => order(a.address) - order(b.address) || a.index - b.index)
+    .map((item, index) => ({ ...item, index }))
+    .sort((a, b) => order(a.address, a.virtual) - order(b.address, b.virtual) || a.index - b.index)
     .slice(0, HOST_ADDRESSES_MAX)
     .map((x) => x.address);
 }

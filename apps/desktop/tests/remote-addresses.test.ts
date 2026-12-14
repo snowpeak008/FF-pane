@@ -78,6 +78,26 @@ describe("B 的地址列表", () => {
     expect(list[0]?.kind).toBe("lan");
   });
 
+  it("真网卡排在虚拟网卡（WSL、Hyper-V、代理软件）前面；家用网段 192.168 → 10 → 172 排序；保留段不报", () => {
+    const list = localAddresses(
+      {
+        "vEthernet (WSL)": [nic("172.25.80.1")],
+        Meta: [nic("198.18.0.1")],
+        docker0: [nic("10.88.0.1")],
+        以太网: [nic("172.16.5.9")],
+        WLAN: [nic("10.1.2.3"), nic("192.168.1.2")],
+      },
+      { port: 47210, publicEnabled: true },
+    );
+    expect(list.map((a) => a.host)).toEqual([
+      "192.168.1.2",
+      "10.1.2.3",
+      "172.16.5.9",
+      "10.88.0.1",
+      "172.25.80.1",
+    ]);
+  });
+
   it("填的地址没写对外端口就用本机端口；重复的只报一次；最多报 16 个", () => {
     const many = {
       vm: Array.from({ length: 30 }, (_, i) => nic(`10.0.${i}.1`)),

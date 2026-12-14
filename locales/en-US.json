@@ -1822,7 +1822,9 @@
         "upnpError": "UPnP did not work: {{error}}. You can set up the router by hand as described below.",
         "manualGuide": "By hand: in the router's \"Port forwarding\" or \"Virtual server\" page, add a TCP rule with external port {{external}} going to port {{port}} on {{lan}}.",
         "thisLanIp": "this computer's LAN address"
-      }
+      },
+      "addresses": "Addresses this computer tells paired computers ({{count}})",
+      "addressesHint": "The other side tries LAN → Tailscale → internet → cloud relay in that order. Public addresses are only told when \"Allow connections from the internet\" is on."
     },
     "shares": {
       "title": "Opened projects",
@@ -1901,7 +1903,16 @@
       "switchOn": "That computer turned on \"{{name}}\" for this one",
       "switchOff": "That computer has not turned on \"{{name}}\" for this one",
       "switchRequest": "Ask to turn on",
-      "switchRequested": "Asked; waiting for the owner"
+      "switchRequested": "Asked; waiting for the owner",
+      "routeDetail": "Via {{address}} · connected in {{connect}} ms",
+      "viaRelay": "cloud relay (port {{port}})",
+      "rtt": "latency {{ms}} ms",
+      "reroute": "Pick route again",
+      "addresses": "That computer's addresses ({{count}})",
+      "notTried": "not tried",
+      "tryOk": "reachable ({{ms}} ms)",
+      "tryFailed": "unreachable ({{ms}} ms)",
+      "triedAt": "Last route pick: {{time}}. Tried in the order LAN → Tailscale → internet → relay; addresses in the same tier are tried together and the first to connect wins."
     },
     "add": {
       "title": "Add a device",
@@ -2158,6 +2169,12 @@
       },
       "endMarker": "End marker (optional)",
       "endMarkerHint": "A line the program always writes to its output or a log in the task folder when it finishes on its own (such as the last line of Unity's log). If it exits without it, the run counts as ended externally and that computer's task goes to the user to decide. Leave empty to skip this check."
+    },
+    "address": {
+      "source": {
+        "manual": "entered by owner",
+        "upnp": "UPnP"
+      }
     }
   }
 }

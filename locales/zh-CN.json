@@ -1822,7 +1822,9 @@
         "upnpError": "UPnP 没开成：{{error}}。可以照下面的说明手动设置路由器。",
         "manualGuide": "手动设置：在路由器管理页的「端口转发」或「虚拟服务器」里加一条 TCP 规则，外部端口 {{external}}，转到 {{lan}} 的端口 {{port}}。",
         "thisLanIp": "本机的局域网地址"
-      }
+      },
+      "addresses": "本机报给配对过的电脑的地址（{{count}} 个）",
+      "addressesHint": "对方按局域网 → Tailscale → 公网 → 云服务器中转的顺序试。公网地址只在开了「允许从公网连接」时报。"
     },
     "shares": {
       "title": "开放的项目",
@@ -1901,7 +1903,16 @@
       "switchOn": "对方给本机开了「{{name}}」",
       "switchOff": "对方没给本机开「{{name}}」",
       "switchRequest": "请求打开",
-      "switchRequested": "已请求，等对方处理"
+      "switchRequested": "已请求，等对方处理",
+      "routeDetail": "走 {{address}} · 连上用了 {{connect}} 毫秒",
+      "viaRelay": "云服务器中转（端口 {{port}}）",
+      "rtt": "延迟 {{ms}} 毫秒",
+      "reroute": "重新选路",
+      "addresses": "对方的地址（{{count}} 个）",
+      "notTried": "没试",
+      "tryOk": "通了（{{ms}} 毫秒）",
+      "tryFailed": "不通（{{ms}} 毫秒）",
+      "triedAt": "上次选路：{{time}}。按局域网 → Tailscale → 公网 → 中转的顺序试，同一层一起试、谁先通用谁。"
     },
     "add": {
       "title": "添加设备",
@@ -2158,6 +2169,12 @@
       },
       "endMarker": "结束标记（可不填）",
       "endMarkerHint": "程序自己跑完时一定会写到输出或任务目录日志里的一句话（比如 Unity 日志最后那句）。退出了却没看到它，就算「被外部结束」，那台电脑的任务转给用户定。不写就不认。"
+    },
+    "address": {
+      "source": {
+        "manual": "主人填的",
+        "upnp": "UPnP"
+      }
     }
   }
 }

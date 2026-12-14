@@ -334,6 +334,22 @@ function ThisDevicePanel(): ReactElement {
       {view.enabled ? (
         <p className="text-2xs text-warning-text">{t("remote.host.firewall")}</p>
       ) : null}
+      {view.enabled && view.listening && view.addresses.length > 0 ? (
+        <details className="text-2xs text-fg-muted" data-testid="remote-host-addresses">
+          <summary className="cursor-pointer select-none">
+            {t("remote.host.addresses", { count: view.addresses.length })}
+          </summary>
+          <ul className="flex flex-col gap-0.5 pl-3 pt-1">
+            {view.addresses.map((a) => (
+              <li key={`${a.host}|${a.port}`} className="flex flex-wrap gap-2">
+                <span className="text-fg">{hostPort(a.host, a.port)}</span>
+                <span>{addressLabel(t, a)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="pl-3 pt-1">{t("remote.host.addressesHint")}</p>
+        </details>
+      ) : null}
       <PublicAccessBlock view={view} busy={busy} apply={apply} />
 
       <div className="flex flex-col gap-2">
@@ -814,6 +830,132 @@ function ThisDevicePanel(): ReactElement {
 
 // ---------- 我连的设备 ----------
 
+/** 地址的种类、来源（七-3）。 */
+function addressLabel(
+  t: (key: string) => string,
+  address: { readonly kind: string; readonly source?: string },
+): string {
+  const kind = t(`remote.devices.route.${address.kind}`);
+  return address.source === "manual" || address.source === "upnp"
+    ? `${kind} · ${t(`remote.address.source.${address.source}`)}`
+    : kind;
+}
+
+/** 地址写成 host:port（IPv6 加方括号）。 */
+function hostPort(host: string, port: number): string {
+  return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
+/**
+ * 我连的电脑：走的哪条路、哪个地址、延迟；「重新选路」；
+ * 展开看对方报的地址和上次每个地址试的结果（七-3 第 5 步）。
+ */
+function DeviceRoutePanel({
+  device,
+  onView,
+}: {
+  readonly device: RemoteDeviceView;
+  readonly onView: (view: RemoteClientView) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const attempts = device.routeAttempts?.attempts ?? [];
+  const lastOf = (host: string, port: number) =>
+    [...attempts].reverse().find((a) => a.host === host && a.port === port);
+  // 对方报的地址，加上试过但不在列表里的（配对时填的、中转）
+  const rows: {
+    readonly host: string;
+    readonly port: number;
+    readonly kind: string;
+    readonly source?: string;
+  }[] = [...(device.addresses ?? [])];
+  for (const a of attempts) {
+    if (!rows.some((r) => r.host === a.host && r.port === a.port)) {
+      rows.push({ host: a.host, port: a.port, kind: a.kind });
+    }
+  }
+  return (
+    <div className="flex flex-col gap-1" data-testid={`remote-device-${device.deviceId}-routes`}>
+      <div className="flex flex-wrap items-center gap-2 text-2xs text-fg-muted">
+        {device.route !== undefined && device.routeHost !== undefined ? (
+          <span data-testid={`remote-device-${device.deviceId}-route-detail`}>
+            {t("remote.devices.routeDetail", {
+              address:
+                device.route === "relay"
+                  ? t("remote.devices.viaRelay", { port: device.routePort })
+                  : hostPort(device.routeHost, device.routePort ?? 0),
+              connect: device.routeConnectMs ?? 0,
+            })}
+            {device.routeRttMs !== undefined
+              ? ` · ${t("remote.devices.rtt", { ms: device.routeRttMs })}`
+              : ""}
+          </span>
+        ) : null}
+        <Button
+          size="sm"
+          variant="ghost"
+          loading={busy}
+          data-testid={`remote-device-${device.deviceId}-reroute`}
+          onClick={() => {
+            setBusy(true);
+            void act<RemoteClientResult>(
+              () => invokeQuery("remote:device-reroute", { deviceId: device.deviceId }),
+              t("remote.saveFailed"),
+            ).then((result) => {
+              setBusy(false);
+              if (result !== undefined) {
+                onView(result.client);
+              }
+            });
+          }}
+        >
+          {t("remote.devices.reroute")}
+        </Button>
+      </div>
+      {rows.length > 0 ? (
+        <details className="text-2xs text-fg-muted">
+          <summary className="cursor-pointer select-none">
+            {t("remote.devices.addresses", { count: rows.length })}
+          </summary>
+          <ul className="flex flex-col gap-0.5 pl-3 pt-1">
+            {rows.map((row) => {
+              const last = lastOf(row.host, row.port);
+              return (
+                <li key={`${row.host}|${row.port}`} className="flex flex-wrap gap-2">
+                  <span className="text-fg">
+                    {row.kind === "relay"
+                      ? t("remote.devices.viaRelay", { port: row.port })
+                      : hostPort(row.host, row.port)}
+                  </span>
+                  <span>{addressLabel(t, row)}</span>
+                  {last === undefined ? (
+                    <span>{t("remote.devices.notTried")}</span>
+                  ) : last.ok ? (
+                    <span className="text-success-text">
+                      {t("remote.devices.tryOk", { ms: last.ms })}
+                    </span>
+                  ) : (
+                    <span className="text-warning-text" title={last.error}>
+                      {t("remote.devices.tryFailed", { ms: last.ms })}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {device.routeAttempts !== undefined ? (
+            <p className="pl-3 pt-1">
+              {t("remote.devices.triedAt", {
+                time: new Date(device.routeAttempts.at).toLocaleTimeString(),
+              })}
+            </p>
+          ) : null}
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 /** 本机：UPnP 开口子的状态；没用 UPnP 时给手动设置路由器的说明（七-3 第 4 步）。 */
 function UpnpStatus({ view }: { readonly view: RemoteHostView }): ReactElement {
   const { t } = useTranslation();
@@ -874,6 +1016,10 @@ function PublicAccessBlock({
   readonly apply: (run: () => ReturnType<typeof invokeQuery>) => Promise<void>;
 }): ReactElement {
   const { t } = useTranslation();
+  // 先按用户点的显示，结果回来再以结果为准（和「允许别的电脑连接」一样）
+  const [publicShown, setPublicShown] = useState<boolean | undefined>();
+  const [upnpShown, setUpnpShown] = useState<boolean | undefined>();
+  const publicOn = publicShown ?? view.publicAccess.enabled;
   const [publicHost, setPublicHost] = useState(view.publicAccess.host ?? "");
   const [publicPort, setPublicPort] = useState(
     view.publicAccess.port !== undefined ? String(view.publicAccess.port) : "",
@@ -905,18 +1051,21 @@ function PublicAccessBlock({
       <label className="flex items-center gap-2 text-sm text-fg">
         <input
           type="checkbox"
-          checked={view.publicAccess.enabled}
+          checked={publicOn}
           disabled={busy}
           data-testid="remote-host-public"
           onChange={(e) => {
             const enabled = e.target.checked;
-            void apply(() => invokeQuery("remote:set-public", { enabled }));
+            setPublicShown(enabled);
+            void apply(() => invokeQuery("remote:set-public", { enabled })).then(() =>
+              setPublicShown(undefined),
+            );
           }}
         />
         {t("remote.host.public.enabled")}
       </label>
       <p className="text-2xs text-fg-subtle">{t("remote.host.public.hint")}</p>
-      {view.publicAccess.enabled ? (
+      {publicOn ? (
         <>
           <div className="flex flex-wrap items-center gap-2">
             <Input
@@ -944,12 +1093,15 @@ function PublicAccessBlock({
           <label className="flex items-center gap-2 text-xs text-fg">
             <input
               type="checkbox"
-              checked={view.publicAccess.upnp}
+              checked={upnpShown ?? view.publicAccess.upnp}
               disabled={busy}
               data-testid="remote-host-upnp"
               onChange={(e) => {
                 const upnp = e.target.checked;
-                void apply(() => invokeQuery("remote:set-public", { enabled: true, upnp }));
+                setUpnpShown(upnp);
+                void apply(() => invokeQuery("remote:set-public", { enabled: true, upnp })).then(
+                  () => setUpnpShown(undefined),
+                );
               }}
             />
             {t("remote.host.public.upnp")}
@@ -1480,6 +1632,7 @@ function MyDevicesPanel(): ReactElement {
           {device.error !== undefined && device.state !== "online" ? (
             <p className="text-2xs text-danger-text">{device.error}</p>
           ) : null}
+          <DeviceRoutePanel device={device} onView={setView} />
           {device.missingRequired !== undefined ? (
             <p
               className="text-2xs text-danger-text"

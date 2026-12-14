@@ -50,6 +50,11 @@ describe("来源分三种", () => {
     expect(classifySource("8.8.8.8")).toBe("public");
     expect(classifySource("::ffff:1.2.3.4")).toBe("public");
     expect(classifySource("2001:db8::5")).toBe("public");
+    // 保留段：代理软件的虚拟网卡常用 198.18/15，文档用的 TEST-NET
+    expect(classifySource("198.18.0.1")).toBeUndefined();
+    expect(classifySource("198.19.255.1")).toBeUndefined();
+    expect(classifySource("203.0.113.5")).toBeUndefined();
+    expect(classifySource("198.20.0.1")).toBe("public");
     expect(classifySource("0.0.0.0")).toBeUndefined();
     expect(classifySource("239.255.255.250")).toBeUndefined();
     expect(classifySource("ff02::1")).toBeUndefined();
