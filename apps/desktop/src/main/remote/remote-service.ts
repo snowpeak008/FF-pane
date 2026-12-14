@@ -6,6 +6,7 @@
  */
 
 import { stat } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type {
   RemoteClientView,
@@ -39,6 +40,7 @@ import {
   type KnownDevice,
   readClientConfig,
   withDevice,
+  withDeviceAddresses,
   withDeviceName,
   withDeviceRelayPort,
   withoutDevice,
@@ -52,10 +54,17 @@ import {
   startDiscoveryResponder,
 } from "./discovery";
 import {
+  type HostAddress,
+  localAddresses,
+  parseHostAddresses,
+  sameAddresses,
+} from "./host-addresses";
+import {
   type HostConfig,
   hostConfigFile,
   isDeviceId,
   type PairedPeer,
+  type PublicAccess,
   projectOwner,
   publicEnabled,
   type RemoteShare,
@@ -276,8 +285,11 @@ export class RemoteService {
   private identity: DeviceIdentity | undefined;
   private server: HostServerHandle | undefined;
   private serverError: string | undefined;
-  /** 「允许从公网连接」（七-3）：每次读写 B 的配置时记下，连接进来时同步查。 */
-  private publicAllowed = false;
+  /** 「允许从公网连接」和公网地址（七-3）：每次读写 B 的配置时记下，连接进来、打招呼时同步查。 */
+  private publicAccess: PublicAccess | undefined;
+  private get publicAllowed(): boolean {
+    return this.publicAccess?.enabled === true;
+  }
   /** 按来源地址防乱试（七-3）：只在内存里，B 重启就清掉。 */
   private readonly guard = new SourceGuard(() => this.now());
   private responder: DiscoveryResponder | undefined;
@@ -1056,7 +1068,7 @@ export class RemoteService {
 
   private async startServer(config: HostConfig): Promise<void> {
     await this.stopServer();
-    this.publicAllowed = publicEnabled(config);
+    this.publicAccess = config.publicAccess;
     const identity = this.me();
     const handle = createHostHandler({
       ...(this.ledger !== undefined ? { ledger: this.ledger } : {}),
@@ -1122,6 +1134,7 @@ export class RemoteService {
       audit: this.audit,
       now: this.now,
       relayPort: () => (this.publisher.state === "online" ? this.publishedPort : undefined),
+      addresses: () => this.localAddressList(config.port),
       features: () => this.features,
       updatePeerFeatures: (deviceId, features, featureVersions) =>
         this.updateHost((c) => withPeerFeatures(c, deviceId, features, featureVersions)).then(
@@ -1201,7 +1214,7 @@ export class RemoteService {
     return this.hostQueue(async () => {
       const next = fn(await readHostConfig(this.hostFile));
       await writeHostConfig(this.hostFile, next);
-      this.publicAllowed = publicEnabled(next);
+      this.publicAccess = next.publicAccess;
       return next;
     });
   }
@@ -1310,6 +1323,17 @@ export class RemoteService {
       this.server?.disconnectOrigin("public");
     }
     this.options.onChanged?.();
+  }
+
+  /** 本机能被连到的地址（七-3 第 2 步）：打招呼时报给对方，设置里也显示。 */
+  localAddressList(configPort: number): readonly HostAddress[] {
+    const access = this.publicAccess;
+    return localAddresses(networkInterfaces(), {
+      port: this.server?.port ?? configPort,
+      publicEnabled: access?.enabled === true,
+      ...(access?.host !== undefined ? { publicHost: access.host } : {}),
+      ...(access?.port !== undefined ? { publicPort: access.port } : {}),
+    });
   }
 
   /** B 的主人点了「解封」。 */
@@ -1895,6 +1919,11 @@ export class RemoteService {
         typeof response["relayPort"] === "number" ? response["relayPort"] : undefined;
       if (relayPort !== undefined && relayPort !== device.relayPort) {
         await this.updateClient((c) => withDeviceRelayPort(c, device.deviceId, relayPort));
+      }
+      // 对方的地址列表（七-3 第 2 步）：变了才写
+      const addresses = parseHostAddresses(response["addresses"]);
+      if (addresses !== undefined && !sameAddresses(addresses, device.addresses)) {
+        await this.updateClient((c) => withDeviceAddresses(c, device.deviceId, addresses));
       }
     }
     return response;

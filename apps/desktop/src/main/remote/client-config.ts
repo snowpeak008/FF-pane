@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { writeTextAtomic } from "@ff-pane/storage";
+import { type HostAddress, parseHostAddresses } from "./host-addresses";
 import { isDeviceId, isValidPort } from "./host-config";
 import { cleanDeviceName, fingerprintOf, remoteDir } from "./identity";
 
@@ -32,6 +33,8 @@ export interface KnownDevice {
   readonly relayPort?: number;
   /** 共享密钥在系统加密存储里的编号（§4.3）；七-1 以前配对的没有，要重新配对。 */
   readonly secretRef?: string;
+  /** 对方上次打招呼报的地址列表（七-3 第 2 步）；对方太旧不报就没有。 */
+  readonly addresses?: readonly HostAddress[];
 }
 
 export interface RemoteWorkspace {
@@ -78,6 +81,7 @@ function parseDevice(raw: unknown): KnownDevice | undefined {
   const r = raw as Record<string, unknown>;
   const hostKey = typeof r["hostKey"] === "string" ? r["hostKey"] : "";
   const fingerprint = fingerprintOf(hostKey);
+  const addresses = parseHostAddresses(r["addresses"]);
   if (
     !isDeviceId(r["deviceId"]) ||
     fingerprint === undefined ||
@@ -98,6 +102,7 @@ function parseDevice(raw: unknown): KnownDevice | undefined {
     ...(typeof r["secretRef"] === "string" && r["secretRef"] !== ""
       ? { secretRef: r["secretRef"] }
       : {}),
+    ...(addresses !== undefined ? { addresses } : {}),
   };
 }
 
@@ -182,6 +187,18 @@ export function withDeviceAddress(
   return {
     ...config,
     devices: config.devices.map((d) => (d.deviceId === deviceId ? { ...d, host, port } : d)),
+  };
+}
+
+/** 对方报来的地址列表（七-3 第 2 步）。 */
+export function withDeviceAddresses(
+  config: ClientConfig,
+  deviceId: string,
+  addresses: readonly HostAddress[],
+): ClientConfig {
+  return {
+    ...config,
+    devices: config.devices.map((d) => (d.deviceId === deviceId ? { ...d, addresses } : d)),
   };
 }
 

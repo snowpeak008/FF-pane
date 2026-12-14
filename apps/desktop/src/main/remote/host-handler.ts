@@ -5,6 +5,7 @@
 
 import { minPermissionLevel, type WorkbenchPermissionLevel } from "@ff-pane/shared";
 import type { AuditLogger } from "./audit";
+import type { HostAddress } from "./host-addresses";
 import type { HostConfig, PairedPeer, RemoteShare } from "./host-config";
 import { peerShares, sameFeatures, sameFeatureVersions, switchOn } from "./host-config";
 import type { ConnectionOrigin } from "./host-server";
@@ -65,6 +66,8 @@ export interface HostHandlerDeps {
   readonly execute?: HostExecutor;
   /** 本机经云服务器接受连接时在服务器上开的端口（告诉对方，第四期）。 */
   readonly relayPort?: () => number | undefined;
+  /** 本机能被连到的地址（七-3 第 2 步，打招呼时报给对方）。 */
+  readonly addresses?: () => readonly HostAddress[];
   readonly audit?: AuditLogger;
   readonly now: () => number;
   /** 本机会的功能（设计 §5.10）；缺省是这个版本的全部功能。 */
@@ -161,6 +164,7 @@ export function createHostHandler(deps: HostHandlerDeps) {
         ),
         ...featureFields(local),
         ...(deps.relayPort?.() !== undefined ? { relayPort: deps.relayPort() } : {}),
+        ...(deps.addresses !== undefined ? { addresses: deps.addresses() } : {}),
         shares: peerShares(config, peer)
           .filter((s) => names.has(s.projectId))
           .map((s) => ({

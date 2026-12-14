@@ -825,6 +825,32 @@ function PublicAccessBlock({
   readonly apply: (run: () => ReturnType<typeof invokeQuery>) => Promise<void>;
 }): ReactElement {
   const { t } = useTranslation();
+  const [publicHost, setPublicHost] = useState(view.publicAccess.host ?? "");
+  const [publicPort, setPublicPort] = useState(
+    view.publicAccess.port !== undefined ? String(view.publicAccess.port) : "",
+  );
+  // 存好以后以存的为准（被拒时退回原来的）
+  useEffect(() => {
+    setPublicHost(view.publicAccess.host ?? "");
+    setPublicPort(view.publicAccess.port !== undefined ? String(view.publicAccess.port) : "");
+  }, [view.publicAccess.host, view.publicAccess.port]);
+  const saveAddress = (): void => {
+    const host = publicHost.trim();
+    const port = publicPort.trim();
+    if (
+      host === (view.publicAccess.host ?? "") &&
+      port === (view.publicAccess.port !== undefined ? String(view.publicAccess.port) : "")
+    ) {
+      return;
+    }
+    void apply(() =>
+      invokeQuery("remote:set-public", {
+        enabled: view.publicAccess.enabled,
+        host,
+        port: port === "" ? null : Number(port),
+      }),
+    );
+  };
   return (
     <div className="flex flex-col gap-1" data-testid="remote-host-public-block">
       <label className="flex items-center gap-2 text-sm text-fg">
@@ -841,6 +867,33 @@ function PublicAccessBlock({
         {t("remote.host.public.enabled")}
       </label>
       <p className="text-2xs text-fg-subtle">{t("remote.host.public.hint")}</p>
+      {view.publicAccess.enabled ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              className="w-56"
+              value={publicHost}
+              placeholder={t("remote.host.public.hostPlaceholder")}
+              aria-label={t("remote.host.public.host")}
+              data-testid="remote-host-public-host"
+              onChange={(e) => setPublicHost(e.target.value)}
+              onBlur={saveAddress}
+            />
+            <Input
+              className="w-28"
+              value={publicPort}
+              placeholder={t("remote.host.public.portPlaceholder", {
+                port: view.listeningPort ?? view.port,
+              })}
+              aria-label={t("remote.host.public.port")}
+              data-testid="remote-host-public-port"
+              onChange={(e) => setPublicPort(e.target.value)}
+              onBlur={saveAddress}
+            />
+          </div>
+          <p className="text-2xs text-fg-subtle">{t("remote.host.public.addressHint")}</p>
+        </>
+      ) : null}
       {view.blockedSources.length > 0 ? (
         <div className="flex flex-col gap-1" data-testid="remote-host-blocked">
           <span className="text-xs text-warning-text">

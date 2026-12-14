@@ -1809,7 +1809,12 @@
         "hint": "Off by default. When on, computers on other networks can connect over the internet (the router needs a port forward, or this computer needs a public address). Only paired computers get in; an address that fails to log in 10 times in 10 minutes is blocked for 30 minutes. LAN and overlay networks like Tailscale (addresses starting with 100.64) are not affected by this switch.",
         "blockedTitle": "Blocked addresses ({{count}}, too many failed logins)",
         "blocked": "{{address}} · {{fails}} failures · blocked until {{until}}",
-        "unblock": "Unblock"
+        "unblock": "Unblock",
+        "host": "Public address",
+        "hostPlaceholder": "Public address: domain or IP (optional)",
+        "port": "External port",
+        "portPlaceholder": "External port (default {{port}})",
+        "addressHint": "Paired computers are told this address, so they can still connect after switching networks. If the router forwards a different external port to this computer's port, enter the router's port here; otherwise leave it empty."
       }
     },
     "shares": {
