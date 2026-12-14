@@ -44,13 +44,22 @@ if ($StartDir -ne '' -and (Test-Path -LiteralPath $StartDir)) {
 FFEmit 'ready' (Get-Location).Path
 
 $ffSeq = 1
+$ffIdle = 0
 while ($true) {
   $ffFile = Join-Path $Inbox ("{0}.cmd" -f $ffSeq)
   if (-not (Test-Path -LiteralPath $ffFile)) {
+    # 收件目录被删了（会话关了）也退出：不然会一直空转下去，再也收不到命令
+    if (-not (Test-Path -LiteralPath $Inbox -PathType Container)) { break }
     if (Test-Path -LiteralPath (Join-Path $Inbox 'stop')) { break }
     Start-Sleep -Milliseconds 80
+    # 大约每 10 秒报一声还在：FF-pane 没了（崩了、被结束）就写不进去，跟着退出
+    $ffIdle += 1
+    if ($ffIdle % 125 -eq 0) {
+      try { [Console]::Out.WriteLine('@@FF alive'); [Console]::Out.Flush() } catch { break }
+    }
     continue
   }
+  $ffIdle = 0
   # 写的一方先写 .tmp 再改名，这里一般读得到完整内容；万一还被占着，等一下再读。
   try {
     $ffCmd = [System.IO.File]::ReadAllText($ffFile, [System.Text.Encoding]::UTF8)

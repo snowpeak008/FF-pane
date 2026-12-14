@@ -192,6 +192,25 @@ describe.skipIf(!onWindows)("真 PowerShell 会话", () => {
     expect(result.output).toContain("hello");
     expect(result.exitCode).toBe(0);
   }, 60_000);
+
+  it("收件目录被删（没人发 stop）：脚本自己退出，不一直空转", async () => {
+    const box = join(tempDir("ffpane-inbox-"), "box");
+    mkdirSync(box);
+    const child = launchFull()({ inbox: box, startDir: tempDir() });
+    cleanups.push(async () => {
+      child.kill();
+    });
+    await new Promise<void>((ready) => {
+      child.stdout?.on("data", (chunk: Buffer) => {
+        if (chunk.toString("utf8").includes("@@FF ready")) {
+          ready();
+        }
+      });
+    });
+    const exited = new Promise<number | null>((r) => child.once("exit", r));
+    rmSync(box, { recursive: true, force: true });
+    expect(await exited).toBe(0);
+  }, 60_000);
 });
 
 describe("路径限制", () => {

@@ -69,7 +69,8 @@ ff_idle=0
 while :; do
   ff_file="$ff_inbox/$ff_seq.cmd"
   if [ ! -f "$ff_file" ]; then
-    if [ -f "$ff_inbox/stop" ]; then
+    # 收件目录被删了（会话关了）也退出：不然会一直空转下去，再也收不到命令
+    if [ -f "$ff_inbox/stop" ] || [ ! -d "$ff_inbox" ]; then
       break
     fi
     # 空闲久了就看得慢一点（少起几个 sleep）
@@ -78,6 +79,10 @@ while :; do
       sleep 0.08
     else
       sleep 0.3
+      # 大约每 10 秒报一声还在：FF-pane 没了（崩了、被结束）就写不进去，跟着退出
+      if [ $((ff_idle % 33)) -eq 0 ]; then
+        printf '@@FF alive\n' || break
+      fi
     fi
     continue
   fi

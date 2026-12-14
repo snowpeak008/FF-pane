@@ -5,7 +5,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -116,19 +116,56 @@ function launcher(shellPath: string) {
   };
 }
 
-function newSession(shellPath: string): { session: RemoteSession; project: string } {
+/** 命令行里带 tag 的会话脚本进程（Windows 上是 Git Bash 的 bash.exe，含启动器和读取子进程）。 */
+function scriptPids(tag: string): number[] {
+  if (onWindows) {
+    const out =
+      spawnSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-Command",
+          `(Get-CimInstance Win32_Process -Filter "Name='bash.exe'" | Where-Object { $_.CommandLine -like '*${tag}*' }).ProcessId`,
+        ],
+        { encoding: "utf8", windowsHide: true },
+      ).stdout ?? "";
+    return out
+      .split(/\s+/)
+      .filter((x) => x !== "")
+      .map(Number);
+  }
+  const out = spawnSync("ps", ["-axo", "pid=,args="], { encoding: "utf8" }).stdout ?? "";
+  return out
+    .split("\n")
+    .filter((line) => line.includes(tag) && line.includes("session-host"))
+    .map((line) => Number.parseInt(line.trim(), 10));
+}
+
+async function until(check: () => boolean, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (check()) {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return check();
+}
+
+function newSession(shellPath: string): { session: RemoteSession; project: string; tag: string } {
   const project = tempDir();
+  const inboxParent = tempDir("ffpane-inbox-");
   let seq = 0;
   const session = new RemoteSession(
     "s1",
-    join(tempDir("ffpane-inbox-"), "box"),
+    join(inboxParent, "box"),
     project,
     launcher(shellPath),
     () => Date.now(),
     () => ++seq,
   );
   cleanups.push(() => session.close());
-  return { session, project };
+  return { session, project, tag: basename(inboxParent) };
 }
 
 describe("会话脚本的输出行", () => {
@@ -208,6 +245,40 @@ for (const [name, shellPath] of shells) {
       const after = await session.run('echo "y=[$y]"; pwd', "remote", "t", 20_000);
       expect(after.output.split("\n")[0]).toBe("y=[]");
       expect(basename(after.cwd)).toBe("keep");
+    }, 60_000);
+
+    it("停止、关会话都不漏进程；收件目录被删，脚本自己退出", async () => {
+      // 停止：旧会话的进程（Windows 上包括 Git Bash 启动器下面真跑脚本的 bash）都要结束
+      const { session, tag } = newSession(sh);
+      await session.run("echo hi", "remote", "t", 20_000);
+      const before = scriptPids(tag);
+      expect(before.length).toBeGreaterThan(0);
+      await session.interrupt();
+      const alive = (): number[] => scriptPids(tag).filter((pid) => before.includes(pid));
+      expect(await until(() => alive().length === 0, 10_000)).toBe(true);
+      // 关会话：一个都不留
+      await session.close();
+      expect(await until(() => scriptPids(tag).length === 0, 10_000)).toBe(true);
+
+      // 收件目录被删（没人发 stop）：脚本自己退出，不一直空转
+      const parent = tempDir("ffpane-inbox-");
+      const box = join(parent, "box");
+      mkdirSync(box);
+      const child = launcher(sh)({ inbox: box, startDir: tempDir() });
+      cleanups.push(async () => {
+        killProcessGroup(child);
+      });
+      await new Promise<void>((ready) => {
+        child.stdout?.on("data", (chunk: Buffer) => {
+          if (chunk.toString("utf8").includes("@@FF ready")) {
+            ready();
+          }
+        });
+      });
+      const exited = new Promise((r) => child.once("exit", r));
+      rmSync(box, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+      await exited;
+      expect(await until(() => scriptPids(basename(parent)).length === 0, 10_000)).toBe(true);
     }, 60_000);
   });
 }

@@ -89,22 +89,31 @@ export function parseHostLine(line: string): { kind: string; text: string } | un
 /**
  * 连同子进程一起结束。Windows 用 taskkill /T；Mac、Linux 上会话进程起的时候自成一个进程组（detached），
  * 结束整个进程组（八）。
+ *
+ * Windows 上一定要等 taskkill 走完再 kill 自己这个：taskkill /T 是按 PID 找子进程的，
+ * 先把会话进程结束了，taskkill 就找不到它、子进程一个也不结束（Git Bash 的 bin\bash.exe 只是个启动器，
+ * 真正跑脚本的 usr\bin\bash.exe 是它的子进程，以前就这样漏下了几百个一直在转的会话脚本）。
  */
 export function killProcessGroup(
   child: ChildProcess,
   platform: NodeJS.Platform = process.platform,
 ): void {
   const pid = child.pid;
+  if (pid !== undefined && platform === "win32") {
+    // 沙盒里的命令由 srt-win 的 --held-by 跟着结束
+    const killer = spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
+    const finish = (): void => {
+      child.kill("SIGKILL");
+    };
+    killer.once("exit", finish);
+    killer.once("error", finish);
+    return;
+  }
   if (pid !== undefined) {
-    if (platform === "win32") {
-      // 沙盒里的命令由 srt-win 的 --held-by 跟着结束
-      spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true });
-    } else {
-      try {
-        process.kill(-pid, "SIGKILL");
-      } catch {
-        // 进程组已经没了
-      }
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // 进程组已经没了
     }
   }
   child.kill("SIGKILL");
@@ -219,7 +228,10 @@ export class RemoteSession {
       });
     })().catch((error: unknown) => {
       this.ready = undefined;
-      this.child?.kill();
+      // 没起来（超时等）也要连子进程一起结束，只结束自己会把子进程漏下
+      if (this.child !== undefined) {
+        killProcessGroup(this.child);
+      }
       this.child = undefined;
       throw error;
     });
