@@ -66,97 +66,121 @@ export function newRecipeId(now: number): string {
   return `r-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-const UNITY = "C:\\Program Files\\Unity\\Hub\\Editor\\<版本>\\Editor\\Unity.exe";
+/** Unity 编辑器在哪（八：按系统给，B 的主人把尖括号那段换成本机的）。 */
+export function unityProgramFor(platform: NodeJS.Platform): string {
+  if (platform === "darwin") {
+    return "/Applications/Unity/Hub/Editor/<版本>/Unity.app/Contents/MacOS/Unity";
+  }
+  if (platform === "linux") {
+    return "/home/<用户名>/Unity/Hub/Editor/<版本>/Editor/Unity";
+  }
+  return "C:\\Program Files\\Unity\\Hub\\Editor\\<版本>\\Editor\\Unity.exe";
+}
 
-/** 现成的模板（§9.2）：B 的主人填好路径就能用。 */
-export const RECIPE_TEMPLATES: readonly (Omit<Recipe, "id"> & { readonly template: string })[] = [
-  {
-    template: "unity-editmode-tests",
-    name: "Unity 跑 EditMode 测试",
-    program: UNITY,
-    args: [
-      "-batchmode",
-      "-noaudio",
-      "-projectPath",
-      "{项目}",
-      "-runTests",
-      "-testPlatform",
-      "EditMode",
-      "-smokeUserDirectory",
-      "{任务目录}\\user",
-      "-testResults",
-      "{任务目录}\\results.xml",
-      "-perfTestResults",
-      "{任务目录}\\perf.xml",
-      "-logFile",
-      "{任务目录}\\unity.log",
-    ],
-    params: [
-      {
-        name: "testFilter",
-        flag: "-testFilter",
-        pattern: "[A-Za-z0-9._]{1,200}",
-        description: "只跑名字对得上的测试（字母、数字、点、下划线）",
-      },
-    ],
-    lock: "unity",
-    minFreeMemoryGb: 8,
-    maxMinutes: 60,
-    protectedDirs: [],
-  },
-  {
-    template: "unity-build",
-    name: "Unity 出包",
-    program: UNITY,
-    args: [
-      "-batchmode",
-      "-noaudio",
-      "-quit",
-      "-projectPath",
-      "{项目}",
-      "-smokeUserDirectory",
-      "{任务目录}\\user",
-      "-buildWindows64Player",
-      "{任务目录}\\build\\Game.exe",
-      "-logFile",
-      "{任务目录}\\unity.log",
-    ],
-    params: [],
-    lock: "unity",
-    minFreeMemoryGb: 8,
-    maxMinutes: 120,
-    protectedDirs: [],
-  },
-  {
-    template: "unity-capture",
-    name: "Unity 有界面拍图",
-    program: UNITY,
-    args: [
-      "-noaudio",
-      "-projectPath",
-      "{项目}",
-      "-smokeUserDirectory",
-      "{任务目录}\\user",
-      "-captureDir",
-      "{任务目录}\\shots",
-      "-logFile",
-      "{任务目录}\\unity.log",
-    ],
-    params: [
-      {
-        name: "executeMethod",
-        flag: "-executeMethod",
-        pattern: "[A-Za-z0-9_.]{1,200}",
-        required: true,
-        description: "项目里拍图的编辑器方法（类名.方法名），图写进 -captureDir",
-      },
-    ],
-    lock: "unity",
-    minFreeMemoryGb: 8,
-    maxMinutes: 30,
-    protectedDirs: [],
-  },
-];
+type RecipeTemplate = Omit<Recipe, "id"> & { readonly template: string };
+
+/** 现成的模板（§9.2；八：按系统给路径和出包平台）：B 的主人填好路径就能用。 */
+export function recipeTemplates(platform: NodeJS.Platform): readonly RecipeTemplate[] {
+  const unity = unityProgramFor(platform);
+  const sep = platform === "win32" ? "\\" : "/";
+  const inTask = (rest: string): string => `{任务目录}${sep}${rest.replace(/\//g, sep)}`;
+  const build: readonly string[] =
+    platform === "darwin"
+      ? ["-buildOSXUniversalPlayer", inTask("build/Game.app")]
+      : platform === "linux"
+        ? ["-buildLinux64Player", inTask("build/Game.x86_64")]
+        : ["-buildWindows64Player", inTask("build/Game.exe")];
+  return [
+    {
+      template: "unity-editmode-tests",
+      name: "Unity 跑 EditMode 测试",
+      program: unity,
+      args: [
+        "-batchmode",
+        "-noaudio",
+        "-projectPath",
+        "{项目}",
+        "-runTests",
+        "-testPlatform",
+        "EditMode",
+        "-smokeUserDirectory",
+        inTask("user"),
+        "-testResults",
+        inTask("results.xml"),
+        "-perfTestResults",
+        inTask("perf.xml"),
+        "-logFile",
+        inTask("unity.log"),
+      ],
+      params: [
+        {
+          name: "testFilter",
+          flag: "-testFilter",
+          pattern: "[A-Za-z0-9._]{1,200}",
+          description: "只跑名字对得上的测试（字母、数字、点、下划线）",
+        },
+      ],
+      lock: "unity",
+      minFreeMemoryGb: 8,
+      maxMinutes: 60,
+      protectedDirs: [],
+    },
+    {
+      template: "unity-build",
+      name: "Unity 出包",
+      program: unity,
+      args: [
+        "-batchmode",
+        "-noaudio",
+        "-quit",
+        "-projectPath",
+        "{项目}",
+        "-smokeUserDirectory",
+        inTask("user"),
+        ...build,
+        "-logFile",
+        inTask("unity.log"),
+      ],
+      params: [],
+      lock: "unity",
+      minFreeMemoryGb: 8,
+      maxMinutes: 120,
+      protectedDirs: [],
+    },
+    {
+      template: "unity-capture",
+      name: "Unity 有界面拍图",
+      program: unity,
+      args: [
+        "-noaudio",
+        "-projectPath",
+        "{项目}",
+        "-smokeUserDirectory",
+        inTask("user"),
+        "-captureDir",
+        inTask("shots"),
+        "-logFile",
+        inTask("unity.log"),
+      ],
+      params: [
+        {
+          name: "executeMethod",
+          flag: "-executeMethod",
+          pattern: "[A-Za-z0-9_.]{1,200}",
+          required: true,
+          description: "项目里拍图的编辑器方法（类名.方法名），图写进 -captureDir",
+        },
+      ],
+      lock: "unity",
+      minFreeMemoryGb: 8,
+      maxMinutes: 30,
+      protectedDirs: [],
+    },
+  ];
+}
+
+/** 本机的模板。 */
+export const RECIPE_TEMPLATES: readonly RecipeTemplate[] = recipeTemplates(process.platform);
 
 /** 核对一个做法（B 的主人保存时）。回错误说明，没问题回 undefined。 */
 export function recipeError(recipe: Recipe): string | undefined {

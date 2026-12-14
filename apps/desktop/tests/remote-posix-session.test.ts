@@ -35,6 +35,7 @@ import {
   REMOTE_FEATURE_VERSIONS,
   type RemoteCaller,
 } from "../src/main/remote/protocol";
+import { recipeError, recipeTemplates, unityProgramFor } from "../src/main/remote/recipes";
 import {
   posixSandboxCommand,
   type SandboxSessionSpec,
@@ -467,5 +468,43 @@ describe("打招呼时互报系统和芯片", () => {
     expect(seen).toEqual([
       ["aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", { platform: "darwin", arch: "arm64" }],
     ]);
+  });
+});
+
+describe("做法模板按系统给（Unity）", () => {
+  it("Windows 照旧；Mac、Linux 换成各自的 Unity 路径、/ 分隔、出包平台", () => {
+    const win = recipeTemplates("win32");
+    expect(win[0]?.program).toBe(
+      "C:\\Program Files\\Unity\\Hub\\Editor\\<版本>\\Editor\\Unity.exe",
+    );
+    expect(win[0]?.args).toContain("{任务目录}\\results.xml");
+    expect(win[1]?.args).toContain("-buildWindows64Player");
+    expect(win[1]?.args).toContain("{任务目录}\\build\\Game.exe");
+
+    const mac = recipeTemplates("darwin");
+    expect(mac[0]?.program).toBe(
+      "/Applications/Unity/Hub/Editor/<版本>/Unity.app/Contents/MacOS/Unity",
+    );
+    expect(mac[0]?.args).toContain("{任务目录}/results.xml");
+    expect(mac[1]?.args).toEqual(
+      expect.arrayContaining(["-buildOSXUniversalPlayer", "{任务目录}/build/Game.app"]),
+    );
+    const linux = recipeTemplates("linux");
+    expect(linux[0]?.program).toBe("/home/<用户名>/Unity/Hub/Editor/<版本>/Editor/Unity");
+    expect(linux[1]?.args).toEqual(
+      expect.arrayContaining(["-buildLinux64Player", "{任务目录}/build/Game.x86_64"]),
+    );
+    // 尖括号那段没换的不让存
+    for (const t of [...mac, ...linux]) {
+      expect(recipeError({ ...t, id: "r-test-1234" })).toContain("完整路径");
+    }
+    expect(
+      recipeError({
+        ...(mac[0] as (typeof mac)[number]),
+        id: "r-test-1234",
+        program: "/Applications/Unity/Hub/Editor/6000.0.1f1/Unity.app/Contents/MacOS/Unity",
+      }),
+    ).toBeUndefined();
+    expect(unityProgramFor("darwin")).toContain("Unity.app");
   });
 });
