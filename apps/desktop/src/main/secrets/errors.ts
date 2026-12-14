@@ -40,7 +40,8 @@ export class SecretsBackendUnavailableError extends SecretsError {
   constructor() {
     super(
       "系统加密功能不可用（safeStorage 报告 isAvailable=false），已拒绝密钥操作：" +
-        "本应用不做明文降级存储。请确认系统凭据服务正常后重试",
+        "本应用不做明文降级存储。请确认系统凭据服务正常后重试" +
+        "（Linux 上要装好并解锁 gnome-keyring 或 KWallet，比如 sudo apt install gnome-keyring，重新登录桌面）",
     );
   }
 }

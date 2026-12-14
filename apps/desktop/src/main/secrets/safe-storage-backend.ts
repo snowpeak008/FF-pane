@@ -9,8 +9,25 @@ import type { EncryptionBackend } from "./backend";
  */
 export function createSafeStorageBackend(): EncryptionBackend {
   return {
-    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    isAvailable: () =>
+      safeStorage.isEncryptionAvailable() &&
+      !plainTextOnLinux(process.platform, () => safeStorage.getSelectedStorageBackend()),
     encrypt: (plaintext) => safeStorage.encryptString(plaintext),
     decrypt: (ciphertext) => safeStorage.decryptString(ciphertext),
   };
+}
+
+/**
+ * Linux 上没有 gnome-keyring / KWallet 时，Electron 退成 basic_text（用写死的钥匙「加密」，等于明文）。
+ * 本应用不做明文降级（W1.5b），这时当成加密不可用（九，docs/远程多平台与联机方式计划.md §20 第 2 步）。
+ */
+export function plainTextOnLinux(platform: NodeJS.Platform, backend: () => string): boolean {
+  if (platform !== "linux") {
+    return false;
+  }
+  try {
+    return backend() === "basic_text";
+  } catch {
+    return false;
+  }
 }
