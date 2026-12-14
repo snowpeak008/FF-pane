@@ -1,8 +1,8 @@
-# 打 macOS 和 Linux 安装包（docs/远程多平台与联机方式计划.md §10：Windows 本机打，Mac、Linux 在这里打）。
+# 打 Windows、macOS、Linux 安装包（Tony 2026-12-14：Windows 也让 GitHub 打一份挂到 Release 上，本机照旧自己打一份）。
 # - 推一个版本标签（v2.3.0 这样）就打，打完建一个 GitHub Release，把包都挂上去（先标成预发布，等真机验收）。
 # - 也可以在 Actions 页手动运行（只打包、上传成构件，不建 Release）。
 # - 每个平台、每种芯片在对应的机器上打：原生模块（better-sqlite3、node-pty、koffi、sqlite-vec）要用那个平台自己的二进制。
-name: Release (macOS / Linux)
+name: Release (Windows / macOS / Linux)
 
 on:
   push:
@@ -22,6 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - os: windows-latest
+            name: win-x64
+            args: --win nsis --x64
           - os: macos-15
             name: mac-arm64
             args: --mac dmg zip --arm64
@@ -86,6 +89,7 @@ jobs:
         with:
           name: ff-pane-${{ matrix.name }}
           path: |
+            apps/desktop/release/*.exe
             apps/desktop/release/*.dmg
             apps/desktop/release/*.zip
             apps/desktop/release/*.AppImage
@@ -110,7 +114,7 @@ jobs:
           files: dist/*
           prerelease: true
           body: |
-            macOS 和 Linux 安装包由 GitHub Actions 打包；Windows 安装包另外上传。
+            Windows、macOS、Linux 安装包都由 GitHub Actions 打包。
+            - Windows 包没有签名：SmartScreen 提示时点「更多信息」→「仍要运行」。
             - macOS 包没有签名：第一次打开请右键 →「打开」，或在终端执行 `xattr -cr /Applications/FF-pane.app`。
-            - 远程主机功能这一版只支持 Windows（会话用 PowerShell、沙盒用 srt-win）；macOS、Linux 在后面的第八、九期做。
-            - 先标成预发布，等真机验收。
+            - 远程开发（Windows、macOS、Linux 互连）只跑过自动测试，还没真机验收；先标成预发布。
