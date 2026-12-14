@@ -681,6 +681,8 @@ export interface RemotePeerView {
   readonly canTransfer: boolean;
   /** 这台电脑会不会存代码（§6.3）。 */
   readonly canMirror: boolean;
+  /** 这台电脑的系统和芯片（八，连上打过招呼才有）。 */
+  readonly system?: RemoteSystemView;
 }
 
 export type RemoteSwitchKind = "transfer" | "mirror";
@@ -866,6 +868,12 @@ export interface RemotePeerShareView {
 
 export type RemoteDeviceState = "online" | "offline" | "connecting" | "key-mismatch" | "denied";
 
+/** 一台电脑的系统和芯片（八）。 */
+export interface RemoteSystemView {
+  readonly platform: "win32" | "darwin" | "linux" | "other";
+  readonly arch: string;
+}
+
 /** A 连 B 走的路（七-3）。 */
 export type RemoteRouteKind = "lan" | "vpn" | "public" | "relay";
 
@@ -924,6 +932,8 @@ export interface RemoteDeviceView {
   readonly peerDisconnected?: boolean;
   /** 对方给本机开的开关（§4.5）；还没打过招呼、或者对方太旧没报就没有。 */
   readonly switches?: RemoteSwitchesView;
+  /** 对方的系统和芯片（八）；对方太旧没报就没有。 */
+  readonly system?: RemoteSystemView;
 }
 
 /** B 端「远程开发记录」：一台 A 同步过来的管理记录（七-1 §6.2），只读。 */

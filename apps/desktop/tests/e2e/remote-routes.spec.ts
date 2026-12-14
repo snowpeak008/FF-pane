@@ -50,6 +50,10 @@ test("B 打开公网、填公网地址，A 看到对方的地址、走的哪条�
     await expect(a.locator('[data-testid^="remote-device-"][data-testid$="-route"]')).toHaveText(
       "LAN",
     );
+    // 八：对方的系统和芯片
+    await expect(
+      a.locator('[data-testid^="remote-device-"][data-testid$="-system"]'),
+    ).toContainText(/^(Windows|macOS|Linux) · \w+$/);
     await routes.scrollIntoViewIfNeeded();
     await a.screenshot({ path: join(SHOTS, "remote-routes-a.png"), fullPage: true });
 

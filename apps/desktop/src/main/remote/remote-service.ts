@@ -122,16 +122,19 @@ import {
   type FeatureAgreement,
   featureFields,
   type LocalFeatures,
+  localSystemInfo,
   missingRequiredMessage,
   OP_FEATURE,
   opsForFeatures,
   parseFeatureList,
   parseFeatureVersions,
+  parseSystemInfo,
   type RecipeRequest,
   type RemoteCaller,
   type RemoteRequest,
   type RemoteResponse,
   type RemoteSwitchName,
+  type RemoteSystemInfo,
   remoteError,
 } from "./protocol";
 import { RecipeRunner, type RecipeRunView } from "./recipe-runner";
@@ -259,6 +262,14 @@ interface HelloInfo {
   readonly agreement: FeatureAgreement;
   /** 对方给本机开的开关（§4.5）；对方没报就没有。 */
   readonly switches?: RemoteSwitchesView;
+  /** 对方的系统和芯片（八）；旧版不报。 */
+  readonly system?: RemoteSystemInfo;
+}
+
+function peerSystemField(
+  system: RemoteSystemInfo | undefined,
+): { readonly system?: RemoteSystemInfo } {
+  return system !== undefined ? { system } : {};
 }
 
 function parseSwitchesView(raw: unknown): RemoteSwitchesView | undefined {
@@ -327,6 +338,8 @@ export class RemoteService {
   }
   /** 按来源地址防乱试（七-3）：只在内存里，B 重启就清掉。 */
   private readonly guard = new SourceGuard(() => this.now());
+  /** 配对过的电脑打招呼时报的系统（八，只在内存里）。 */
+  private readonly peerSystems = new Map<string, RemoteSystemInfo>();
   /** UPnP 端口映射（七-3 第 4 步），B 的主人打开才用。在构造函数里建（要用 options）。 */
   private readonly upnp: UpnpMapper;
   private responder: DiscoveryResponder | undefined;
@@ -1330,6 +1343,9 @@ export class RemoteService {
       now: this.now,
       relayPort: () => (this.publisher.state === "online" ? this.publishedPort : undefined),
       addresses: () => this.localAddressList(config.port),
+      notePeerSystem: (deviceId, system) => {
+        this.peerSystems.set(deviceId, system);
+      },
       features: () => this.features,
       updatePeerFeatures: (deviceId, features, featureVersions) =>
         this.updateHost((c) => withPeerFeatures(c, deviceId, features, featureVersions)).then(
@@ -1495,6 +1511,7 @@ export class RemoteService {
         switchRequests: p.switchRequests ?? [],
         canTransfer: this.peerAgreement(p).shared.includes("transfer"),
         canMirror: this.peerAgreement(p).shared.includes("mirror"),
+        ...peerSystemField(this.peerSystems.get(p.deviceId)),
       })),
       ...(pairing !== undefined ? { pairing } : {}),
     };
@@ -2002,6 +2019,7 @@ export class RemoteService {
         : {}),
       ...(missing !== undefined ? { missingRequired: missing } : {}),
       ...(hello?.switches !== undefined ? { switches: hello.switches } : {}),
+      ...(hello?.system !== undefined ? { system: hello.system } : {}),
     };
   }
 
@@ -2163,6 +2181,7 @@ export class RemoteService {
         name: this.me().name,
         ...featureFields(this.features),
         ...(manualReconnect ? { manualReconnect: true as const } : {}),
+        system: localSystemInfo(),
       },
       timeoutMs,
     );
@@ -2172,12 +2191,14 @@ export class RemoteService {
       const switches = parseSwitchesView(response["switches"]);
       const mirrorBefore = this.hellos.get(device.deviceId)?.switches?.mirror;
       this.staleHellos.delete(device.deviceId);
+      const system = parseSystemInfo(response["system"]);
       this.hellos.set(device.deviceId, {
         name,
         paused: response["paused"] === true,
         shares: parseShares(response["shares"]),
         agreement: this.agreementFrom(response),
         ...(switches !== undefined ? { switches } : {}),
+        ...(system !== undefined ? { system } : {}),
       });
       if (name !== device.name) {
         await this.updateClient((c) => withDeviceName(c, device.deviceId, name));

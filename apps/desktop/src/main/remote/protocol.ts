@@ -82,6 +82,46 @@ export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "relay", version: 1, min: 1, core: false },
 ];
 
+/** 一台电脑的系统和芯片（八，§10：hello 里互报，界面上显示「macOS · arm64」）。 */
+export interface RemoteSystemInfo {
+  /** win32、darwin、linux；别的写 other。 */
+  readonly platform: "win32" | "darwin" | "linux" | "other";
+  /** x64、arm64 这类。 */
+  readonly arch: string;
+}
+
+export function localSystemInfo(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): RemoteSystemInfo {
+  return {
+    platform:
+      platform === "win32" || platform === "darwin" || platform === "linux" ? platform : "other",
+    arch: /^[a-z0-9_]{1,16}$/.test(arch) ? arch : "other",
+  };
+}
+
+/** 读对方报的系统；不像就当没报。 */
+export function parseSystemInfo(raw: unknown): RemoteSystemInfo | undefined {
+  if (typeof raw !== "object" || raw === null) {
+    return undefined;
+  }
+  const r = raw as Record<string, unknown>;
+  const platform = r["platform"];
+  const arch = r["arch"];
+  if (
+    (platform !== "win32" &&
+      platform !== "darwin" &&
+      platform !== "linux" &&
+      platform !== "other") ||
+    typeof arch !== "string" ||
+    !/^[a-z0-9_]{1,16}$/.test(arch)
+  ) {
+    return undefined;
+  }
+  return { platform, arch };
+}
+
 /** 一个功能的版本范围。 */
 export interface FeatureRange {
   readonly version: number;
@@ -286,6 +326,8 @@ export type RemoteRequest =
       readonly featureVersions?: FeatureVersionsWire;
       /** A 这边的人点了「重新连接」（§4.4：B 的主人断开后，只有人点了才连回去）。 */
       readonly manualReconnect?: true;
+      /** 这台电脑的系统和芯片（八，§10）；旧版不报。 */
+      readonly system?: RemoteSystemInfo;
     }
   | {
       readonly op: "shell.exec";
@@ -755,6 +797,9 @@ function parseRequestObject(raw: Record<string, unknown>): ParseResult {
         ...(required !== undefined ? { required } : {}),
         ...(versions !== undefined ? { featureVersions: encodeFeatureVersions(versions) } : {}),
         ...(raw["manualReconnect"] === true ? { manualReconnect: true as const } : {}),
+        ...(parseSystemInfo(raw["system"]) !== undefined
+          ? { system: parseSystemInfo(raw["system"]) as RemoteSystemInfo }
+          : {}),
       },
     };
   }

@@ -25,6 +25,7 @@ import {
   isRecipeRequest,
   isTransferRequest,
   type LocalFeatures,
+  localSystemInfo,
   type MirrorRequest,
   MUTATING_OPS,
   missingRequiredMessage,
@@ -34,6 +35,7 @@ import {
   type RecipeRequest,
   type RemoteRequest,
   type RemoteResponse,
+  type RemoteSystemInfo,
   remoteError,
   type TransferRequest,
 } from "./protocol";
@@ -74,6 +76,8 @@ export interface HostHandlerDeps {
   readonly relayPort?: () => number | undefined;
   /** 本机能被连到的地址（七-3 第 2 步，打招呼时报给对方）。 */
   readonly addresses?: () => readonly HostAddress[];
+  /** 记下对方报的系统（八，只在内存里，界面上显示）。 */
+  readonly notePeerSystem?: (deviceId: string, system: RemoteSystemInfo) => void;
   readonly audit?: AuditLogger;
   readonly now: () => number;
   /** 本机会的功能（设计 §5.10）；缺省是这个版本的全部功能。 */
@@ -147,6 +151,9 @@ export function createHostHandler(deps: HostHandlerDeps) {
       }
     }
     if (request.op === "hello") {
+      if (request.system !== undefined) {
+        deps.notePeerSystem?.(peer.deviceId, request.system);
+      }
       if (request.name.trim() !== "" && request.name !== peer.name) {
         await deps.updatePeerName(peer.deviceId, request.name);
       }
@@ -171,6 +178,7 @@ export function createHostHandler(deps: HostHandlerDeps) {
         ...featureFields(local),
         ...(deps.relayPort?.() !== undefined ? { relayPort: deps.relayPort() } : {}),
         ...(deps.addresses !== undefined ? { addresses: deps.addresses() } : {}),
+        system: localSystemInfo(),
         shares: peerShares(config, peer)
           .filter((s) => names.has(s.projectId))
           .map((s) => ({

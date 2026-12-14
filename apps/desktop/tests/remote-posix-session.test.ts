@@ -29,6 +29,9 @@ import {
 import {
   DEFAULT_LOCAL_FEATURES,
   encodeFeatureVersions,
+  localSystemInfo,
+  parseRemoteRequest,
+  parseSystemInfo,
   REMOTE_FEATURE_VERSIONS,
   type RemoteCaller,
 } from "../src/main/remote/protocol";
@@ -402,5 +405,67 @@ describe.skipIf(onWindows)("按进程组停", () => {
     await exited;
     await new Promise((r) => setTimeout(r, 200));
     expect(() => process.kill(-pid, 0)).toThrow();
+  });
+});
+
+describe("打招呼时互报系统和芯片", () => {
+  it("本机的、对方报的：认得出的留下，怪的当没报", () => {
+    expect(localSystemInfo("darwin", "arm64")).toEqual({ platform: "darwin", arch: "arm64" });
+    expect(localSystemInfo("freebsd", "x64")).toEqual({ platform: "other", arch: "x64" });
+    expect(parseSystemInfo({ platform: "linux", arch: "x64" })).toEqual({
+      platform: "linux",
+      arch: "x64",
+    });
+    expect(parseSystemInfo({ platform: "dos", arch: "x64" })).toBeUndefined();
+    expect(parseSystemInfo({ platform: "linux", arch: "<script>" })).toBeUndefined();
+    expect(parseSystemInfo(undefined)).toBeUndefined();
+  });
+
+  it("hello 请求里带系统；B 的回复里带本机系统，并记下 A 的", async () => {
+    const parsed = parseRemoteRequest(
+      JSON.stringify({
+        v: 1,
+        op: "hello",
+        name: "A",
+        system: { platform: "darwin", arch: "arm64" },
+      }),
+    );
+    expect(parsed.ok && parsed.request.op === "hello" ? parsed.request.system : undefined).toEqual({
+      platform: "darwin",
+      arch: "arm64",
+    });
+    const seen: unknown[] = [];
+    let config: HostConfig = withShare(EMPTY_HOST_CONFIG, {
+      projectId: "p1",
+      maxPermission: "yolo",
+      shell: "bash",
+    });
+    config = withPeer(config, {
+      deviceId: "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa",
+      name: "A",
+      publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+      fingerprint: "f",
+      pairedAt: 1,
+      projectIds: ["p1"],
+    });
+    const handle = createHostHandler({
+      readConfig: async () => config,
+      updatePeerName: async () => {},
+      updatePeerFeatures: async () => {},
+      listProjects: async () => [{ id: "p1", name: "后端", rootPath: "/b/p1" }],
+      self: () => ({ deviceId: "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb", name: "B" }),
+      isPaused: () => false,
+      now: () => 1,
+      notePeerSystem: (deviceId, system) => seen.push([deviceId, system]),
+    });
+    const reply = await handle(
+      config.peers[0] as PairedPeer,
+      { op: "hello", name: "A", system: { platform: "darwin", arch: "arm64" } },
+      "lan",
+    );
+    expect(reply.ok ? reply["system"] : undefined).toEqual(localSystemInfo());
+    expect(seen).toEqual([
+      ["aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", { platform: "darwin", arch: "arm64" }],
+    ]);
   });
 });

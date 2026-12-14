@@ -354,7 +354,16 @@ function ThisDevicePanel(): ReactElement {
         ) : null}
       </div>
       {view.enabled ? (
-        <p className="text-2xs text-warning-text">{t("remote.host.firewall")}</p>
+        <p className="text-2xs text-warning-text" data-testid="remote-host-firewall">
+          {t(
+            view.platform === "darwin"
+              ? "remote.host.firewallMac"
+              : view.platform === "linux"
+                ? "remote.host.firewallLinux"
+                : "remote.host.firewall",
+            { port: view.listeningPort ?? view.port },
+          )}
+        </p>
       ) : null}
       {view.enabled && view.listening && view.addresses.length > 0 ? (
         <details className="text-2xs text-fg-muted" data-testid="remote-host-addresses">
@@ -596,6 +605,11 @@ function ThisDevicePanel(): ReactElement {
               <Badge tone={peer.online ? "success" : "neutral"}>
                 {peer.online ? t("remote.state.online") : t("remote.state.offline")}
               </Badge>
+              {peer.system !== undefined ? (
+                <Badge tone="neutral" data-testid={`remote-peer-${peer.deviceId}-system`}>
+                  {systemLabel(t, peer.system)}
+                </Badge>
+              ) : null}
               {peer.paused ? <Badge tone="warning">{t("remote.peers.paused")}</Badge> : null}
               {peer.missingRequired !== undefined ? (
                 <p
@@ -851,6 +865,14 @@ function ThisDevicePanel(): ReactElement {
 }
 
 // ---------- 我连的设备 ----------
+
+/** 「macOS · arm64」（八）。 */
+function systemLabel(
+  t: (key: string) => string,
+  system: { readonly platform: string; readonly arch: string },
+): string {
+  return `${t(`remote.system.${system.platform}`)} · ${system.arch}`;
+}
 
 /** 地址的种类、来源（七-3）。 */
 function addressLabel(
@@ -1610,6 +1632,11 @@ function MyDevicesPanel(): ReactElement {
             >
               {t(`remote.state.${device.state}`)}
             </Badge>
+            {device.system !== undefined ? (
+              <Badge tone="neutral" data-testid={`remote-device-${device.deviceId}-system`}>
+                {systemLabel(t, device.system)}
+              </Badge>
+            ) : null}
             {device.route !== undefined ? (
               <Badge tone="neutral" data-testid={`remote-device-${device.deviceId}-route`}>
                 {t(`remote.devices.route.${device.route}`)}
