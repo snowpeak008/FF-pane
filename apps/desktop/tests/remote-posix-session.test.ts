@@ -89,7 +89,12 @@ afterEach(async () => {
   while (dirs.length > 0) {
     const dir = dirs.pop();
     if (dir !== undefined) {
-      rmSync(dir, { recursive: true, force: true });
+      // Windows 上停会话的 taskkill 是异步的，Git Bash 可能还占着目录一会儿：多试几次，删不掉也不算失败
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+      } catch {
+        // 临时目录，系统会清
+      }
     }
   }
 });
