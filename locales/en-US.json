@@ -1885,7 +1885,9 @@
       "missingSelf": "The remote features on the two computers differ too much ({{features}} missing or version mismatch). Update FF-pane on this computer; unavailable until then.",
       "route": {
         "lan": "LAN",
-        "relay": "Via relay"
+        "relay": "Via relay",
+        "vpn": "Tailscale",
+        "public": "Internet"
       },
       "peerDisconnected": "The other side disconnected",
       "reconnect": "Reconnect",

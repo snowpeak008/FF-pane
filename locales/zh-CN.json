@@ -1885,7 +1885,9 @@
       "missingSelf": "两台的远程功能差太多（{{features}} 缺少或版本对不上），要更新本机的 FF-pane。更新前用不了。",
       "route": {
         "lan": "局域网",
-        "relay": "经云服务器"
+        "relay": "经云服务器",
+        "vpn": "Tailscale",
+        "public": "公网"
       },
       "peerDisconnected": "对方断开了",
       "reconnect": "重新连接",

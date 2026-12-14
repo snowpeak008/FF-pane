@@ -30,7 +30,6 @@ import {
   openConnection,
   pairWithDevice,
   probeHostKey,
-  RemoteConnectError,
   RemoteDevicePool,
 } from "./client";
 import {
@@ -113,6 +112,7 @@ import {
 } from "./interruptions";
 import { MirrorSyncer, mirrorManifest, mirrorReadable } from "./mirror";
 import { MsgLedger } from "./msg-ledger";
+import { type NetworkWatch, watchNetwork } from "./network-watch";
 import { PairingCodes } from "./pairing";
 import {
   agreeFeatures,
@@ -163,6 +163,16 @@ import {
 import { newMsgId, ReadHashes, sendReliably } from "./reliable";
 import type { RemoteToolDeps, RemoteWorkspaceInfo } from "./remote-tool";
 import { checkRequestAuth, newPairSecret, type RequestAuth } from "./rolling-key";
+import {
+  type PickedRoute,
+  pickRoute,
+  type RouteAttempt,
+  type RouteCandidate,
+  RouteConnectError,
+  type RouteKind,
+  routeRank,
+  routeTiers,
+} from "./route-picker";
 import { SourceGuard } from "./source-guard";
 import type { Client } from "./ssh2-lib";
 import { createTransferHost, TransferQuota, transferQuotaFile } from "./transfer-host";
@@ -171,6 +181,22 @@ import { cancelInbox, chunkSha, listInbox, readFileChunk } from "./transfer-stor
 
 /** 只经云服务器连的设备，局域网地址处填这个。 */
 export const RELAY_ONLY_HOST = "relay";
+/** 走的不是局域网时，隔多久试一次更好的路（七-3）。 */
+export const ROUTE_UPGRADE_MS = 2 * 60 * 1000;
+/** 本机网络变了以后，打招呼等多久没回就算这条连接不通了。 */
+export const NETWORK_CHECK_TIMEOUT_MS = 5000;
+
+/** 一台设备这次走的路（七-3）。 */
+interface RouteInfo {
+  readonly kind: RouteKind;
+  readonly host: string;
+  readonly port: number;
+  /** 连上花了多久。 */
+  readonly connectMs: number;
+  /** 打招呼来回多久（延迟）。 */
+  readonly rttMs?: number;
+  readonly at: number;
+}
 
 export interface RemoteServiceOptions {
   readonly globalRoot: string;
@@ -195,6 +221,10 @@ export interface RemoteServiceOptions {
   readonly mirrorIntervalMs?: number;
   /** AI 起的做法多久查一次（毫秒，测试用）。 */
   readonly recipeWatchMs?: number;
+  /** 七-3：每层等多久算不通、多久试一次更好的路、多久看一次本机网络（毫秒，测试用）。 */
+  readonly routeTimeouts?: Partial<Record<RouteKind, number>>;
+  readonly routeUpgradeMs?: number;
+  readonly networkPollMs?: number;
   /** 做法怎么起进程、查内存（测试用）。 */
   readonly recipeRunner?: Partial<
     Pick<
@@ -500,6 +530,13 @@ export class RemoteService {
         this.options.onChanged?.();
       },
       open: (device, identity) => this.openDevice(device, identity),
+      // 打招呼来回多久，当作这条路的延迟（七-3）
+      onRoundTrip: (deviceId, request, ms) => {
+        const route = this.routes.get(deviceId);
+        if (request.op === "hello" && route !== undefined) {
+          this.routes.set(deviceId, { ...route, rttMs: ms });
+        }
+      },
     });
     this.publisher = new RelayPublisher({
       config: () => this.readRelay(),
@@ -520,8 +557,17 @@ export class RemoteService {
 
   private readonly publisher: RelayPublisher;
   private publishedPort: number | undefined;
-  /** 每台设备这次走的是哪条路。 */
-  private readonly routes = new Map<string, "lan" | "relay">();
+  /** 每台设备这次走的是哪条路（七-3：哪层、哪个地址、连上花了多久、打招呼来回多久）。 */
+  private readonly routes = new Map<string, RouteInfo>();
+  /** 每台设备上次选路时每个地址试的结果（设备面板里展开看）。 */
+  private readonly routeAttempts = new Map<
+    string,
+    { readonly at: number; readonly attempts: readonly RouteAttempt[] }
+  >();
+  /** 正在试更好的路的设备（同一台不同时试两次）。 */
+  private readonly upgrading = new Set<string>();
+  private routeTimer: NodeJS.Timeout | undefined;
+  private networkWatch: NetworkWatch | undefined;
 
   private get relayFile(): string {
     return relayConfigFile(this.options.globalRoot);
@@ -551,8 +597,8 @@ export class RemoteService {
     };
   }
 
-  route(deviceId: string): "lan" | "relay" | undefined {
-    return this.routes.get(deviceId);
+  route(deviceId: string): RouteKind | undefined {
+    return this.routes.get(deviceId)?.kind;
   }
 
   async relayView(): Promise<RemoteRelayView> {
@@ -625,44 +671,165 @@ export class RemoteService {
     });
   }
 
-  /** 连一台设备：先试局域网（短超时），不通再经云服务器。 */
+  /**
+   * 连一台设备（七-3 第 3 步）：按局域网 → Tailscale → 公网 → 中转一层层试，同一层的地址一起试，
+   * 谁先通用谁（route-picker.ts）。记下走的哪条路，和每个地址试的结果。
+   */
   private async openDevice(device: KnownDevice, identity: LocalIdentity): Promise<Client> {
     const relay = await this.readRelay();
-    const canRelay = device.relayPort !== undefined && relayReady(relay);
-    let lanError: unknown;
-    if (device.host !== RELAY_ONLY_HOST) {
-      try {
-        const client = await openConnection({ host: device.host, port: device.port }, identity, {
-          expectedHostKey: device.hostKey,
-          timeoutMs: canRelay ? 4000 : 8000,
-        });
-        this.routes.set(device.deviceId, "lan");
-        return client;
-      } catch (error) {
-        if (
-          !canRelay ||
-          (error instanceof RemoteConnectError &&
-            error.kind !== "unreachable" &&
-            error.kind !== "timeout")
-        ) {
-          throw error;
-        }
-        lanError = error;
+    const tiers = routeTiers(device, {
+      canRelay: device.relayPort !== undefined && relayReady(relay),
+      relayOnlyHost: RELAY_ONLY_HOST,
+    });
+    if (tiers.length === 0) {
+      throw new Error("这台设备没有能直连的地址，本机也没配好云服务器中转");
+    }
+    try {
+      const picked = await this.pickDeviceRoute(device, identity, tiers);
+      this.noteRoute(device.deviceId, picked);
+      return picked.client;
+    } catch (error) {
+      if (error instanceof RouteConnectError) {
+        this.routeAttempts.set(device.deviceId, { at: this.now(), attempts: error.attempts });
       }
+      throw error;
     }
-    if (!canRelay || device.relayPort === undefined || !relayReady(relay)) {
-      throw lanError ?? new Error("这台设备没有局域网地址，本机也没配云服务器中转");
-    }
-    const stream = await openRelayTunnel(relay, identity.privateKey, device.relayPort);
-    const client = await openConnection(
-      { host: "relay", port: device.relayPort, sock: stream },
-      identity,
-      {
-        expectedHostKey: device.hostKey,
+  }
+
+  private pickDeviceRoute(
+    device: KnownDevice,
+    identity: LocalIdentity,
+    tiers: readonly (readonly RouteCandidate[])[],
+  ): Promise<PickedRoute<Client>> {
+    return pickRoute(
+      tiers,
+      async (candidate, timeoutMs) => {
+        if (candidate.kind === "relay") {
+          const relay = await this.readRelay();
+          if (!relayReady(relay)) {
+            throw new Error("本机还没配好云服务器（地址、核对过的服务器指纹）");
+          }
+          const stream = await openRelayTunnel(relay, identity.privateKey, candidate.port);
+          return openConnection({ host: "relay", port: candidate.port, sock: stream }, identity, {
+            expectedHostKey: device.hostKey,
+            timeoutMs,
+          });
+        }
+        return openConnection({ host: candidate.host, port: candidate.port }, identity, {
+          expectedHostKey: device.hostKey,
+          timeoutMs,
+        });
       },
+      (client) => client.end(),
+      ...(this.options.routeTimeouts !== undefined
+        ? [{ timeouts: this.options.routeTimeouts }]
+        : []),
     );
-    this.routes.set(device.deviceId, "relay");
-    return client;
+  }
+
+  private noteRoute(deviceId: string, picked: PickedRoute<Client>): void {
+    const before = this.routes.get(deviceId);
+    this.routes.set(deviceId, {
+      kind: picked.candidate.kind,
+      host: picked.candidate.host,
+      port: picked.candidate.port,
+      connectMs: picked.ms,
+      at: this.now(),
+    });
+    this.routeAttempts.set(deviceId, { at: this.now(), attempts: picked.attempts });
+    if (
+      before !== undefined &&
+      (before.kind !== picked.candidate.kind || before.host !== picked.candidate.host)
+    ) {
+      this.log(
+        `换路：${deviceId.slice(0, 8)} ${before.kind} ${before.host} → ${picked.candidate.kind} ${picked.candidate.host}`,
+      );
+    }
+  }
+
+  /**
+   * 试更好的路（七-3 第 3 步）：走的不是局域网时，试比现在好的那几层，通了就换过去。
+   * 旧连接上还在等的请求等完再关，同一个消息编号照样只执行一次。
+   */
+  async upgradeRoute(deviceId: string): Promise<boolean> {
+    const current = this.routes.get(deviceId);
+    if (
+      current === undefined ||
+      current.kind === "lan" ||
+      !this.pool.connected(deviceId) ||
+      this.upgrading.has(deviceId) ||
+      this.peerDisconnected.has(deviceId)
+    ) {
+      return false;
+    }
+    const device = (await readClientConfig(this.clientFile)).devices.find(
+      (d) => d.deviceId === deviceId,
+    );
+    if (device === undefined) {
+      return false;
+    }
+    const relay = await this.readRelay();
+    const better = routeTiers(device, {
+      canRelay: device.relayPort !== undefined && relayReady(relay),
+      relayOnlyHost: RELAY_ONLY_HOST,
+    }).filter((tier) => routeRank(tier[0]?.kind ?? "relay") < routeRank(current.kind));
+    if (better.length === 0) {
+      return false;
+    }
+    this.upgrading.add(deviceId);
+    try {
+      const picked = await this.pickDeviceRoute(device, this.me(), better);
+      if (this.routes.get(deviceId) !== current) {
+        // 试的时候连接已经换过了（断了重连、点了重新选路）：这条不要了
+        picked.client.end();
+        return false;
+      }
+      this.pool.replace(deviceId, picked.client);
+      this.noteRoute(deviceId, picked);
+      this.options.onChanged?.();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.upgrading.delete(deviceId);
+    }
+  }
+
+  /**
+   * 本机网络变了（换 Wi-Fi、开热点、插拔网线，七-3 第 3 步）：连着的设备马上打个招呼，
+   * 5 秒没回就硬断、重新选路（正在等的请求用同一个编号走新路重发）；回了就试试有没有更好的路。
+   */
+  async onNetworkChanged(): Promise<void> {
+    const devices = (await readClientConfig(this.clientFile)).devices;
+    await Promise.all(
+      devices
+        .filter((d) => this.pool.connected(d.deviceId))
+        .map(async (device) => {
+          const response = await this.hello(device, false, NETWORK_CHECK_TIMEOUT_MS).catch(
+            () => undefined,
+          );
+          if (response === undefined || (!response.ok && response.code === "transport")) {
+            this.log(`本机网络变了，${device.name} 的连接不通了，重新选路`);
+            this.pool.drop(device.deviceId);
+            this.options.onChanged?.();
+            return;
+          }
+          await this.upgradeRoute(device.deviceId);
+        }),
+    );
+  }
+
+  /** 「重新选路」：断开现在的连接，下次用时按顺序重新试。 */
+  async rerouteDevice(deviceId: string): Promise<void> {
+    const device = (await readClientConfig(this.clientFile)).devices.find(
+      (d) => d.deviceId === deviceId,
+    );
+    if (device === undefined) {
+      throw new Error("没有登记这台设备");
+    }
+    this.pool.drop(deviceId);
+    this.routes.delete(deviceId);
+    await this.hello(device);
   }
 
   /** 经云服务器连对方（配对前核对指纹、配对时用）。 */
@@ -859,6 +1026,22 @@ export class RemoteService {
       void this.pollRecipeWatch();
     }, this.options.recipeWatchMs ?? 15_000);
     this.recipeWatchTimer.unref?.();
+    // 七-3：走的不是局域网时隔一阵试试更好的路；本机网络变了马上查
+    this.routeTimer = setInterval(() => {
+      void this.upgradeAllRoutes();
+    }, this.options.routeUpgradeMs ?? ROUTE_UPGRADE_MS);
+    this.routeTimer.unref?.();
+    this.networkWatch = watchNetwork(() => void this.onNetworkChanged(), {
+      ...(this.options.networkPollMs !== undefined
+        ? { intervalMs: this.options.networkPollMs }
+        : {}),
+    });
+  }
+
+  private async upgradeAllRoutes(): Promise<void> {
+    for (const deviceId of [...this.routes.keys()]) {
+      await this.upgradeRoute(deviceId);
+    }
   }
 
   /** A 端：AI 起的做法跑完了没有、是不是被外部结束了（§15.2）。 */
@@ -1723,6 +1906,7 @@ export class RemoteService {
     const hello = this.hellos.get(device.deviceId);
     const missing = hello !== undefined ? missingView(hello.agreement) : undefined;
     const route = this.routes.get(device.deviceId);
+    const attempts = this.routeAttempts.get(device.deviceId);
     return {
       deviceId: device.deviceId,
       name: device.name,
@@ -1731,7 +1915,31 @@ export class RemoteService {
       port: device.port,
       state: status.state,
       ...(status.error !== undefined ? { error: status.error } : {}),
-      ...(route !== undefined && status.state === "online" ? { route } : {}),
+      ...(route !== undefined && status.state === "online"
+        ? {
+            route: route.kind,
+            routeHost: route.host,
+            routePort: route.port,
+            routeConnectMs: route.connectMs,
+            ...(route.rttMs !== undefined ? { routeRttMs: route.rttMs } : {}),
+          }
+        : {}),
+      ...(device.addresses !== undefined ? { addresses: device.addresses } : {}),
+      ...(attempts !== undefined
+        ? {
+            routeAttempts: {
+              at: attempts.at,
+              attempts: attempts.attempts.map((a) => ({
+                kind: a.candidate.kind,
+                host: a.candidate.host,
+                port: a.candidate.port,
+                ok: a.ok,
+                ms: a.ms,
+                ...(a.error !== undefined ? { error: a.error } : {}),
+              })),
+            },
+          }
+        : {}),
       ...(this.peerDisconnected.has(device.deviceId) ? { peerDisconnected: true } : {}),
       ...(device.relayPort !== undefined ? { relayPort: device.relayPort } : {}),
       ...(hello !== undefined
@@ -1885,16 +2093,24 @@ export class RemoteService {
   }
 
   /** 向一台设备打个招呼，更新它开放给我的项目和暂停状态。 */
-  async hello(device: KnownDevice, manualReconnect = false): Promise<RemoteResponse> {
+  async hello(
+    device: KnownDevice,
+    manualReconnect = false,
+    timeoutMs?: number,
+  ): Promise<RemoteResponse> {
     if (!manualReconnect && this.peerDisconnected.has(device.deviceId)) {
       return { ok: false, code: "disconnected", error: PEER_DISCONNECTED_MESSAGE };
     }
-    const response = await this.pool.request(device, {
-      op: "hello",
-      name: this.me().name,
-      ...featureFields(this.features),
-      ...(manualReconnect ? { manualReconnect: true as const } : {}),
-    });
+    const response = await this.pool.request(
+      device,
+      {
+        op: "hello",
+        name: this.me().name,
+        ...featureFields(this.features),
+        ...(manualReconnect ? { manualReconnect: true as const } : {}),
+      },
+      timeoutMs,
+    );
     this.notePeerDisconnected(device.deviceId, response);
     if (response.ok) {
       const name = typeof response["name"] === "string" ? response["name"] : device.name;
@@ -2557,6 +2773,10 @@ export class RemoteService {
     if (this.recordsTimer !== undefined) {
       clearInterval(this.recordsTimer);
     }
+    if (this.routeTimer !== undefined) {
+      clearInterval(this.routeTimer);
+    }
+    this.networkWatch?.stop();
     this.transfers.close();
     if (this.recipeWatchTimer !== undefined) {
       clearInterval(this.recipeWatchTimer);

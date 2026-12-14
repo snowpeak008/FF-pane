@@ -213,6 +213,8 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
       }),
     "remote:device-remove": ({ deviceId }) => client(() => service.removeDevice(String(deviceId))),
     "remote:device-reconnect": ({ deviceId }) => client(() => service.reconnect(String(deviceId))),
+    "remote:device-reroute": ({ deviceId }) =>
+      client(() => service.rerouteDevice(String(deviceId))),
     "remote:records-view": ({ projectId }) => service.recordsView(String(projectId)),
     "remote:records-has": async ({ projectId }) => ({
       has: await service.hasRecords(String(projectId)).catch(() => false),

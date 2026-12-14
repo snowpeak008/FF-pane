@@ -847,6 +847,28 @@ export interface RemotePeerShareView {
 
 export type RemoteDeviceState = "online" | "offline" | "connecting" | "key-mismatch" | "denied";
 
+/** A 连 B 走的路（七-3）。 */
+export type RemoteRouteKind = "lan" | "vpn" | "public" | "relay";
+
+/** B 能被连到的一个地址（七-3）。 */
+export interface RemoteHostAddressView {
+  readonly host: string;
+  readonly port: number;
+  readonly kind: "lan" | "vpn" | "public";
+  /** 网卡上的、B 的主人填的、UPnP 给的。 */
+  readonly source: "nic" | "manual" | "upnp";
+}
+
+/** 选路时一个地址试的结果。 */
+export interface RemoteRouteAttemptView {
+  readonly kind: RemoteRouteKind;
+  readonly host: string;
+  readonly port: number;
+  readonly ok: boolean;
+  readonly ms: number;
+  readonly error?: string;
+}
+
 /** A 端：我连的一台设备。 */
 export interface RemoteDeviceView {
   readonly deviceId: string;
@@ -859,8 +881,20 @@ export interface RemoteDeviceView {
   /** 最近一次打招呼时对方开放给我的项目（还没连上过就没有）。 */
   readonly shares?: readonly RemotePeerShareView[];
   readonly paused?: boolean;
-  /** 这次走的是局域网还是云服务器中转。 */
-  readonly route?: "lan" | "relay";
+  /** 这次走的哪条路：局域网、Tailscale 这类组网、公网、云服务器中转（七-3）。 */
+  readonly route?: RemoteRouteKind;
+  /** 走的哪个地址（中转时是 relay 和对方在服务器上的端口）、连上花了多久、打招呼来回多久。 */
+  readonly routeHost?: string;
+  readonly routePort?: number;
+  readonly routeConnectMs?: number;
+  readonly routeRttMs?: number;
+  /** 对方报的地址列表（七-3）；对方太旧不报就没有。 */
+  readonly addresses?: readonly RemoteHostAddressView[];
+  /** 上次选路时每个地址试的结果。 */
+  readonly routeAttempts?: {
+    readonly at: number;
+    readonly attempts: readonly RemoteRouteAttemptView[];
+  };
   /** 对方经云服务器接受连接时在服务器上的端口。 */
   readonly relayPort?: number;
   /** 两边都会的功能（设计 §5.10）；界面只显示这些功能的按钮。还没打过招呼就没有。 */
@@ -2631,6 +2665,11 @@ export interface IpcInvokeContracts {
     request: { readonly deviceId: string };
     response: RemoteClientResult;
   };
+  /** 七-3：断开现在的连接，按局域网 → Tailscale → 公网 → 中转重新选一次路。 */
+  "remote:device-reroute": {
+    request: { readonly deviceId: string };
+    response: RemoteClientResult;
+  };
   "remote:workspace-add": {
     request: {
       readonly projectId: string;
@@ -3119,6 +3158,7 @@ export const INVOKE_CHANNELS = [
   "remote:pair",
   "remote:device-remove",
   "remote:device-reconnect",
+  "remote:device-reroute",
   "remote:records-view",
   "remote:records-has",
   "remote:records-note",

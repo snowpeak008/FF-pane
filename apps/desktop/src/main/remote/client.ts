@@ -296,12 +296,21 @@ export interface DevicePoolDeps {
   readonly onStatus?: (deviceId: string, status: DeviceStatus) => void;
   /** 这台设备的共享密钥（§4.3），有就给每个请求带上时间和滚动密钥。 */
   readonly secretOf?: (deviceId: string) => Promise<string | undefined>;
+  /** 一个请求来回花了多久（不含连接），界面上显示延迟用（七-3）。 */
+  readonly onRoundTrip?: (deviceId: string, request: RemoteRequest, ms: number) => void;
 }
+
+/** 换了路以后，旧连接上还在等的请求最多再等多久就关掉。 */
+export const RETIRE_MAX_MS = 150_000;
 
 /** A 端：按需连已登记的设备，复用连接。断了下次请求自动重连。 */
 export class RemoteDevicePool {
   private readonly connections = new Map<string, Promise<Client>>();
   private readonly statuses = new Map<string, DeviceStatus>();
+  /** 每条连接上还在等回复的请求数（换路时旧连接等它们完了再关）。 */
+  private readonly inflight = new Map<Client, number>();
+  /** 换了路、等请求完了再关的旧连接。 */
+  private readonly retiring = new Map<Client, NodeJS.Timeout>();
 
   constructor(private readonly deps: DevicePoolDeps) {}
 
@@ -325,17 +334,9 @@ export class RemoteDevicePool {
       this.deps.open ??
       ((d: KnownDevice, identity: LocalIdentity) =>
         openConnection({ host: d.host, port: d.port }, identity, { expectedHostKey: d.hostKey }));
-    const pending = open(device, this.deps.identity()).then(
+    const pending: Promise<Client> = open(device, this.deps.identity()).then(
       (client) => {
-        this.setStatus(device.deviceId, { state: "online" });
-        const drop = (): void => {
-          if (this.connections.get(device.deviceId) === pending) {
-            this.connections.delete(device.deviceId);
-            this.setStatus(device.deviceId, { state: "offline", error: "连接断了" });
-          }
-        };
-        client.on("close", drop);
-        client.on("error", drop);
+        this.adopt(device.deviceId, pending, client);
         return client;
       },
       (error: unknown) => {
@@ -353,6 +354,69 @@ export class RemoteDevicePool {
     return pending;
   }
 
+  /** 这条连接成了这台设备现在用的：断了就丢掉、标离线。 */
+  private adopt(deviceId: string, pending: Promise<Client>, client: Client): void {
+    this.setStatus(deviceId, { state: "online" });
+    const drop = (): void => {
+      if (this.connections.get(deviceId) === pending) {
+        this.connections.delete(deviceId);
+        this.setStatus(deviceId, { state: "offline", error: "连接断了" });
+      }
+    };
+    client.on("close", drop);
+    client.on("error", drop);
+  }
+
+  /** 现在有没有连着（连好了的，不算正在连的）。 */
+  connected(deviceId: string): boolean {
+    return this.connections.has(deviceId) && this.status(deviceId).state === "online";
+  }
+
+  /**
+   * 换路（七-3）：以后的请求走新连接；旧连接上还在等的请求等完了再关（最多 RETIRE_MAX_MS）。
+   * 旧连接已经没了（刚断）也照样换上。
+   */
+  replace(deviceId: string, client: Client): void {
+    const before = this.connections.get(deviceId);
+    const pending = Promise.resolve(client);
+    this.connections.set(deviceId, pending);
+    this.adopt(deviceId, pending, client);
+    void before?.then(
+      (old) => this.retire(old),
+      () => undefined,
+    );
+  }
+
+  private retire(client: Client): void {
+    if ((this.inflight.get(client) ?? 0) === 0) {
+      client.end();
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.retiring.delete(client);
+      client.end();
+    }, RETIRE_MAX_MS);
+    timer.unref?.();
+    this.retiring.set(client, timer);
+  }
+
+  /**
+   * 硬断（七-3：本机网络变了、旧连接已经不通）。正在等的请求马上回 transport，
+   * 由 sendReliably 用同一个编号走新路重发。end() 在网断了时可能一直关不掉，所以直接毁掉。
+   */
+  drop(deviceId: string): void {
+    const pending = this.connections.get(deviceId);
+    this.connections.delete(deviceId);
+    void pending?.then(
+      (client) => {
+        client.end();
+        client.destroy();
+      },
+      () => undefined,
+    );
+    this.setStatus(deviceId, { state: "offline", error: "本机网络变了，重新选路" });
+  }
+
   async request(
     device: KnownDevice,
     request: RemoteRequest,
@@ -367,7 +431,28 @@ export class RemoteDevicePool {
     }
     const secret = await this.deps.secretOf?.(device.deviceId).catch(() => undefined);
     const auth = secret !== undefined ? signRequest(secret, this.deps.now()) : undefined;
-    return sendRequest(client, request, timeoutMs, auth);
+    this.inflight.set(client, (this.inflight.get(client) ?? 0) + 1);
+    const started = Date.now();
+    try {
+      const response = await sendRequest(client, request, timeoutMs, auth);
+      if (response.ok || response.code !== "transport") {
+        this.deps.onRoundTrip?.(device.deviceId, request, Date.now() - started);
+      }
+      return response;
+    } finally {
+      const left = (this.inflight.get(client) ?? 1) - 1;
+      if (left > 0) {
+        this.inflight.set(client, left);
+      } else {
+        this.inflight.delete(client);
+        const timer = this.retiring.get(client);
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          this.retiring.delete(client);
+          client.end();
+        }
+      }
+    }
   }
 
   disconnect(deviceId: string): void {
@@ -384,6 +469,11 @@ export class RemoteDevicePool {
     for (const deviceId of [...this.connections.keys()]) {
       this.disconnect(deviceId);
     }
+    for (const [client, timer] of this.retiring) {
+      clearTimeout(timer);
+      client.end();
+    }
+    this.retiring.clear();
   }
 }
 
