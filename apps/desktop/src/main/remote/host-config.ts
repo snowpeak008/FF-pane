@@ -68,12 +68,23 @@ export interface SwitchRequest {
   readonly by?: string;
 }
 
+/** 从公网连过来（七-3，§5）。没写就是关。 */
+export interface PublicAccess {
+  /** 「允许从公网连接」：关着时公网来源直接断。 */
+  readonly enabled: boolean;
+  /** B 的主人填的公网地址（域名或 IP），打招呼时报给对方。 */
+  readonly host?: string;
+  /** 路由器上对外的端口（端口映射可以和本机端口不一样）；没写就是本机端口。 */
+  readonly port?: number;
+}
+
 export interface HostConfig {
   readonly v: 1;
   readonly enabled: boolean;
   readonly port: number;
   readonly shares: readonly RemoteShare[];
   readonly peers: readonly PairedPeer[];
+  readonly publicAccess?: PublicAccess;
 }
 
 export const EMPTY_HOST_CONFIG: HostConfig = {
@@ -276,12 +287,14 @@ export function parseHostConfig(text: string | undefined): HostConfig {
     const peers = Array.isArray(raw["peers"])
       ? raw["peers"].map(parsePeer).filter((p): p is PairedPeer => p !== undefined)
       : [];
+    const publicAccess = parsePublicAccess(raw["publicAccess"]);
     return {
       v: 1,
       enabled: raw["enabled"] === true,
       port: isValidPort(raw["port"]) ? raw["port"] : DEFAULT_REMOTE_PORT,
       shares: dedupeBy(shares, (s) => s.projectId),
       peers: oneProjectOnePeer(dedupeBy(peers, (p) => p.deviceId)),
+      ...(publicAccess !== undefined ? { publicAccess } : {}),
     };
   } catch {
     return EMPTY_HOST_CONFIG;
@@ -333,6 +346,60 @@ function dedupeBy<T>(items: readonly T[], key: (item: T) => string): T[] {
     }
   }
   return out;
+}
+
+/** 路由器对外的端口：1 到 65535 都行（可以映射成 443 这类）。 */
+export function isPublicPort(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65535;
+}
+
+/** 公网地址：域名或 IP，不带空白和奇怪字符。 */
+export function isPublicHost(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 253 &&
+    /^[A-Za-z0-9.\-:[\]]+$/.test(value)
+  );
+}
+
+function parsePublicAccess(raw: unknown): PublicAccess | undefined {
+  if (typeof raw !== "object" || raw === null) {
+    return undefined;
+  }
+  const r = raw as Record<string, unknown>;
+  return {
+    enabled: r["enabled"] === true,
+    ...(isPublicHost(r["host"]) ? { host: r["host"] } : {}),
+    ...(isPublicPort(r["port"]) ? { port: r["port"] } : {}),
+  };
+}
+
+export function publicEnabled(config: HostConfig): boolean {
+  return config.publicAccess?.enabled === true;
+}
+
+/** 改公网设置。host：不给是不动，空字符串是清掉；port：不给是不动，null 是清掉（用本机端口）。 */
+export function withPublicAccess(
+  config: HostConfig,
+  input: { readonly enabled: boolean; readonly host?: string; readonly port?: number | null },
+): HostConfig {
+  const host = input.host !== undefined ? input.host.trim() : (config.publicAccess?.host ?? "");
+  if (host !== "" && !isPublicHost(host)) {
+    throw new Error(`公网地址只能填域名或 IP：${host}`);
+  }
+  if (input.port !== undefined && input.port !== null && !isPublicPort(input.port)) {
+    throw new Error(`对外端口要在 1 到 65535 之间：${String(input.port)}`);
+  }
+  const port = input.port === undefined ? config.publicAccess?.port : (input.port ?? undefined);
+  return {
+    ...config,
+    publicAccess: {
+      enabled: input.enabled,
+      ...(host !== "" ? { host } : {}),
+      ...(port !== undefined ? { port } : {}),
+    },
+  };
 }
 
 export function withEnabled(config: HostConfig, enabled: boolean): HostConfig {

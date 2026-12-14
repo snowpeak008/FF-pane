@@ -57,6 +57,7 @@ import {
   isDeviceId,
   type PairedPeer,
   projectOwner,
+  publicEnabled,
   type RemoteShare,
   readHostConfig,
   withEnabled,
@@ -70,6 +71,7 @@ import {
   withPeerProjects,
   withPeerSwitch,
   withPort,
+  withPublicAccess,
   withRecipes,
   withShare,
   withSwitchRequest,
@@ -152,6 +154,7 @@ import {
 import { newMsgId, ReadHashes, sendReliably } from "./reliable";
 import type { RemoteToolDeps, RemoteWorkspaceInfo } from "./remote-tool";
 import { checkRequestAuth, newPairSecret, type RequestAuth } from "./rolling-key";
+import { SourceGuard } from "./source-guard";
 import type { Client } from "./ssh2-lib";
 import { createTransferHost, TransferQuota, transferQuotaFile } from "./transfer-host";
 import { type TransferRecord, TransferRunner } from "./transfer-runner";
@@ -273,6 +276,10 @@ export class RemoteService {
   private identity: DeviceIdentity | undefined;
   private server: HostServerHandle | undefined;
   private serverError: string | undefined;
+  /** 「允许从公网连接」（七-3）：每次读写 B 的配置时记下，连接进来时同步查。 */
+  private publicAllowed = false;
+  /** 按来源地址防乱试（七-3）：只在内存里，B 重启就清掉。 */
+  private readonly guard = new SourceGuard(() => this.now());
   private responder: DiscoveryResponder | undefined;
   private readonly pairing: PairingCodes;
   private readonly paused = new Set<string>();
@@ -1049,6 +1056,7 @@ export class RemoteService {
 
   private async startServer(config: HostConfig): Promise<void> {
     await this.stopServer();
+    this.publicAllowed = publicEnabled(config);
     const identity = this.me();
     const handle = createHostHandler({
       ...(this.ledger !== undefined ? { ledger: this.ledger } : {}),
@@ -1151,6 +1159,8 @@ export class RemoteService {
           pairSecret: (deviceId) => this.peerSecret(deviceId),
           checkAuth: (peer, request, auth, lastTs) =>
             this.checkAuth(peer.deviceId, request, auth, lastTs),
+          allowPublic: () => this.publicAllowed,
+          guard: this.guard,
           handle,
           log: this.log,
           onConnectionsChanged: () => this.options.onChanged?.(),
@@ -1191,6 +1201,7 @@ export class RemoteService {
     return this.hostQueue(async () => {
       const next = fn(await readHostConfig(this.hostFile));
       await writeHostConfig(this.hostFile, next);
+      this.publicAllowed = publicEnabled(next);
       return next;
     });
   }
@@ -1226,6 +1237,12 @@ export class RemoteService {
       fingerprint: me.fingerprint,
       enabled: config.enabled,
       port: config.port,
+      publicAccess: {
+        enabled: publicEnabled(config),
+        ...(config.publicAccess?.host !== undefined ? { host: config.publicAccess.host } : {}),
+        ...(config.publicAccess?.port !== undefined ? { port: config.publicAccess.port } : {}),
+      },
+      blockedSources: this.guard.blocked(),
       listening: this.server !== undefined,
       ...(this.server !== undefined ? { listeningPort: this.server.port } : {}),
       ...(this.serverError !== undefined && config.enabled ? { error: this.serverError } : {}),
@@ -1280,6 +1297,24 @@ export class RemoteService {
       this.pairing.cancel();
       await this.stopServer();
     }
+  }
+
+  /** 「允许从公网连接」和公网地址（七-3，§5）。关掉时公网来的连接马上断。 */
+  async setPublicAccess(input: {
+    readonly enabled: boolean;
+    readonly host?: string;
+    readonly port?: number | null;
+  }): Promise<void> {
+    await this.updateHost((c) => withPublicAccess(c, input));
+    if (!input.enabled) {
+      this.server?.disconnectOrigin("public");
+    }
+    this.options.onChanged?.();
+  }
+
+  /** B 的主人点了「解封」。 */
+  unblockSource(address: string): boolean {
+    return this.guard.unblock(address);
   }
 
   async setPort(port: number): Promise<void> {

@@ -1,7 +1,10 @@
 /**
  * 远程主机：B 端内置 SSH 服务（R1.4）。
  *
- * - 只接受局域网来源（addresses.ts）；经云服务器中转进来的连接由 injectSocket 交进来，带中转标记。
+ * - 局域网、Tailscale 来源一直接受；公网来源要 B 开了「允许从公网连接」（addresses.ts，七-3）；
+ *   经云服务器中转进来的连接由 injectSocket 交进来，带中转标记。
+ * - 除了本机和中转，每个来源地址都过一道防乱试（source-guard.ts）：登录失败多了封掉、没登录的连接有上限、
+ *   连上 20 秒还没登录好就断。
  * - 只认公钥登录。已配对的电脑用登记的钥匙直接进；
  *   没配对的先用自己的钥匙签名（证明钥匙在手），B 记下这把钥匙再拒绝，
  *   对方接着用「密码」交配对码，码对了就把刚才那把钥匙登记下来。
@@ -11,8 +14,9 @@
  *   以后每个请求都要带时间和滚动密钥，由 checkAuth 核对，同一条连接上时间不能往回走。
  */
 
+import { createServer, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
-import { isAllowedLanSource } from "./addresses";
+import { classifySource, type SourceKind } from "./addresses";
 import type { HostConfig, PairedPeer } from "./host-config";
 import { isDeviceId } from "./host-config";
 import { fingerprintOfBlob } from "./identity";
@@ -27,6 +31,7 @@ import {
   remoteError,
 } from "./protocol";
 import type { RequestAuth } from "./rolling-key";
+import { AUTH_DEADLINE_MS, type SettleOutcome, type SourceGuard } from "./source-guard";
 import { type AuthContext, type Connection, Server, utils } from "./ssh2-lib";
 
 /** 中转进来的连接在 ssh2 看来的「来源地址」（不是合法 IP，局域网上的人冒充不了）。 */
@@ -35,7 +40,8 @@ const MAX_CONNECTIONS = 16;
 const MAX_AUTH_ATTEMPTS = 8;
 const MAX_OPEN_REQUESTS = 8;
 
-export type ConnectionOrigin = "lan" | "relay";
+/** 连接从哪来：局域网（含本机）、Tailscale 这类组网（`100.64/10`）、公网、经云服务器中转。 */
+export type ConnectionOrigin = "lan" | "vpn" | "public" | "relay";
 
 export interface PairedEvent {
   readonly deviceId: string;
@@ -72,6 +78,10 @@ export interface HostServerDeps {
     auth: RequestAuth | undefined,
     lastTs: number,
   ) => Promise<RemoteResponse | undefined>;
+  /** B 的主人开了「允许从公网连接」（七-3）。没给就是不允许。 */
+  readonly allowPublic?: () => boolean;
+  /** 按来源地址防乱试（七-3）。没给就不防（只给测试用）。 */
+  readonly guard?: SourceGuard;
 }
 
 export interface HostServerHandle {
@@ -80,9 +90,22 @@ export interface HostServerHandle {
   injectSocket(socket: Duplex): void;
   /** 断开某台电脑的所有连接（移除它、收回项目、点「断开」时用）。 */
   disconnectPeer(deviceId: string): void;
+  /** 断开从某种来源进来的所有连接（关掉「允许从公网连接」时用）。 */
+  disconnectOrigin(origin: ConnectionOrigin): void;
   /** 现在连着的电脑。 */
   connectedPeers(): readonly string[];
   close(): Promise<void>;
+}
+
+/** 一条直接连进来的 TCP 连接，交给 ssh2 之前过的那道关。 */
+interface Gate {
+  readonly ip: string;
+  readonly origin: ConnectionOrigin;
+  /** 过了防乱试（本机的不过）。 */
+  readonly guarded: boolean;
+  attempted: boolean;
+  settled: boolean;
+  readonly timer: NodeJS.Timeout;
 }
 
 function publicKeyLine(algo: string, data: Buffer): string {
@@ -94,24 +117,46 @@ function sameKey(line: string, algo: string, data: Buffer): boolean {
 }
 
 export async function startHostServer(
-  options: { readonly port: number; readonly host?: string },
+  options: {
+    readonly port: number;
+    readonly host?: string;
+    /** 测试用：把 127.0.0.1 当成公网之类。 */
+    readonly classify?: (address: string) => SourceKind | undefined;
+    /** 测试用：连上多久还没登录好就断。 */
+    readonly authDeadlineMs?: number;
+  },
   deps: HostServerDeps,
 ): Promise<HostServerHandle> {
+  const classify = options.classify ?? classifySource;
   const log = deps.log ?? (() => {});
   const byPeer = new Map<string, Set<Connection>>();
   const all = new Set<Connection>();
+  const origins = new Map<Connection, ConnectionOrigin>();
+
+  const deadlineMs = options.authDeadlineMs ?? AUTH_DEADLINE_MS;
+  /** 直接连进来的 TCP 连接（不含中转的），按「地址|端口」找回来。 */
+  const gates = new Map<string, Gate>();
 
   const server = new Server(
     { hostKeys: [deps.hostKey], ident: "FF-pane" },
-    (client: Connection, info: { ip: string }) => {
-      const origin: ConnectionOrigin | undefined =
-        info.ip === RELAY_SOURCE_MARK ? "relay" : isAllowedLanSource(info.ip) ? "lan" : undefined;
-      if (origin === undefined || all.size >= MAX_CONNECTIONS) {
-        log(`拒绝连接：${origin === undefined ? `来源不在局域网（${info.ip}）` : "连接太多"}`);
+    (client: Connection, info: { ip: string; port?: number }) => {
+      const relayed = info.ip === RELAY_SOURCE_MARK;
+      const gate = relayed ? undefined : gates.get(`${info.ip}|${String(info.port)}`);
+      const origin: ConnectionOrigin | undefined = relayed ? "relay" : gate?.origin;
+      if (origin === undefined || (relayed && connectionCount() >= MAX_CONNECTIONS)) {
+        log(`拒绝连接：${origin === undefined ? `认不出的来源（${info.ip}）` : "连接太多"}`);
         client.end();
         return;
       }
       all.add(client);
+      origins.set(client, origin);
+      /** 试过登录（交了签名或者码，或者用户名就不对）。 */
+      let attempted = false;
+      const settle = (outcome: "ok" | "failed"): void => {
+        if (gate !== undefined) {
+          settleGate(gate, outcome);
+        }
+      };
       let offered: { deviceId: string; publicKey: string } | undefined;
       let peer: PairedPeer | undefined;
       let attempts = 0;
@@ -135,6 +180,16 @@ export async function startHostServer(
       });
 
       async function authenticate(ctx: AuthContext): Promise<void> {
+        if (
+          ctx.method === "password" ||
+          (ctx.method === "publickey" && ctx.signature !== undefined) ||
+          (!isDeviceId(ctx.username) && ctx.method !== "none")
+        ) {
+          attempted = true;
+          if (gate !== undefined) {
+            gate.attempted = true;
+          }
+        }
         if (!isDeviceId(ctx.username)) {
           ctx.reject(["publickey"]);
           return;
@@ -211,9 +266,11 @@ export async function startHostServer(
 
       client.on("ready", () => {
         if (peer === undefined) {
+          settle("failed");
           client.end();
           return;
         }
+        settle("ok");
         const me = peer;
         const set = byPeer.get(me.deviceId) ?? new Set<Connection>();
         set.add(client);
@@ -301,7 +358,11 @@ export async function startHostServer(
         // 对方断线、握手失败：在 close 里收拾
       });
       client.on("close", () => {
+        if (attempted) {
+          settle("failed");
+        }
         all.delete(client);
+        origins.delete(client);
         if (peer !== undefined) {
           const set = byPeer.get(peer.deviceId);
           set?.delete(client);
@@ -314,20 +375,122 @@ export async function startHostServer(
     },
   );
 
+  /** 现在有几条连接：直接连进来的 TCP 连接，加经中转进来的。 */
+  function connectionCount(): number {
+    let relayed = 0;
+    for (const from of origins.values()) {
+      if (from === "relay") {
+        relayed += 1;
+      }
+    }
+    return sockets.size + relayed;
+  }
+
+  /** 一条直接连进来的 TCP 连接登录上了，或者没登录上就断了：记进防乱试，停掉到点断开。 */
+  function settleGate(gate: Gate, outcome: SettleOutcome): void {
+    if (gate.settled) {
+      return;
+    }
+    gate.settled = true;
+    clearTimeout(gate.timer);
+    if (gate.guarded) {
+      deps.guard?.settle(gate.ip, outcome);
+    }
+  }
+
+  // 自己收 TCP 连接，过了来源、防乱试再交给 ssh2：ssh2 要等对方报了版本才通知，
+  // 连上一声不吭的连接它管不着（七-3 第 1 步）。
+  const sockets = new Set<Socket>();
+  const tcp = createServer((socket) => {
+    const ip = socket.remoteAddress ?? "";
+    const kind = classify(ip);
+    const origin: ConnectionOrigin | undefined =
+      kind === "loopback" || kind === "lan"
+        ? "lan"
+        : kind === "vpn"
+          ? "vpn"
+          : kind === "public" && deps.allowPublic?.() === true
+            ? "public"
+            : undefined;
+    if (origin === undefined || connectionCount() >= MAX_CONNECTIONS) {
+      log(
+        `拒绝连接：${
+          origin !== undefined
+            ? "连接太多"
+            : kind === "public"
+              ? `公网来源（${ip}），本机没开「允许从公网连接」`
+              : `认不出的来源（${ip}）`
+        }`,
+      );
+      socket.destroy();
+      return;
+    }
+    // 本机之外的来源都过一道防乱试
+    const guarded = kind !== "loopback" && deps.guard !== undefined;
+    if (guarded) {
+      const admitted = deps.guard?.admit(ip);
+      if (admitted !== undefined && !admitted.ok) {
+        log(
+          `拒绝连接（${ip}）：${
+            admitted.reason === "banned"
+              ? "登录失败太多，封着"
+              : admitted.reason === "too-many"
+                ? "没登录好的连接太多"
+                : "连得太频繁"
+          }`,
+        );
+        socket.destroy();
+        return;
+      }
+    }
+    const key = `${ip}|${String(socket.remotePort)}`;
+    const gate: Gate = {
+      ip,
+      origin,
+      guarded,
+      attempted: false,
+      settled: false,
+      // 连上了却一直不登录（占着连接）：到点硬断
+      timer: setTimeout(() => {
+        if (!gate.settled) {
+          log(`断开（${ip}）：连上 ${Math.round(deadlineMs / 1000)} 秒还没登录好`);
+          socket.destroy();
+        }
+      }, deadlineMs),
+    };
+    gate.timer.unref();
+    gates.set(key, gate);
+    sockets.add(socket);
+    socket.once("close", () => {
+      sockets.delete(socket);
+      if (gates.get(key) === gate) {
+        gates.delete(key);
+      }
+      settleGate(gate, gate.attempted ? "failed" : "none");
+    });
+    socket.on("error", () => {
+      // 在 close 里收拾
+    });
+    server.injectSocket(socket as never);
+  });
+
   await new Promise<void>((resolve, reject) => {
     const onError = (error: Error): void => {
       reject(error);
     };
-    server.once("error", onError);
-    server.listen(options.port, options.host, () => {
-      server.off("error", onError);
+    tcp.once("error", onError);
+    tcp.listen(options.port, options.host, () => {
+      tcp.off("error", onError);
       resolve();
     });
+  });
+  tcp.on("error", (error: Error) => {
+    log(`内置 SSH 服务出错：${error.message}`);
   });
   server.on("error", (error: Error) => {
     log(`内置 SSH 服务出错：${error.message}`);
   });
-  const address = server.address();
+  const address = tcp.address();
   const port = typeof address === "object" && address !== null ? address.port : options.port;
 
   return {
@@ -341,6 +504,13 @@ export async function startHostServer(
         connection.end();
       }
     },
+    disconnectOrigin(origin: ConnectionOrigin): void {
+      for (const [connection, from] of origins) {
+        if (from === origin) {
+          connection.end();
+        }
+      }
+    },
     connectedPeers(): readonly string[] {
       return [...byPeer.keys()];
     },
@@ -348,8 +518,11 @@ export async function startHostServer(
       for (const connection of all) {
         connection.end();
       }
+      for (const socket of sockets) {
+        socket.destroy();
+      }
       return new Promise((resolve) => {
-        server.close(() => {
+        tcp.close(() => {
           resolve();
         });
       });

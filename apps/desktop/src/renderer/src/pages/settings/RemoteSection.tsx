@@ -334,6 +334,7 @@ function ThisDevicePanel(): ReactElement {
       {view.enabled ? (
         <p className="text-2xs text-warning-text">{t("remote.host.firewall")}</p>
       ) : null}
+      <PublicAccessBlock view={view} busy={busy} apply={apply} />
 
       <div className="flex flex-col gap-2">
         <span className="text-xs font-medium text-fg">{t("remote.shares.title")}</span>
@@ -812,6 +813,69 @@ function ThisDevicePanel(): ReactElement {
 }
 
 // ---------- 我连的设备 ----------
+
+/** 本机：「允许从公网连接」、被封的来源地址（七-3）。 */
+function PublicAccessBlock({
+  view,
+  busy,
+  apply,
+}: {
+  readonly view: RemoteHostView;
+  readonly busy: boolean;
+  readonly apply: (run: () => ReturnType<typeof invokeQuery>) => Promise<void>;
+}): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-1" data-testid="remote-host-public-block">
+      <label className="flex items-center gap-2 text-sm text-fg">
+        <input
+          type="checkbox"
+          checked={view.publicAccess.enabled}
+          disabled={busy}
+          data-testid="remote-host-public"
+          onChange={(e) => {
+            const enabled = e.target.checked;
+            void apply(() => invokeQuery("remote:set-public", { enabled }));
+          }}
+        />
+        {t("remote.host.public.enabled")}
+      </label>
+      <p className="text-2xs text-fg-subtle">{t("remote.host.public.hint")}</p>
+      {view.blockedSources.length > 0 ? (
+        <div className="flex flex-col gap-1" data-testid="remote-host-blocked">
+          <span className="text-xs text-warning-text">
+            {t("remote.host.public.blockedTitle", { count: view.blockedSources.length })}
+          </span>
+          {view.blockedSources.map((b) => (
+            <div
+              key={b.address}
+              className="flex flex-wrap items-center gap-2 text-2xs text-fg-muted"
+            >
+              <span>
+                {t("remote.host.public.blocked", {
+                  address: b.address,
+                  fails: b.fails,
+                  until: new Date(b.until).toLocaleTimeString(),
+                })}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                data-testid={`remote-host-unblock-${b.address}`}
+                onClick={() =>
+                  void apply(() => invokeQuery("remote:unblock-source", { address: b.address }))
+                }
+              >
+                {t("remote.host.public.unblock")}
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function stateTone(state: RemoteDeviceView["state"]): "success" | "warning" | "danger" | "neutral" {
   switch (state) {

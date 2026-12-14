@@ -807,6 +807,13 @@ export interface RemotePairingView {
   readonly pausedUntil?: number;
 }
 
+/** B 端：被封的来源地址（七-3，登录失败太多）。 */
+export interface RemoteBlockedSourceView {
+  readonly address: string;
+  readonly until: number;
+  readonly fails: number;
+}
+
 /** B 端（本机）：设置里「本机」一栏。 */
 export interface RemoteHostView {
   readonly deviceId: string;
@@ -814,6 +821,14 @@ export interface RemoteHostView {
   readonly fingerprint: string;
   readonly enabled: boolean;
   readonly port: number;
+  /** 从公网连过来（七-3）：开关、B 的主人填的公网地址和对外端口。 */
+  readonly publicAccess: {
+    readonly enabled: boolean;
+    readonly host?: string;
+    readonly port?: number;
+  };
+  /** 现在被封着的来源地址。 */
+  readonly blockedSources: readonly RemoteBlockedSourceView[];
   readonly listening: boolean;
   readonly listeningPort?: number;
   readonly error?: string;
@@ -2539,6 +2554,12 @@ export interface IpcInvokeContracts {
   "remote:set-name": { request: { readonly name: string }; response: RemoteHostResult };
   "remote:set-enabled": { request: { readonly enabled: boolean }; response: RemoteHostResult };
   "remote:set-port": { request: { readonly port: number }; response: RemoteHostResult };
+  /** 七-3：「允许从公网连接」、公网地址（空字符串清掉）、对外端口（null 清掉，用本机端口）。不给的不动。 */
+  "remote:set-public": {
+    request: { readonly enabled: boolean; readonly host?: string; readonly port?: number | null };
+    response: RemoteHostResult;
+  };
+  "remote:unblock-source": { request: { readonly address: string }; response: RemoteHostResult };
   "remote:share-set": {
     request: {
       readonly projectId: string;
@@ -3081,6 +3102,8 @@ export const INVOKE_CHANNELS = [
   "remote:set-name",
   "remote:set-enabled",
   "remote:set-port",
+  "remote:set-public",
+  "remote:unblock-source",
   "remote:share-set",
   "remote:share-remove",
   "remote:pairing-create",

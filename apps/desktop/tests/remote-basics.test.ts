@@ -81,7 +81,7 @@ function memoryVault(): KeyVault & { readonly items: Map<string, string> } {
 const PEER_ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 describe("来源过滤", () => {
-  it("本机、私有网段、链路本地可以；公网不行", () => {
+  it("本机、私有网段、链路本地、Tailscale 可以；公网不行", () => {
     for (const ok of [
       "127.0.0.1",
       "10.1.2.3",
@@ -93,13 +93,15 @@ describe("来源过滤", () => {
       "::ffff:192.168.0.8",
       "fe80::1%12",
       "fd12:3456::1",
+      // 七-3：Tailscale 这类组网的网段当局域网
+      "100.64.1.1",
     ]) {
       expect(isAllowedLanSource(ok), ok).toBe(true);
     }
     for (const bad of [
       "8.8.8.8",
       "172.32.0.1",
-      "100.64.1.1",
+      "100.128.1.1",
       "::ffff:1.2.3.4",
       "2001:db8::1",
       "",

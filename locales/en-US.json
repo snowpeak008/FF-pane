@@ -1803,7 +1803,14 @@
       "port": "Port",
       "listening": "Waiting for connections (port {{port}})",
       "notListening": "Not listening",
-      "firewall": "The first time, Windows Firewall asks whether FF-pane may use the network: tick only \"Private networks\", not \"Public networks\"."
+      "firewall": "The first time, Windows Firewall asks whether FF-pane may use the network: tick only \"Private networks\", not \"Public networks\".",
+      "public": {
+        "enabled": "Allow connections from the internet",
+        "hint": "Off by default. When on, computers on other networks can connect over the internet (the router needs a port forward, or this computer needs a public address). Only paired computers get in; an address that fails to log in 10 times in 10 minutes is blocked for 30 minutes. LAN and overlay networks like Tailscale (addresses starting with 100.64) are not affected by this switch.",
+        "blockedTitle": "Blocked addresses ({{count}}, too many failed logins)",
+        "blocked": "{{address}} · {{fails}} failures · blocked until {{until}}",
+        "unblock": "Unblock"
+      }
     },
     "shares": {
       "title": "Opened projects",

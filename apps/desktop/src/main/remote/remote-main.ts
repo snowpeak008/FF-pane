@@ -86,6 +86,18 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
         }
         return service.setPort(port);
       }),
+    "remote:set-public": ({ enabled, host: publicHost, port }) =>
+      host(() =>
+        service.setPublicAccess({
+          enabled: enabled === true,
+          ...(typeof publicHost === "string" ? { host: publicHost } : {}),
+          ...(typeof port === "number" || port === null ? { port } : {}),
+        }),
+      ),
+    "remote:unblock-source": ({ address }) =>
+      host(() => {
+        service.unblockSource(String(address));
+      }),
     "remote:share-set": ({ projectId, maxPermission, shell }) =>
       host(() => {
         if (!isWorkbenchPermissionLevel(maxPermission) || !isRemoteShell(shell)) {
