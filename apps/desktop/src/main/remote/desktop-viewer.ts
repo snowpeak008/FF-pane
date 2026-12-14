@@ -41,6 +41,14 @@ const LABELS = {
   exitFullscreen: "退出全屏",
   screen: "屏幕",
   release: "按 Ctrl+Alt+Shift 把键盘还给本机",
+  you: "你在操作",
+  other: "{name} 在操作",
+  nobody: "没人在操作，点画面就能操作",
+  waiting: "已请求操作，等对方放手（对方 30 秒没动就交给你）",
+  localBusy: "对方本机有人在操作，远程输入先停一下",
+  noInput: "对方的电脑不能被远程操作（只能看）",
+  request: "请求操作",
+  giveBack: "交出操作",
 };
 
 interface ViewerEntry {
@@ -122,6 +130,8 @@ export class DesktopViewers {
         sandbox: true,
       },
     });
+    // 去掉菜单：不然 Ctrl+R 这类快捷键被本机吃掉，发不到对方
+    window.setMenu(null);
     const entry: ViewerEntry = { window, state: "focused" };
     this.entries.set(deviceId, entry);
     const setState = (state: DesktopViewState): void => {

@@ -2709,6 +2709,11 @@ export interface IpcInvokeContracts {
     request: { readonly deviceId: string };
     response: RemoteClientResult;
   };
+  /** 十：只在 e2e 里有东西：远程桌面收到的键鼠（只记下来、没注入）。 */
+  "remote:desktop-input-log": {
+    request: Record<string, never>;
+    response: { readonly entries: readonly string[] };
+  };
   /** 十：开（或拿到前面）这台设备的远程桌面窗口。 */
   "remote:desktop-open": {
     request: { readonly deviceId: string };
@@ -3209,6 +3214,7 @@ export const INVOKE_CHANNELS = [
   "remote:device-reconnect",
   "remote:device-reroute",
   "remote:desktop-open",
+  "remote:desktop-input-log",
   "remote:records-view",
   "remote:records-has",
   "remote:records-note",

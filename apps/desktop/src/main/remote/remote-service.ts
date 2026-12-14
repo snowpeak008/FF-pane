@@ -919,6 +919,19 @@ export class RemoteService {
     );
   }
 
+  /** 最后一次远程桌面键鼠生效的时间（十，§15：有人在远程桌面上操作时带界面的做法先不开）。 */
+  private desktopInputActivity: (() => number) | undefined;
+
+  setDesktopInputActivity(read: () => number): void {
+    this.desktopInputActivity = read;
+  }
+
+  /** 最近 30 秒有没有人在远程桌面上操作本机（§15.2）。 */
+  desktopInUse(now: number = this.now()): boolean {
+    const last = this.desktopInputActivity?.() ?? 0;
+    return last > 0 && now - last < 30_000;
+  }
+
   /** 接上 A 端的远程桌面窗口（十第 3 步）。 */
   setDesktopViewers(viewers: { show(deviceId: string): Promise<void>; closeAll(): void }): void {
     this.desktopViewers = viewers;

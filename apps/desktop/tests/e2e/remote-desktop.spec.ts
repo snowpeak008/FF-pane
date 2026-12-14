@@ -60,6 +60,34 @@ test("B 开了「远控电脑」，A 打开远程桌面看得到画面；最小�
     await expect(view.getByTestId("desktop-screens")).toContainText("Fake screen");
     await view.screenshot({ path: join(SHOTS, "remote-desktop-view.png") });
 
+    // ---- 键鼠：A 在画面上点一下、按 A 键，B 记下来（e2e 不注入真鼠标） ----
+    const canvas = view.getByTestId("desktop-canvas");
+    await canvas.click({ position: { x: 20, y: 20 } });
+    await view.keyboard.press("a");
+    const inputLog = async (): Promise<string[]> => {
+      const result = await b.evaluate(
+        // biome-ignore lint/suspicious/noExplicitAny: E2E
+        () => (window as any).ffpane.invoke("remote:desktop-input-log", {}),
+      );
+      return (
+        (result as { data?: { entries: string[] }; entries?: string[] }).data?.entries ??
+        (result as { entries: string[] }).entries
+      );
+    };
+    await expect
+      .poll(inputLog, { timeout: 10_000 })
+      .toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/^button 0 down \d+ \d+$/),
+          expect.stringMatching(/^button 0 up /),
+          "key 65 down",
+          "key 65 up",
+        ]),
+      );
+    // 状态栏写着本机在操作
+    await expect(view.getByTestId("desktop-control-status")).toHaveText("你在操作");
+    await view.screenshot({ path: join(SHOTS, "remote-desktop-control.png") });
+
     // ---- B：标记 ----
     await expect(
       b.locator('[data-testid^="remote-peer-"][data-testid$="-desktop-active"]'),

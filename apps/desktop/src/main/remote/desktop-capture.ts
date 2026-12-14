@@ -36,10 +36,19 @@ interface CaptureSink {
 
 const FAKE_SCREEN = { id: "fake:1", name: "Fake screen" };
 
-export function createDesktopCapture(
-  options: DesktopCaptureOptions,
-): Pick<DesktopHostDeps, "screens" | "attachVideo"> {
+export interface DesktopCapture {
+  readonly screens: NonNullable<DesktopHostDeps["screens"]>;
+  readonly attachVideo: NonNullable<DesktopHostDeps["attachVideo"]>;
+  /** 这台 A 现在在看哪块屏（截屏来源的编号、对应的显示器编号）。 */
+  screenOf(deviceId: string): { readonly id: string; readonly displayId?: string } | undefined;
+}
+
+export function createDesktopCapture(options: DesktopCaptureOptions): DesktopCapture {
   const sinks = new Map<number, CaptureSink>();
+  /** 截屏来源编号 → 显示器编号（键鼠要换到那块屏上）。 */
+  const displayOf = new Map<string, string>();
+  /** 每台 A 在看的屏。 */
+  const watching = new Map<string, string>();
   ipcMain.on("desktop:capture-chunk", (event, payload) => {
     sinks.get(event.sender.id)?.chunk(payload as never);
   });
@@ -58,11 +67,24 @@ export function createDesktopCapture(
       types: ["screen"],
       thumbnailSize: { width: 0, height: 0 },
     });
+    for (const s of sources) {
+      if (s.display_id !== "") {
+        displayOf.set(s.id, s.display_id);
+      }
+    }
     return sources.map((s) => ({ id: s.id, name: s.name }));
   };
 
   return {
     screens,
+    screenOf: (deviceId) => {
+      const id = watching.get(deviceId);
+      if (id === undefined) {
+        return undefined;
+      }
+      const displayId = displayOf.get(id);
+      return displayId !== undefined ? { id, displayId } : { id };
+    },
     attachVideo: (session) => {
       let stopped = false;
       let window: BrowserWindow | undefined;
@@ -116,6 +138,7 @@ export function createDesktopCapture(
           channel.write(encodeJsonMessage({ type: "warning", error: "no screen" }));
           return;
         }
+        watching.set(session.deviceId, id);
         if (window !== undefined && !window.isDestroyed()) {
           sinks.delete(window.webContents.id);
           window.destroy();
@@ -167,6 +190,7 @@ export function createDesktopCapture(
 
       return () => {
         stopped = true;
+        watching.delete(session.deviceId);
         channel.removeListener("drain", onDrain as never);
         if (window !== undefined && !window.isDestroyed()) {
           sinks.delete(window.webContents.id);

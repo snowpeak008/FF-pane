@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { isWorkbenchPermissionLevel, sandboxNetworkDomainsFor } from "@ff-pane/shared";
 import { createProjectRegistry } from "@ff-pane/storage";
-import { powerSaveBlocker } from "electron";
+import { powerSaveBlocker, screen } from "electron";
 import type {
   RemoteClientResult,
   RemoteHostResult,
@@ -19,6 +19,9 @@ import { createSafeStorageBackend, createSecretStore, resolveSecretsFile } from 
 import { clearAuditLog, readAuditEntries } from "./audit";
 import { isValidHost } from "./client-config";
 import { createDesktopCapture, type DesktopCaptureOptions } from "./desktop-capture";
+import { createRecordingInjector, createWindowsInjector } from "./desktop-inject-win";
+import type { Rect } from "./desktop-input";
+import { DesktopInputHost } from "./desktop-input-host";
 import { type DesktopViewerOptions, DesktopViewers } from "./desktop-viewer";
 import { isRemoteShell, isValidPort } from "./host-config";
 import { HostSessions } from "./host-sessions";
@@ -219,6 +222,10 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
     "remote:device-remove": ({ deviceId }) => client(() => service.removeDevice(String(deviceId))),
     "remote:device-reconnect": ({ deviceId }) => client(() => service.reconnect(String(deviceId))),
     "remote:desktop-open": ({ deviceId }) => client(() => service.showDesktop(String(deviceId))),
+    // 只在 e2e 里有东西：远程桌面收到的键鼠（只记下来、没注入）
+    "remote:desktop-input-log": async () => ({
+      entries: process.env["FF_PANE_E2E"] === "1" ? [...e2eDesktopInputLog] : [],
+    }),
     "remote:device-reroute": ({ deviceId }) =>
       client(() => service.rerouteDevice(String(deviceId))),
     "remote:records-view": ({ projectId }) => service.recordsView(String(projectId)),
@@ -357,6 +364,18 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
         }
       }),
   };
+}
+
+/** e2e 里远程桌面收到的键鼠（只记下来，不注入）。 */
+export const e2eDesktopInputLog: string[] = [];
+
+/** 一块显示器在虚拟桌面里的位置（物理像素）。找不到就用主显示器。 */
+function displayBounds(displayId: string | undefined): Rect {
+  const display =
+    screen.getAllDisplays().find((d) => String(d.id) === displayId) ?? screen.getPrimaryDisplay();
+  return process.platform === "win32"
+    ? screen.dipToScreenRect(null, display.bounds)
+    : display.bounds;
 }
 
 /** 主进程里的系统加密存储（Windows 上是 DPAPI）。 */
@@ -501,6 +520,30 @@ export async function startRemoteService(options: {
   try {
     const registry = createProjectRegistry(join(options.globalRoot, "projects.json"));
     const e2eFeatures = e2eLocalFeatures(process.env);
+    // 十：远程桌面 B 端的截屏和键鼠。e2e 里键鼠只记下来，不动开发机的真鼠标。
+    const capture =
+      options.desktopCapture !== undefined
+        ? createDesktopCapture(options.desktopCapture)
+        : undefined;
+    const inputHost =
+      capture !== undefined
+        ? new DesktopInputHost({
+            injector:
+              process.env["FF_PANE_E2E"] === "1"
+                ? createRecordingInjector(e2eDesktopInputLog)
+                : createWindowsInjector(),
+            screenBounds: (deviceId) => displayBounds(capture.screenOf(deviceId)?.displayId),
+            now: () => Date.now(),
+          })
+        : undefined;
+    const desktopDeps =
+      capture !== undefined
+        ? {
+            screens: capture.screens,
+            attachVideo: capture.attachVideo,
+            ...(inputHost !== undefined ? { attachInput: inputHost.attach } : {}),
+          }
+        : undefined;
     const service = new RemoteService({
       globalRoot: options.globalRoot,
       vault: createRemoteKeyVault(options.globalRoot),
@@ -512,9 +555,7 @@ export async function startRemoteService(options: {
         })),
       ...(options.onChanged !== undefined ? { onChanged: options.onChanged } : {}),
       ...(e2eFeatures !== undefined ? { features: e2eFeatures } : {}),
-      ...(options.desktopCapture !== undefined
-        ? { desktopDeps: createDesktopCapture(options.desktopCapture) }
-        : {}),
+      ...(desktopDeps !== undefined ? { desktopDeps } : {}),
       // 十：有电脑开了「远控电脑」时不让屏幕熄灭、不让睡眠（§14.6）
       powerBlocker: {
         start: () => powerSaveBlocker.start("prevent-display-sleep"),
@@ -526,6 +567,9 @@ export async function startRemoteService(options: {
       },
     });
     await service.start();
+    if (inputHost !== undefined) {
+      service.setDesktopInputActivity(() => inputHost.lastRemoteInputAt());
+    }
     if (options.desktopViewer !== undefined) {
       service.setDesktopViewers(
         new DesktopViewers({

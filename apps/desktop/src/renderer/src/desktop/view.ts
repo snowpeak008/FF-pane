@@ -16,6 +16,14 @@ interface Labels {
   readonly fullscreen?: string;
   readonly screen?: string;
   readonly release?: string;
+  readonly you?: string;
+  readonly other?: string;
+  readonly nobody?: string;
+  readonly waiting?: string;
+  readonly localBusy?: string;
+  readonly noInput?: string;
+  readonly request?: string;
+  readonly giveBack?: string;
 }
 
 const api = (window as unknown as { ffpaneDesktop: DesktopApi }).ffpaneDesktop;
@@ -163,6 +171,162 @@ fullscreen.addEventListener("click", () => {
 window.addEventListener("beforeunload", resetDecoder);
 
 api.send("desktop:view-ready", {});
+
+// ---------- 键鼠（十第 4 步，§14.4） ----------
+
+const controlButton = document.getElementById("control") as HTMLButtonElement;
+const controlStatus = document.getElementById("controlStatus") as HTMLSpanElement;
+/** 现在是不是本机在操作（B 说的）。 */
+let iControl = false;
+let canInput = true;
+/** 按着没放的键（失焦、交出时发松开，免得对方卡键）。 */
+const held = new Set<string>();
+let lastMove = 0;
+
+function sendInput(event: Record<string, unknown>): void {
+  if (canInput) {
+    api.send("desktop:view-input", event);
+  }
+}
+
+/** 鼠标在画布上的位置 → 画面里的比例（画布按比例缩放、两边可能留黑边）。 */
+function toRatio(event: MouseEvent): { x: number; y: number } | undefined {
+  if (canvas.width === 0 || canvas.height === 0) {
+    return undefined;
+  }
+  const rect = canvas.getBoundingClientRect();
+  const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+  const shownWidth = canvas.width * scale;
+  const shownHeight = canvas.height * scale;
+  const left = rect.left + (rect.width - shownWidth) / 2;
+  const top = rect.top + (rect.height - shownHeight) / 2;
+  const x = (event.clientX - left) / shownWidth;
+  const y = (event.clientY - top) / shownHeight;
+  if (x < 0 || x > 1 || y < 0 || y > 1) {
+    return undefined;
+  }
+  return { x, y };
+}
+
+function releaseHeld(): void {
+  for (const code of held) {
+    sendInput({ t: "key", code, down: false });
+  }
+  held.clear();
+}
+
+function buttonOf(event: MouseEvent): 0 | 1 | 2 {
+  return event.button === 1 ? 1 : event.button === 2 ? 2 : 0;
+}
+
+/** 滚轮换成 Windows 的单位（一格 120）。 */
+function wheelUnits(value: number, mode: number): number {
+  if (mode === 1) {
+    return value * 40;
+  }
+  if (mode === 2) {
+    return value * 360;
+  }
+  return (value / 100) * 120;
+}
+
+canvas.addEventListener("mousedown", (event) => {
+  canvas.focus();
+  const at = toRatio(event);
+  if (at !== undefined) {
+    event.preventDefault();
+    sendInput({ t: "button", b: buttonOf(event), down: true, ...at });
+  }
+});
+canvas.addEventListener("mouseup", (event) => {
+  const at = toRatio(event);
+  if (at !== undefined) {
+    event.preventDefault();
+    sendInput({ t: "button", b: buttonOf(event), down: false, ...at });
+  }
+});
+canvas.addEventListener("mousemove", (event) => {
+  const now = performance.now();
+  if (now - lastMove < 16) {
+    return;
+  }
+  lastMove = now;
+  const at = toRatio(event);
+  if (at !== undefined) {
+    sendInput({ t: "move", ...at });
+  }
+});
+canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+canvas.addEventListener(
+  "wheel",
+  (event) => {
+    event.preventDefault();
+    sendInput({
+      t: "wheel",
+      dx: wheelUnits(event.deltaX, event.deltaMode),
+      dy: wheelUnits(event.deltaY, event.deltaMode),
+    });
+  },
+  { passive: false },
+);
+canvas.addEventListener("keydown", (event) => {
+  event.preventDefault();
+  // Ctrl+Alt+Shift：把键盘还给本机
+  if (event.ctrlKey && event.altKey && event.shiftKey) {
+    releaseHeld();
+    canvas.blur();
+    return;
+  }
+  if (!event.repeat) {
+    held.add(event.code);
+  }
+  sendInput({ t: "key", code: event.code, down: true });
+});
+canvas.addEventListener("keyup", (event) => {
+  event.preventDefault();
+  held.delete(event.code);
+  sendInput({ t: "key", code: event.code, down: false });
+});
+canvas.addEventListener("blur", releaseHeld);
+window.addEventListener("blur", releaseHeld);
+
+controlButton.addEventListener("click", () => {
+  if (iControl) {
+    releaseHeld();
+    sendInput({ t: "release" });
+  } else {
+    sendInput({ t: "request-control" });
+  }
+});
+
+api.on("desktop:view-status", (raw) => {
+  const input = (raw as { readonly input?: Record<string, unknown> }).input;
+  if (input === undefined) {
+    return;
+  }
+  if (input["type"] === "no-input") {
+    canInput = false;
+    controlButton.hidden = true;
+    controlStatus.textContent = labels.noInput ?? "";
+    return;
+  }
+  if (input["type"] !== "control") {
+    return;
+  }
+  iControl = input["you"] === true;
+  const controller = typeof input["controller"] === "string" ? input["controller"] : undefined;
+  controlButton.textContent = (iControl ? labels.giveBack : labels.request) ?? "";
+  controlStatus.textContent =
+    input["localBusy"] === true
+      ? (labels.localBusy ?? "")
+      : iControl
+        ? (labels.you ?? "")
+        : input["waiting"] === true
+          ? (labels.waiting ?? "")
+          : controller !== undefined
+            ? (labels.other ?? "").replace("{name}", controller)
+            : (labels.nobody ?? "");
+});
 
 // 当成模块（两个小页面的顶层变量各管各的）
 export {};
