@@ -24,9 +24,13 @@ import {
   qualityFor,
   streamKindOf,
 } from "../src/main/remote/desktop-protocol";
+import { type RemoteShell, remoteShellsFor } from "../src/main/remote/host-config";
 import type { KeyVault } from "../src/main/remote/identity";
 import { RemoteService } from "../src/main/remote/remote-service";
 import type { ClientChannel } from "../src/main/remote/ssh2-lib";
+
+/** 本机能开的命令行（Windows 上 PowerShell，Mac、Linux 上 zsh / bash）：B 只让选本机有的。 */
+const TEST_SHELL = remoteShellsFor(process.platform)[0] as RemoteShell;
 
 describe("远程桌面的格式", () => {
   it("二进制消息：JSON 和画面，拆成很多段收也拼得对", () => {
@@ -190,7 +194,7 @@ async function pairUp() {
   closers.push(() => b.close());
   await b.setPort(await freePort());
   await b.setEnabled(true);
-  await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: "powershell" });
+  await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: TEST_SHELL });
   await b.createPairing(["bp"]);
   const host = await b.hostView();
   const a = new RemoteService({

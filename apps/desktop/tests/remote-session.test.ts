@@ -201,9 +201,9 @@ describe("路径限制", () => {
       join(project, "src", "a.ts"),
     );
     await expect(resolveRemotePath(project, "../x", false)).rejects.toThrow("不在项目里");
-    await expect(resolveRemotePath(project, "C:\\Windows\\win.ini", false)).rejects.toThrow(
-      "不在项目里",
-    );
+    await expect(
+      resolveRemotePath(project, onWindows ? "C:\\Windows\\win.ini" : "/etc/passwd", false),
+    ).rejects.toThrow("不在项目里");
     await expect(resolveRemotePath(project, "../x", true)).resolves.toBe(resolve(project, "../x"));
   });
 });

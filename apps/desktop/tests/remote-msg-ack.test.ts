@@ -485,7 +485,18 @@ async function chaosPair(options: {
   let seq = 0;
   const reliable = (request: RemoteRequest) =>
     sendReliably(request, {
-      send: (r) => pool.request(device, r, 5000),
+      // 一次请求花了 3 秒以上就记一笔（Linux 的 CI 上这两条跑超时，要看是不是断了没发现、干等到 5 秒）
+      send: async (r) => {
+        const started = Date.now();
+        const response = await pool.request(device, r, 5000);
+        const took = Date.now() - started;
+        if (took > 3000) {
+          console.warn(
+            `[chaos] ${r.op} took ${took}ms: ${response.ok ? "ok" : `${response.code} ${response.error}`}`,
+          );
+        }
+        return response;
+      },
       reset: () => pool.disconnect(B_ID),
       ack: true,
       makeMsgId: () => newMsgId(A_ID, "p1", ++seq),

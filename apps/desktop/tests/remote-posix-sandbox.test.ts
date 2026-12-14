@@ -6,7 +6,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -106,6 +106,8 @@ describe.skipIf(!posix)("真沙盒里的会话（Mac、Linux）", () => {
     const project = tempDir("ffpane-sbx-proj-");
     const outside = tempDir("ffpane-sbx-out-");
     const inbox = join(tempDir("ffpane-sbx-inbox-"), "box");
+    // 和沙盒小进程一样：包沙盒之前收件目录要已经在（Linux 的 bwrap 不给不存在的路径开写）
+    mkdirSync(inbox, { recursive: true });
     const spec: SandboxSessionSpec = {
       platform: process.platform,
       srtWin: "",

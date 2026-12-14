@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RemoteConnectError } from "../src/main/remote/client";
 import type { KnownDevice } from "../src/main/remote/client-config";
+import { type RemoteShell, remoteShellsFor } from "../src/main/remote/host-config";
 import type { KeyVault } from "../src/main/remote/identity";
 import { networkSignature, watchNetwork } from "../src/main/remote/network-watch";
 import { RemoteService } from "../src/main/remote/remote-service";
@@ -23,6 +24,9 @@ import {
   routeKindOfHost,
   routeTiers,
 } from "../src/main/remote/route-picker";
+
+/** 本机能开的命令行（Windows 上 PowerShell，Mac、Linux 上 zsh / bash）：B 只让选本机有的。 */
+const TEST_SHELL = remoteShellsFor(process.platform)[0] as RemoteShell;
 
 const dirs: string[] = [];
 const closers: (() => Promise<void> | void)[] = [];
@@ -313,7 +317,7 @@ describe("真的走一遍：换路", () => {
     });
     await b.setPort(await freePort());
     await b.setEnabled(true);
-    await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: "powershell" });
+    await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: TEST_SHELL });
     const bPort = (await b.hostView()).listeningPort as number;
     // B 报一个「公网地址」：其实就是本机直连 B 的端口
     await b.setPublicAccess({ enabled: true, host: "127.0.0.1" });
@@ -409,7 +413,7 @@ describe("真的走一遍：换路", () => {
     closers.push(() => b.close());
     await b.setPort(await freePort());
     await b.setEnabled(true);
-    await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: "powershell" });
+    await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: TEST_SHELL });
     const bPort = (await b.hostView()).listeningPort as number;
     await b.setPublicAccess({ enabled: true, host: "127.0.0.1" });
     await b.createPairing(["bp"]);

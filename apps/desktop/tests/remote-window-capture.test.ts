@@ -21,6 +21,7 @@ vi.mock("electron", () => ({
 }));
 
 import { readAuditEntries } from "../src/main/remote/audit";
+import { type RemoteShell, remoteShellsFor } from "../src/main/remote/host-config";
 import type { KeyVault } from "../src/main/remote/identity";
 import { DEFAULT_LOCAL_FEATURES } from "../src/main/remote/protocol";
 import {
@@ -42,6 +43,9 @@ import {
   pickWindow,
 } from "../src/main/remote/window-capture";
 import { handleMcpMessage } from "../src/mcp/protocol";
+
+/** 本机能开的命令行（Windows 上 PowerShell，Mac、Linux 上 zsh / bash）：B 只让选本机有的。 */
+const TEST_SHELL = remoteShellsFor(process.platform)[0] as RemoteShell;
 
 const dirs: string[] = [];
 const closers: (() => Promise<void> | void)[] = [];
@@ -238,7 +242,7 @@ async function connect(options: { readonly bWithoutScreen?: boolean } = {}) {
   closers.push(() => b.close());
   await b.setPort(await freePort());
   await b.setEnabled(true);
-  await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: "powershell" });
+  await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: TEST_SHELL });
   await b.saveRecipe("bp", shotRecipe());
   // 第二个做法没写截哪个窗口
   const { captureWindow: _none, ...noCapture } = shotRecipe({ id: "r-shot-2", name: "跑测试" });

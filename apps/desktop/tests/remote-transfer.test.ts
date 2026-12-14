@@ -14,6 +14,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { type RemoteShell, remoteShellsFor } from "../src/main/remote/host-config";
 import type { ApprovedRequest } from "../src/main/remote/host-handler";
 import { HostSessions } from "../src/main/remote/host-sessions";
 import type { KeyVault } from "../src/main/remote/identity";
@@ -36,6 +37,9 @@ import {
   inboxReceived,
   writeInboxChunk,
 } from "../src/main/remote/transfer-store";
+
+/** 本机能开的命令行（Windows 上 PowerShell，Mac、Linux 上 zsh / bash）：B 只让选本机有的。 */
+const TEST_SHELL = remoteShellsFor(process.platform)[0] as RemoteShell;
 
 const dirs: string[] = [];
 const closers: (() => Promise<void> | void)[] = [];
@@ -510,7 +514,7 @@ describe("真的走一遍：两台 FF-pane 传文件", () => {
     );
     await b.setPort(await freePort());
     await b.setEnabled(true);
-    await b.setShare({ projectId: "bp", maxPermission: "edit", shell: "powershell" });
+    await b.setShare({ projectId: "bp", maxPermission: "edit", shell: TEST_SHELL });
     await b.createPairing(["bp"]);
     const host = await b.hostView();
     const port = host.listeningPort as number;

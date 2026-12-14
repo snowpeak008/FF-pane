@@ -12,6 +12,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { type RemoteShell, remoteShellsFor } from "../src/main/remote/host-config";
 import type { KeyVault } from "../src/main/remote/identity";
 import {
   checkInterruptions,
@@ -25,6 +26,9 @@ import {
   REMOTE_TOOL_NAME,
   REMOTE_VIEW_TOOL_NAME,
 } from "../src/main/remote/remote-tool";
+
+/** 本机能开的命令行（Windows 上 PowerShell，Mac、Linux 上 zsh / bash）：B 只让选本机有的。 */
+const TEST_SHELL = remoteShellsFor(process.platform)[0] as RemoteShell;
 
 const dirs: string[] = [];
 const closers: (() => Promise<void>)[] = [];
@@ -204,7 +208,7 @@ describe("真的走一遍：A 的人停了执行者在 B 上跑的命令", () =>
     });
     await b.setPort(await freePort());
     await b.setEnabled(true);
-    await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: "powershell" });
+    await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: TEST_SHELL });
     await b.createPairing(["bp"]);
     const host = await b.hostView();
     const port = host.listeningPort as number;

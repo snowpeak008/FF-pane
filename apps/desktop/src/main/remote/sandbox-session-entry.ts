@@ -12,6 +12,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
 
 export interface SandboxSessionSpec {
   /** B 是哪个系统（主进程填的；没有就是 Windows，2.5.0 及以前只有 Windows）。 */
@@ -85,6 +86,8 @@ async function main(): Promise<void> {
       fail(`沙盒起不来，缺：${deps.errors.join("；")}`, 3);
     }
   }
+  // Linux 的 bwrap 只给已经存在的目录开写：收件目录先建好，不然会话在里面建不了命名管道
+  mkdirSync(spec.inbox, { recursive: true });
   try {
     await SandboxManager.initialize(sandboxConfigFor(spec) as never);
   } catch (error) {

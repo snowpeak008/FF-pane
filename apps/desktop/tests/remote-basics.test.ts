@@ -15,6 +15,7 @@ import {
   withoutDevice,
 } from "../src/main/remote/client-config";
 import {
+  defaultRemoteShell,
   EMPTY_HOST_CONFIG,
   parseHostConfig,
   peerShares,
@@ -256,7 +257,7 @@ describe("B 端配置", () => {
     expect(config.enabled).toBe(true);
     expect(config.port).toBe(47210);
     expect(config.shares).toEqual([
-      { projectId: "p1", maxPermission: "read-only", shell: "powershell" },
+      { projectId: "p1", maxPermission: "read-only", shell: defaultRemoteShell() },
     ]);
     expect(config.peers).toHaveLength(1);
     expect(config.peers[0]?.projectIds).toEqual(["p1"]);

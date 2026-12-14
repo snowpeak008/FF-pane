@@ -12,6 +12,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { type RemoteShell, remoteShellsFor } from "../src/main/remote/host-config";
 import type { KeyVault } from "../src/main/remote/identity";
 import { RecipeRunner } from "../src/main/remote/recipe-runner";
 import {
@@ -29,6 +30,9 @@ import {
 } from "../src/main/remote/remote-tool";
 import { readOpenLedger } from "../src/main/workbench/task-ledger-store";
 import { executeTasksTool, type TaskToolDeps } from "../src/main/workbench/task-tools";
+
+/** 本机能开的命令行（Windows 上 PowerShell，Mac、Linux 上 zsh / bash）：B 只让选本机有的。 */
+const TEST_SHELL = remoteShellsFor(process.platform)[0] as RemoteShell;
 
 const dirs: string[] = [];
 const closers: (() => Promise<void> | void)[] = [];
@@ -468,14 +472,18 @@ describe("真的走一遍：A 的执行者按 B 登记的做法跑程序", () =>
     closers.push(() => b.close());
     await b.setPort(await freePort());
     await b.setEnabled(true);
-    await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: "powershell" });
+    await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: TEST_SHELL });
     await b.saveRecipe("bp", recipe());
     await b.saveRecipe(
       "bp",
       recipe({ id: "r-test-2", name: "碰存档", lock: "other", protectedDirs: [saves] }),
     );
     // 改开放项目的上限不会把做法丢了
-    await b.setShare({ projectId: "bp", maxPermission: "edit-exec", shell: "cmd" });
+    await b.setShare({
+      projectId: "bp",
+      maxPermission: "edit-exec",
+      shell: remoteShellsFor(process.platform)[1] as RemoteShell,
+    });
     expect((await b.recipesView("bp")).recipes).toHaveLength(2);
     expect((await b.hostView()).shares[0]).toMatchObject({ recipeCount: 2, recipesNeedReview: 0 });
     await b.createPairing(["bp"]);
