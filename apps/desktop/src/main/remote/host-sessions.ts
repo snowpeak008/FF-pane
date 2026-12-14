@@ -86,6 +86,8 @@ export interface HostSessionsDeps {
   readonly execPath: string;
   /** srt-win.exe 的路径（安装版在 app.asar.unpacked 里）。 */
   readonly srtWinPath: () => string;
+  /** Linux 沙盒的 apply-seccomp 在哪（九）；没有就不给。 */
+  readonly seccompPath?: () => string | undefined;
   /** 这个项目的沙盒能连哪些域名。 */
   readonly allowedDomains: (projectId: string) => Promise<readonly string[]>;
   readonly audit: AuditLogger;
@@ -247,6 +249,9 @@ export class HostSessions {
           powershell: posix ? "" : resolvePowerShell(),
           hostScript: posix ? this.hostScriptSh : this.deps.hostScript,
           ...(posix ? { shellPath: this.posixShell(shell) } : {}),
+          ...(this.deps.seccompPath?.() !== undefined
+            ? { seccompApplyPath: this.deps.seccompPath() as string }
+            : {}),
           inbox: box,
           projectRoot,
           startDir,

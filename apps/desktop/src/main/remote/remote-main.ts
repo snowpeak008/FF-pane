@@ -3,6 +3,7 @@
  * 规矩在 remote-service.ts 和各个模块里；这里只把界面的请求转过去，出错回人能看懂的话。
  */
 
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { isWorkbenchPermissionLevel, sandboxNetworkDomainsFor } from "@ff-pane/shared";
@@ -382,6 +383,24 @@ export function resolveSrtWinPath(): string {
 }
 
 /**
+ * Linux 沙盒用的 apply-seccomp 在哪（九；安装版里被解包到 app.asar.unpacked）。没有就是 undefined，
+ * sandbox-runtime 照样能跑，只是挡不住沙盒里的程序连 Unix 套接字。
+ */
+export function resolveSeccompApplyPath(): string | undefined {
+  if (process.platform !== "linux") {
+    return undefined;
+  }
+  const entry = createRequire(import.meta.url).resolve("@anthropic-ai/sandbox-runtime");
+  const root = dirname(dirname(entry));
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  const file = join(root, "vendor", "seccomp", arch, "apply-seccomp").replace(
+    /app\.asar([\\/])/,
+    "app.asar.unpacked$1",
+  );
+  return existsSync(file) ? file : undefined;
+}
+
+/**
  * 只在 e2e 里认（FF_PANE_E2E=1）：让这个 FF-pane 假装会的功能不一样（设计 §5.10、§11 的测试）。
  * - FF_PANE_REMOTE_FEATURES=baseline：像 2.1.x 一样打招呼时不报功能；
  * - FF_PANE_REMOTE_FEATURES=names-only：像 2.2.x 一样只报名字、不报版本，也不要求核心功能；
@@ -474,6 +493,7 @@ export async function startRemoteService(options: {
         sandboxEntry: options.sandboxEntry,
         execPath: options.execPath,
         srtWinPath: resolveSrtWinPath,
+        seccompPath: resolveSeccompApplyPath,
         allowedDomains: async (projectId) => {
           const project = (await registry.listProjects()).find((p) => String(p.id) === projectId);
           return sandboxNetworkDomainsFor(project?.sandboxNetworkDomains);

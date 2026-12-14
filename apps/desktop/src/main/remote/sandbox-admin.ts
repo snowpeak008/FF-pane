@@ -39,19 +39,65 @@ export const LINUX_INSTALL_COMMANDS: readonly string[] = [
   "openSUSE：sudo zypper install bubblewrap socat ripgrep",
 ];
 
+/**
+ * Ubuntu 23.10 起默认不让普通程序建用户命名空间（AppArmor），bubblewrap 装了也起不来。
+ * 推荐只给 bwrap 放行（下面三行），不推荐整个关掉这层保护（最后一行，写明了）。
+ */
+export const LINUX_USERNS_COMMANDS: readonly string[] = [
+  "只给 bwrap 放行（推荐）：",
+  "printf 'abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\\n  userns,\\n}\\n' | sudo tee /etc/apparmor.d/bwrap",
+  "sudo systemctl reload apparmor",
+  "或者整个关掉这层保护（不推荐）：sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
+];
+
+/** 真起一次 bubblewrap 的结果。 */
+export interface BwrapProbe {
+  readonly ok: boolean;
+  readonly stderr: string;
+}
+
 /** Mac 自带的 sandbox-exec。 */
 export const MAC_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
-/** Linux：sandbox-runtime 查出来缺的东西 → 状态。 */
-export function linuxSandboxStatus(errors: readonly string[]): RemoteSandboxStatus {
-  if (errors.length === 0) {
-    return { state: "installed" };
+/** Linux：sandbox-runtime 查出来缺的东西、真起一次 bubblewrap 的结果 → 状态。 */
+export function linuxSandboxStatus(
+  errors: readonly string[],
+  probe?: BwrapProbe,
+): RemoteSandboxStatus {
+  if (errors.length > 0) {
+    return {
+      state: "not-installed",
+      detail: `缺：${errors.join("；")}`,
+      installCommands: LINUX_INSTALL_COMMANDS,
+    };
   }
-  return {
-    state: "not-installed",
-    detail: `缺：${errors.join("；")}`,
-    installCommands: LINUX_INSTALL_COMMANDS,
-  };
+  if (probe !== undefined && !probe.ok) {
+    const userns = /uid map|user namespace|Permission denied|Operation not permitted/i.test(
+      probe.stderr,
+    );
+    return {
+      state: "not-installed",
+      detail: userns
+        ? "装了 bubblewrap 但起不来：系统不让普通程序建用户命名空间（Ubuntu 23.10 起默认这样）"
+        : `装了 bubblewrap 但起不来：${probe.stderr.trim().slice(0, 300)}`,
+      ...(userns ? { installCommands: LINUX_USERNS_COMMANDS } : {}),
+    };
+  }
+  return { state: "installed" };
+}
+
+/** Linux：真起一次 bubblewrap（和沙盒一样建用户命名空间），看系统让不让。 */
+export function probeBwrap(): Promise<BwrapProbe> {
+  return new Promise((resolve) => {
+    execFile(
+      "bwrap",
+      ["--unshare-user", "--ro-bind", "/", "/", "--dev", "/dev", "true"],
+      { timeout: 10_000, encoding: "utf8" },
+      (error, _stdout, stderr) => {
+        resolve({ ok: error === null, stderr: stderr ?? error?.message ?? "" });
+      },
+    );
+  });
 }
 
 export function parseUserStatus(text: string): RemoteSandboxStatus {
@@ -88,7 +134,8 @@ export async function readSandboxStatus(
   if (platform === "linux") {
     try {
       const { SandboxManager } = await import("@anthropic-ai/sandbox-runtime");
-      return linuxSandboxStatus(SandboxManager.checkDependencies().errors);
+      const errors = SandboxManager.checkDependencies().errors;
+      return linuxSandboxStatus(errors, errors.length === 0 ? await probeBwrap() : undefined);
     } catch (error) {
       return { state: "unknown", detail: error instanceof Error ? error.message : String(error) };
     }

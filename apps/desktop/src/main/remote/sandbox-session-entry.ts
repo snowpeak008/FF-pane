@@ -22,6 +22,8 @@ export interface SandboxSessionSpec {
   readonly hostScript: string;
   /** zsh / bash 在哪（Mac、Linux）。 */
   readonly shellPath?: string;
+  /** Linux：sandbox-runtime 的 apply-seccomp 在哪（安装版解包出来的，九）。 */
+  readonly seccompApplyPath?: string;
   readonly inbox: string;
   readonly projectRoot: string;
   readonly startDir: string;
@@ -58,6 +60,9 @@ export function sandboxConfigFor(spec: SandboxSessionSpec): Record<string, unkno
       denyWrite: [],
     },
     ...(windows ? { windows: { srtWin: { path: spec.srtWin } } } : {}),
+    ...(spec.platform === "linux" && spec.seccompApplyPath !== undefined
+      ? { seccomp: { applyPath: spec.seccompApplyPath } }
+      : {}),
   };
 }
 

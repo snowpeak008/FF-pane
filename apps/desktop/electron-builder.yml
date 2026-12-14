@@ -38,8 +38,8 @@ npmRebuild: false
 files:
   - out/**
   - "!node_modules/koffi/{doc,lib,vendor}/**"
-  # 远程主机的沙盒组件只在 Windows 上用 srt-win；Linux 的 seccomp 二进制和 Java 代理不带。
-  - "!node_modules/@anthropic-ai/sandbox-runtime/vendor/{seccomp,java-proxy-agent}/**"
+  # 远程主机的沙盒：Windows 用 srt-win，Linux 用 seccomp 程序（九）；Java 代理不带。
+  - "!node_modules/@anthropic-ai/sandbox-runtime/vendor/java-proxy-agent/**"
   - "!node_modules/koffi/cnoke.cjs"
   - "!node_modules/koffi/src/koffi/CMakeLists.txt"
   - "!node_modules/koffi/src/koffi/src/abi/**"
@@ -71,8 +71,9 @@ asarUnpack:
   - node_modules/@lydell/node-pty-*/**
   # T11.12 主线程看门狗脚本：交给 worker_threads 读，不依赖 asar 里的虚拟路径。
   - out/main/watchdog-worker.mjs
-  # 远程主机的沙盒：srt-win.exe 要能直接执行，不能留在 asar 里。
+  # 远程主机的沙盒：srt-win.exe、Linux 的 apply-seccomp 要能直接执行，不能留在 asar 里。
   - node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/**
+  - node_modules/@anthropic-ai/sandbox-runtime/vendor/seccomp/**
 
 # 角色说明书随安装包放在 resources/workbench-roles（不进 asar，开发态走 apps/desktop/resources）。
 extraResources:
