@@ -552,7 +552,11 @@ describe("真的走一遍：两台 FF-pane 传文件", () => {
     const refused = await tool(REMOTE_TOOL_NAME, { action: "send", path: "art" });
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain("没给本机开「传文件」");
-    expect((await a.clientView()).devices[0]?.switches).toEqual({ transfer: false, mirror: false });
+    expect((await a.clientView()).devices[0]?.switches).toEqual({
+      transfer: false,
+      mirror: false,
+      desktop: false,
+    });
     // 直接发 begin 也被 B 拒
     const direct = await a.request(device.deviceId, {
       op: "transfer.begin",

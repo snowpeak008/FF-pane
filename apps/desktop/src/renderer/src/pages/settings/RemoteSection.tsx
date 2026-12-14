@@ -381,6 +381,11 @@ function ThisDevicePanel(): ReactElement {
           <p className="pl-3 pt-1">{t("remote.host.addressesHint")}</p>
         </details>
       ) : null}
+      {view.screenAwake ? (
+        <p className="text-2xs text-fg-subtle" data-testid="remote-host-screen-awake">
+          {t("remote.host.screenAwake")}
+        </p>
+      ) : null}
       <PublicAccessBlock view={view} busy={busy} apply={apply} />
 
       <div className="flex flex-col gap-2">
@@ -768,6 +773,38 @@ function ThisDevicePanel(): ReactElement {
                   <span className="text-fg-subtle">{t("remote.peers.switchUnsupported")}</span>
                 ) : null}
               </label>
+              <label
+                className={cn(
+                  "flex items-center gap-1 text-xs",
+                  peer.canDesktop ? "text-fg" : "text-fg-subtle",
+                )}
+                title={peer.canDesktop ? t("remote.peers.desktopHint") : undefined}
+              >
+                <input
+                  type="checkbox"
+                  data-testid={`remote-peer-${peer.deviceId}-switch-desktop`}
+                  disabled={busy || (!peer.canDesktop && !peer.switches.desktop)}
+                  checked={peer.switches.desktop}
+                  onChange={(e) =>
+                    void apply(() =>
+                      invokeQuery("remote:peer-switch", {
+                        deviceId: peer.deviceId,
+                        name: "desktop",
+                        on: e.target.checked,
+                      }),
+                    )
+                  }
+                />
+                {t("remote.peers.switch.desktop")}
+                {!peer.canDesktop ? (
+                  <span className="text-fg-subtle">{t("remote.peers.switchUnsupported")}</span>
+                ) : null}
+              </label>
+              {peer.desktopActive ? (
+                <Badge tone="warning" data-testid={`remote-peer-${peer.deviceId}-desktop-active`}>
+                  {t("remote.peers.desktopActive")}
+                </Badge>
+              ) : null}
               {peer.switchRequests.map((request) => (
                 <span
                   key={request.name}
@@ -785,7 +822,8 @@ function ThisDevicePanel(): ReactElement {
                     disabled={
                       busy ||
                       (request.name === "transfer" && !peer.canTransfer) ||
-                      (request.name === "mirror" && !peer.canMirror)
+                      (request.name === "mirror" && !peer.canMirror) ||
+                      (request.name === "desktop" && !peer.canDesktop)
                     }
                     data-testid={`remote-peer-${peer.deviceId}-request-${request.name}-allow`}
                     onClick={() =>
@@ -1215,7 +1253,7 @@ function SwitchLine({
   name,
 }: {
   readonly device: RemoteDeviceView;
-  readonly name: "transfer" | "mirror";
+  readonly name: "transfer" | "mirror" | "desktop";
 }): ReactElement {
   const { t } = useTranslation();
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
@@ -1737,6 +1775,9 @@ function MyDevicesPanel(): ReactElement {
           ) : null}
           {device.switches !== undefined && device.features?.includes("mirror") === true ? (
             <SwitchLine device={device} name="mirror" />
+          ) : null}
+          {device.switches !== undefined && device.features?.includes("desktop") === true ? (
+            <SwitchLine device={device} name="desktop" />
           ) : null}
         </div>
       ))}

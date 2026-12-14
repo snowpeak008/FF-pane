@@ -71,6 +71,8 @@ export const REMOTE_FEATURE_TABLE: readonly RemoteFeatureSpec[] = [
   { name: "recipe", version: 1, min: 1, core: false },
   /** 存代码（七-2 第 4 步，§6.3）：A 上留一份 B 项目源码的只读镜像。附加功能。 */
   { name: "mirror", version: 1, min: 1, core: false },
+  /** 远程桌面（十，§14）：画面、键鼠两条长通道。附加功能，只给人用，AI 的工具里没有。 */
+  { name: "desktop", version: 1, min: 1, core: false },
   /**
    * zsh、bash 会话（八，§10）。附加功能。没有它的 A（2.5.0 及以前）把不是 cmd 的命令行都当成 PowerShell，
    * B 不给它在 zsh / bash 里跑命令，只能用文件功能。
@@ -561,7 +563,7 @@ export type RemoteRequest =
     };
 
 /** B 手里、按已配对的电脑记的开关（§4.5）。项目通道和远控电脑另外管。 */
-export const REMOTE_SWITCH_NAMES = ["transfer", "mirror"] as const;
+export const REMOTE_SWITCH_NAMES = ["transfer", "mirror", "desktop"] as const;
 export type RemoteSwitchName = (typeof REMOTE_SWITCH_NAMES)[number];
 
 export function isRemoteSwitchName(value: unknown): value is RemoteSwitchName {

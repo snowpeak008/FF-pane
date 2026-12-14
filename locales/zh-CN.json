@@ -1828,7 +1828,8 @@
       "addresses": "本机报给配对过的电脑的地址（{{count}} 个）",
       "addressesHint": "对方按局域网 → Tailscale → 公网 → 云服务器中转的顺序试。公网地址只在开了「允许从公网连接」时报。",
       "firewallMac": "第一次会问「是否允许 FF-pane 接受传入网络连接」，选「允许」。macOS 15 起还要在 系统设置 → 隐私与安全性 → 本地网络 里打开 FF-pane，不然连不到局域网里的电脑。",
-      "firewallLinux": "开着防火墙的要放行 TCP 端口 {{port}}（连接）和 UDP 端口 47211（局域网里找设备）：ufw 用 sudo ufw allow {{port}}/tcp 和 sudo ufw allow 47211/udp；firewalld 用 sudo firewall-cmd --permanent --add-port={{port}}/tcp --add-port=47211/udp，再 sudo firewall-cmd --reload。"
+      "firewallLinux": "开着防火墙的要放行 TCP 端口 {{port}}（连接）和 UDP 端口 47211（局域网里找设备）：ufw 用 sudo ufw allow {{port}}/tcp 和 sudo ufw allow 47211/udp；firewalld 用 sudo firewall-cmd --permanent --add-port={{port}}/tcp --add-port=47211/udp，再 sudo firewall-cmd --reload。",
+      "screenAwake": "为了能远控，FF-pane 开着时屏幕不会自动熄灭、电脑不会自己睡眠（关掉「远控电脑」或退出就恢复）。"
     },
     "shares": {
       "title": "开放的项目",
@@ -1877,13 +1878,16 @@
       "transferHint": "对方能不能把大文件、二进制文件、整个目录传进这台电脑开放的项目（先进收件区），或者从这里取走。默认关。",
       "switch": {
         "transfer": "传文件",
-        "mirror": "存代码"
+        "mirror": "存代码",
+        "desktop": "远控电脑"
       },
       "switchUnsupported": "（对方的 FF-pane 不支持，要先更新）",
       "switchRequested": "{{by}} 请你打开「{{name}}」（{{time}}）",
       "switchAllow": "打开",
       "switchDismiss": "不开",
-      "mirrorHint": "对方能不能在它那台电脑上留一份这个项目源码的只读副本（按 .gitignore 排除，Unity 的 Library、Temp 不要），给它的 AI 读代码、搜代码。关掉时对方的副本整个删掉。默认关。"
+      "mirrorHint": "对方能不能在它那台电脑上留一份这个项目源码的只读副本（按 .gitignore 排除，Unity 的 Library、Temp 不要），给它的 AI 读代码、搜代码。关掉时对方的副本整个删掉。默认关。",
+      "desktopHint": "开了以后这台电脑能看到并操作本机的整个桌面（不只是开放的项目）；只给人用，AI 用不了。开着时屏幕不会自动熄灭。",
+      "desktopActive": "正在远程控制本机"
     },
     "devices": {
       "title": "我连的设备",
@@ -2001,7 +2005,8 @@
       "startedAgo": "{{minutes}} 分钟前开始",
       "stopCancel": "不停了",
       "stopFailed": "没停成：{{error}}",
-      "connectedNoProject": "{{device}} 连着本机（现在没给它项目）"
+      "connectedNoProject": "{{device}} 连着本机（现在没给它项目）",
+      "badgeControlled": "正被 {{device}} 远程控制"
     },
     "sandbox": {
       "title": "沙盒",

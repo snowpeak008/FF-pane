@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { isWorkbenchPermissionLevel, sandboxNetworkDomainsFor } from "@ff-pane/shared";
 import { createProjectRegistry } from "@ff-pane/storage";
+import { powerSaveBlocker } from "electron";
 import type {
   RemoteClientResult,
   RemoteHostResult,
@@ -504,6 +505,15 @@ export async function startRemoteService(options: {
         })),
       ...(options.onChanged !== undefined ? { onChanged: options.onChanged } : {}),
       ...(e2eFeatures !== undefined ? { features: e2eFeatures } : {}),
+      // 十：有电脑开了「远控电脑」时不让屏幕熄灭、不让睡眠（§14.6）
+      powerBlocker: {
+        start: () => powerSaveBlocker.start("prevent-display-sleep"),
+        stop: (id) => {
+          if (powerSaveBlocker.isStarted(id)) {
+            powerSaveBlocker.stop(id);
+          }
+        },
+      },
     });
     await service.start();
     service.attachSessions(

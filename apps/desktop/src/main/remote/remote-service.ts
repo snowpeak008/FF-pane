@@ -46,6 +46,13 @@ import {
   withoutWorkspace,
   writeClientConfig,
 } from "./client-config";
+import { DesktopHost, type DesktopHostDeps } from "./desktop-host";
+import {
+  DESKTOP_INPUT_COMMAND,
+  DESKTOP_VIDEO_COMMAND,
+  type DesktopStreamKind,
+  encodeStreamHello,
+} from "./desktop-protocol";
 import {
   type DiscoveryResponder,
   discoverDevices,
@@ -90,6 +97,7 @@ import {
 import {
   type ApprovedRequest,
   createHostHandler,
+  DISCONNECTED_BY_OWNER,
   type HostExecutor,
   type SharedProject,
 } from "./host-handler";
@@ -179,7 +187,7 @@ import {
   routeTiers,
 } from "./route-picker";
 import { SourceGuard } from "./source-guard";
-import type { Client } from "./ssh2-lib";
+import type { Client, ClientChannel } from "./ssh2-lib";
 import { createTransferHost, TransferQuota, transferQuotaFile } from "./transfer-host";
 import { type TransferRecord, TransferRunner } from "./transfer-runner";
 import { cancelInbox, chunkSha, listInbox, readFileChunk } from "./transfer-store";
@@ -231,6 +239,10 @@ export interface RemoteServiceOptions {
   readonly routeTimeouts?: Partial<Record<RouteKind, number>>;
   readonly routeUpgradeMs?: number;
   readonly networkPollMs?: number;
+  /** 不让屏幕熄灭（Electron 的 powerSaveBlocker；十）。没给就不管。 */
+  readonly powerBlocker?: { readonly start: () => number; readonly stop: (id: number) => void };
+  /** 远程桌面 B 端的截屏、注入（十第 2、4 步；测试里换成假的）。 */
+  readonly desktopDeps?: Pick<DesktopHostDeps, "screens" | "attachVideo" | "attachInput">;
   /** 测试用：怎么找路由器（UPnP）。 */
   readonly upnpDiscover?: () => Promise<readonly SsdpAnswer[]>;
   /** 做法怎么起进程、查内存（测试用）。 */
@@ -277,7 +289,11 @@ function parseSwitchesView(raw: unknown): RemoteSwitchesView | undefined {
     return undefined;
   }
   const r = raw as Record<string, unknown>;
-  return { transfer: r["transfer"] === true, mirror: r["mirror"] === true };
+  return {
+    transfer: r["transfer"] === true,
+    mirror: r["mirror"] === true,
+    desktop: r["desktop"] === true,
+  };
 }
 
 /** 必需功能缺了给界面的结构（界面自己按语言写字）。 */
@@ -338,6 +354,10 @@ export class RemoteService {
   }
   /** 按来源地址防乱试（七-3）：只在内存里，B 重启就清掉。 */
   private readonly guard = new SourceGuard(() => this.now());
+  /** 远程桌面 B 端（十）：谁在看、两条通道。 */
+  readonly desktop: DesktopHost;
+  /** 开着「远控电脑」时不让屏幕熄灭、不让睡眠（§14.6）。 */
+  private powerBlockId: number | undefined;
   /** 配对过的电脑打招呼时报的系统（八，只在内存里）。 */
   private readonly peerSystems = new Map<string, RemoteSystemInfo>();
   /** UPnP 端口映射（七-3 第 4 步），B 的主人打开才用。在构造函数里建（要用 options）。 */
@@ -557,6 +577,59 @@ export class RemoteService {
           this.routes.set(deviceId, { ...route, rttMs: ms });
         }
       },
+    });
+    this.desktop = new DesktopHost({
+      now: () => this.now(),
+      checkAuth: async (deviceId, auth) => {
+        if (auth === undefined) {
+          return "远程桌面要带滚动密钥：两边要重新配对一次";
+        }
+        const secret = await this.peerSecret(deviceId);
+        if (secret === undefined) {
+          return OLD_PAIRING_MESSAGE;
+        }
+        const check = checkRequestAuth(secret, auth, this.now(), 0);
+        return check.ok ? undefined : check.error;
+      },
+      allowed: async (peer) => {
+        const current = (await readHostConfig(this.hostFile)).peers.find(
+          (p) => p.deviceId === peer.deviceId,
+        );
+        if (current === undefined || current.publicKey !== peer.publicKey) {
+          return "这台电脑已经被对方移除";
+        }
+        if (current.disconnectedAt !== undefined) {
+          return DISCONNECTED_BY_OWNER;
+        }
+        if (!this.peerAgreement(current).shared.includes("desktop")) {
+          return "两边的 FF-pane 有一边不会远程桌面，要先更新";
+        }
+        if (current.switches?.desktop !== true) {
+          return "对方（B 的主人）没给这台电脑开「远控电脑」：请对方在 FF-pane 的设置 → 远程里打开（可以点「请求打开」）";
+        }
+        return undefined;
+      },
+      audit: (peer, event) => {
+        void this.audit({
+          at: this.now(),
+          side: "host",
+          deviceId: peer.deviceId,
+          deviceName: peer.name,
+          by: "remote",
+          op: event === "start" ? "desktop.start" : "desktop.end",
+          ok: true,
+        });
+      },
+      onChanged: () => this.options.onChanged?.(),
+      ...(options.desktopDeps?.screens !== undefined
+        ? { screens: options.desktopDeps.screens }
+        : {}),
+      ...(options.desktopDeps?.attachVideo !== undefined
+        ? { attachVideo: options.desktopDeps.attachVideo }
+        : {}),
+      ...(options.desktopDeps?.attachInput !== undefined
+        ? { attachInput: options.desktopDeps.attachInput }
+        : {}),
     });
     this.upnp = new UpnpMapper({
       log: (message) => this.log(message),
@@ -840,6 +913,44 @@ export class RemoteService {
             return;
           }
           await this.upgradeRoute(device.deviceId);
+        }),
+    );
+  }
+
+  /**
+   * A 端：开远程桌面的一条长通道（十）。先打过招呼、两边都会 desktop 才开；
+   * B 没开「远控电脑」时 B 在通道上回一句为什么再关掉。
+   */
+  async openDesktopStream(
+    deviceId: string,
+    kind: DesktopStreamKind,
+    screen?: string,
+  ): Promise<ClientChannel> {
+    const device = (await readClientConfig(this.clientFile)).devices.find(
+      (d) => d.deviceId === deviceId,
+    );
+    if (device === undefined) {
+      throw new Error("没有登记这台设备");
+    }
+    if (this.peerDisconnected.has(deviceId)) {
+      throw new Error(PEER_DISCONNECTED_MESSAGE);
+    }
+    if (this.needsHello(deviceId)) {
+      const hello = await this.hello(device);
+      if (!hello.ok) {
+        throw new Error(hello.error);
+      }
+    }
+    if (this.hellos.get(deviceId)?.agreement.shared.includes("desktop") !== true) {
+      throw new Error("对方的 FF-pane 不会远程桌面，要先更新");
+    }
+    return this.pool.stream(
+      device,
+      kind === "video" ? DESKTOP_VIDEO_COMMAND : DESKTOP_INPUT_COMMAND,
+      (auth) =>
+        encodeStreamHello({
+          ...(auth !== undefined ? { auth } : {}),
+          ...(screen !== undefined ? { screen } : {}),
         }),
     );
   }
@@ -1384,6 +1495,7 @@ export class RemoteService {
           checkAuth: (peer, request, auth, lastTs) =>
             this.checkAuth(peer.deviceId, request, auth, lastTs),
           allowPublic: () => this.publicAllowed,
+          openStream: (open) => this.desktop.open(open),
           guard: this.guard,
           handle,
           log: this.log,
@@ -1403,6 +1515,7 @@ export class RemoteService {
       this.log(`允许连接：在端口 ${this.server.port} 上听`);
       this.publisher.start();
       this.syncUpnp();
+      this.syncPowerBlock();
     } catch (error) {
       this.server = undefined;
       const message = error instanceof Error ? error.message : String(error);
@@ -1415,6 +1528,7 @@ export class RemoteService {
 
   private async stopServer(): Promise<void> {
     this.publisher.stop();
+    this.desktop.closeAll();
     // 关掉「允许连接」时把路由器上的口子删掉
     await this.cleanupForQuit();
     this.responder?.close();
@@ -1474,6 +1588,7 @@ export class RemoteService {
       upnp: this.upnp.state,
       addresses: this.localAddressList(config.port),
       blockedSources: this.guard.blocked(),
+      screenAwake: this.keepsScreenAwake(),
       listening: this.server !== undefined,
       ...(this.server !== undefined ? { listeningPort: this.server.port } : {}),
       ...(this.serverError !== undefined && config.enabled ? { error: this.serverError } : {}),
@@ -1507,10 +1622,13 @@ export class RemoteService {
         switches: {
           transfer: p.switches?.transfer === true,
           mirror: p.switches?.mirror === true,
+          desktop: p.switches?.desktop === true,
         },
         switchRequests: p.switchRequests ?? [],
         canTransfer: this.peerAgreement(p).shared.includes("transfer"),
         canMirror: this.peerAgreement(p).shared.includes("mirror"),
+        canDesktop: this.peerAgreement(p).shared.includes("desktop"),
+        desktopActive: this.desktop.viewers().some((v) => v.deviceId === p.deviceId),
         ...peerSystemField(this.peerSystems.get(p.deviceId)),
       })),
       ...(pairing !== undefined ? { pairing } : {}),
@@ -1544,6 +1662,33 @@ export class RemoteService {
     }
     this.syncUpnp();
     this.options.onChanged?.();
+  }
+
+  /**
+   * 开着「允许连接」、有电脑开了「远控电脑」时不让屏幕熄灭、不让睡眠（§14.6）；都没有了就恢复。
+   * 只影响 FF-pane 开着的时候，不改系统设置。
+   */
+  private syncPowerBlock(): void {
+    const blocker = this.options.powerBlocker;
+    if (blocker === undefined) {
+      return;
+    }
+    void readHostConfig(this.hostFile).then((config) => {
+      const want =
+        this.server !== undefined && config.peers.some((p) => p.switches?.desktop === true);
+      if (want && this.powerBlockId === undefined) {
+        this.powerBlockId = blocker.start();
+      } else if (!want && this.powerBlockId !== undefined) {
+        blocker.stop(this.powerBlockId);
+        this.powerBlockId = undefined;
+      }
+      this.options.onChanged?.();
+    });
+  }
+
+  /** 屏幕会不会自己熄灭（给设置页写明）。 */
+  keepsScreenAwake(): boolean {
+    return this.powerBlockId !== undefined;
   }
 
   /** 退出前有没有要收拾的（路由器上用 UPnP 开的口子）。 */
@@ -1650,6 +1795,7 @@ export class RemoteService {
       await this.options.vault.forgetSecret?.(removed.secretRef);
     }
     this.paused.delete(deviceId);
+    this.desktop.closePeer(deviceId);
     this.server?.disconnectPeer(deviceId);
   }
 
@@ -1675,6 +1821,7 @@ export class RemoteService {
     // §9.4：B 点断开，这台电脑按做法起的程序（Unity 这些）立刻停
     this.recipeRunner.stopDevice(deviceId, "B 的主人断开了这台电脑，已经停了");
     await this.sessions?.closePeer(deviceId);
+    this.desktop.closePeer(deviceId);
     this.server?.disconnectPeer(deviceId);
     this.options.onChanged?.();
   }
@@ -1694,7 +1841,15 @@ export class RemoteService {
     if (on && name === "mirror" && !this.peerAgreement(peer).shared.includes("mirror")) {
       throw new Error("对方的 FF-pane 不支持存代码，要先更新");
     }
+    if (on && name === "desktop" && !this.peerAgreement(peer).shared.includes("desktop")) {
+      throw new Error("对方的 FF-pane 不支持远程桌面，要先更新");
+    }
     await this.updateHost((c) => withPeerSwitch(c, deviceId, name, on));
+    // 关掉「远控电脑」：正在看的画面马上断（§4.5）
+    if (name === "desktop" && !on) {
+      this.desktop.closePeer(deviceId);
+    }
+    this.syncPowerBlock();
     this.options.onChanged?.();
   }
 

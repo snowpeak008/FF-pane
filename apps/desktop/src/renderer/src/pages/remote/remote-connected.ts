@@ -12,6 +12,8 @@ export interface ConnectedPeer {
   readonly projects: readonly string[];
   /** 本机的主人暂停了这台的远程操作。 */
   readonly paused: boolean;
+  /** 这台正开着本机的远程桌面（十）。 */
+  readonly desktop: boolean;
 }
 
 export function connectedPeers(view: RemoteHostView | undefined): readonly ConnectedPeer[] {
@@ -26,5 +28,6 @@ export function connectedPeers(view: RemoteHostView | undefined): readonly Conne
       name: p.name,
       projects: p.projectIds.map((id) => names.get(id) ?? id),
       paused: p.paused,
+      desktop: p.desktopActive,
     }));
 }

@@ -59,19 +59,25 @@ export function RemoteSessionsBadge(): ReactElement | null {
     return null;
   }
   const only = connected.length === 1 ? connected[0] : undefined;
+  // 十：有人在远控本机时最要紧，先写这个
+  const controlling = connected.filter((c) => c.desktop);
   const label =
-    only !== undefined
-      ? only.projects.length > 0
-        ? t("remote.session.badgeDeveloped", {
-            project: only.projects.join(t("remote.featureSep")),
-            device: only.name,
-          })
-        : t("remote.session.connectedNoProject", { device: only.name })
-      : connected.length > 1
-        ? t("remote.session.badgeDevelopedMany", { count: connected.length })
-        : incoming.count > 0
-          ? t("remote.session.badgeIncoming", { count: incoming.count })
-          : t("remote.session.badge");
+    controlling.length > 0
+      ? t("remote.session.badgeControlled", {
+          device: controlling.map((c) => c.name).join(t("remote.featureSep")),
+        })
+      : only !== undefined
+        ? only.projects.length > 0
+          ? t("remote.session.badgeDeveloped", {
+              project: only.projects.join(t("remote.featureSep")),
+              device: only.name,
+            })
+          : t("remote.session.connectedNoProject", { device: only.name })
+        : connected.length > 1
+          ? t("remote.session.badgeDevelopedMany", { count: connected.length })
+          : incoming.count > 0
+            ? t("remote.session.badgeIncoming", { count: incoming.count })
+            : t("remote.session.badge");
   return (
     <>
       <AttentionBadge

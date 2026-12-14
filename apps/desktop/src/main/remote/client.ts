@@ -204,6 +204,31 @@ export function openConnection(
   });
 }
 
+/**
+ * 开一条远程桌面的长通道（十）：exec 指定的命令，写开通道那一行（不关输入），把通道交回去。
+ * 之后两个方向的数据都由远程桌面那边管。
+ */
+export function openStreamChannel(
+  client: Client,
+  command: string,
+  hello: string,
+): Promise<ClientChannel> {
+  return new Promise((resolve, reject) => {
+    try {
+      client.exec(command, (error: Error | undefined, channel: ClientChannel) => {
+        if (error !== undefined) {
+          reject(new RemoteConnectError("unreachable", `对方没接远程桌面的通道：${error.message}`));
+          return;
+        }
+        channel.write(hello);
+        resolve(channel);
+      });
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+}
+
 /** 在一条连接上发一个请求，等回复。 */
 export function sendRequest(
   client: Client,
@@ -453,6 +478,18 @@ export class RemoteDevicePool {
         }
       }
     }
+  }
+
+  /** 远程桌面（十）：在这台设备的连接上开一条长通道，开通道那一行带上滚动密钥。 */
+  async stream(
+    device: KnownDevice,
+    command: string,
+    hello: (auth: RequestAuth | undefined) => string,
+  ): Promise<ClientChannel> {
+    const client = await this.connect(device);
+    const secret = await this.deps.secretOf?.(device.deviceId).catch(() => undefined);
+    const auth = secret !== undefined ? signRequest(secret, this.deps.now()) : undefined;
+    return openStreamChannel(client, command, hello(auth));
   }
 
   disconnect(deviceId: string): void {

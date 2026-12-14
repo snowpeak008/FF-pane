@@ -17,6 +17,8 @@
 import { createServer, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { classifySource, type SourceKind } from "./addresses";
+import type { DesktopStreamOpen } from "./desktop-host";
+import { parseStreamHello, STREAM_HELLO_MAX_BYTES, streamKindOf } from "./desktop-protocol";
 import type { HostConfig, PairedPeer } from "./host-config";
 import { isDeviceId } from "./host-config";
 import { fingerprintOfBlob } from "./identity";
@@ -39,6 +41,8 @@ export const RELAY_SOURCE_MARK = "ffpane-relay";
 const MAX_CONNECTIONS = 16;
 const MAX_AUTH_ATTEMPTS = 8;
 const MAX_OPEN_REQUESTS = 8;
+/** 一条连接上最多几条远程桌面的长通道（画面、键鼠各一条，换屏时短暂多一条）。 */
+const MAX_OPEN_STREAMS = 4;
 
 /** 连接从哪来：局域网（含本机）、Tailscale 这类组网（`100.64/10`）、公网、经云服务器中转。 */
 export type ConnectionOrigin = "lan" | "vpn" | "public" | "relay";
@@ -78,6 +82,8 @@ export interface HostServerDeps {
     auth: RequestAuth | undefined,
     lastTs: number,
   ) => Promise<RemoteResponse | undefined>;
+  /** 远程桌面的长通道（十）：开通道那一行读完以后交过去。没给就不接。 */
+  readonly openStream?: (open: DesktopStreamOpen) => Promise<void>;
   /** B 的主人开了「允许从公网连接」（七-3）。没给就是不允许。 */
   readonly allowPublic?: () => boolean;
   /** 按来源地址防乱试（七-3）。没给就不防（只给测试用）。 */
@@ -161,6 +167,7 @@ export async function startHostServer(
       let peer: PairedPeer | undefined;
       let attempts = 0;
       let openRequests = 0;
+      let openStreams = 0;
       /** 这条连接是刚用配对码登录的，还没交过共享密钥。 */
       let secretPending = false;
       /** 同一条连接上一条请求的时间（§4.3：不能往回走）。 */
@@ -279,6 +286,48 @@ export async function startHostServer(
         client.on("session", (acceptSession) => {
           const session = acceptSession();
           session.on("exec", (acceptExec, rejectExec, execInfo) => {
+            const streamKind = streamKindOf(execInfo.command);
+            if (streamKind !== undefined) {
+              // 远程桌面的长通道（十）：读完开通道那一行就交给远程桌面那边，后面的数据都归它
+              if (deps.openStream === undefined || openStreams >= MAX_OPEN_STREAMS) {
+                rejectExec?.();
+                return;
+              }
+              openStreams += 1;
+              const channel = acceptExec();
+              channel.once("close", () => {
+                openStreams -= 1;
+              });
+              let head = Buffer.alloc(0);
+              const onHead = (chunk: Buffer): void => {
+                head = Buffer.concat([head, chunk]);
+                const newline = head.indexOf(10);
+                if (newline < 0) {
+                  if (head.length > STREAM_HELLO_MAX_BYTES) {
+                    channel.removeListener("data", onHead);
+                    channel.close();
+                  }
+                  return;
+                }
+                channel.removeListener("data", onHead);
+                const open = deps.openStream;
+                void open?.({
+                  peer: me,
+                  kind: streamKind,
+                  origin,
+                  hello: parseStreamHello(head.subarray(0, newline).toString("utf8")),
+                  rest: head.subarray(newline + 1),
+                  channel: channel as never,
+                }).catch((error: unknown) => {
+                  log(
+                    `远程桌面通道出错：${error instanceof Error ? error.message : String(error)}`,
+                  );
+                  channel.close();
+                });
+              };
+              channel.on("data", onHead);
+              return;
+            }
             if (execInfo.command !== REMOTE_EXEC_COMMAND || openRequests >= MAX_OPEN_REQUESTS) {
               rejectExec?.();
               return;

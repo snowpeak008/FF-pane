@@ -681,11 +681,15 @@ export interface RemotePeerView {
   readonly canTransfer: boolean;
   /** 这台电脑会不会存代码（§6.3）。 */
   readonly canMirror: boolean;
+  /** 这台电脑会不会远程桌面（十）。 */
+  readonly canDesktop: boolean;
+  /** 这台电脑正开着本机的远程桌面（十）。 */
+  readonly desktopActive: boolean;
   /** 这台电脑的系统和芯片（八，连上打过招呼才有）。 */
   readonly system?: RemoteSystemView;
 }
 
-export type RemoteSwitchKind = "transfer" | "mirror";
+export type RemoteSwitchKind = "transfer" | "mirror" | "desktop";
 export type RemoteSwitchesView = Readonly<Record<RemoteSwitchKind, boolean>>;
 
 /** 传文件的状态（§8.3）：排队、传输中、断网暂停、校验中、已到收件区、已放入项目、失败、已取消。 */
@@ -850,6 +854,8 @@ export interface RemoteHostView {
   readonly addresses: readonly RemoteHostAddressView[];
   /** 现在被封着的来源地址。 */
   readonly blockedSources: readonly RemoteBlockedSourceView[];
+  /** 为了能远控，屏幕不会自动熄灭、电脑不会自己睡眠（十，§14.6）。 */
+  readonly screenAwake: boolean;
   readonly listening: boolean;
   readonly listeningPort?: number;
   readonly error?: string;

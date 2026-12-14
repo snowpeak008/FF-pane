@@ -1828,7 +1828,8 @@
       "addresses": "Addresses this computer tells paired computers ({{count}})",
       "addressesHint": "The other side tries LAN → Tailscale → internet → cloud relay in that order. Public addresses are only told when \"Allow connections from the internet\" is on.",
       "firewallMac": "The first time, macOS asks whether FF-pane may accept incoming network connections: choose Allow. From macOS 15 on, also turn on FF-pane in System Settings → Privacy & Security → Local Network, or it cannot reach computers on the LAN.",
-      "firewallLinux": "With a firewall on, open TCP port {{port}} (connections) and UDP port 47211 (finding devices on the LAN): for ufw run sudo ufw allow {{port}}/tcp and sudo ufw allow 47211/udp; for firewalld run sudo firewall-cmd --permanent --add-port={{port}}/tcp --add-port=47211/udp and then sudo firewall-cmd --reload."
+      "firewallLinux": "With a firewall on, open TCP port {{port}} (connections) and UDP port 47211 (finding devices on the LAN): for ufw run sudo ufw allow {{port}}/tcp and sudo ufw allow 47211/udp; for firewalld run sudo firewall-cmd --permanent --add-port={{port}}/tcp --add-port=47211/udp and then sudo firewall-cmd --reload.",
+      "screenAwake": "So it can be controlled remotely, the screen does not turn off and the computer does not sleep while FF-pane is open (back to normal when \"Remote desktop\" is off or FF-pane quits)."
     },
     "shares": {
       "title": "Opened projects",
@@ -1877,13 +1878,16 @@
       "transferHint": "Whether that computer may send large files, binaries or whole folders into the projects you opened to it (they land in an inbox first), or take them from here. Off by default.",
       "switch": {
         "transfer": "File transfer",
-        "mirror": "Keep code copy"
+        "mirror": "Keep code copy",
+        "desktop": "Remote desktop"
       },
       "switchUnsupported": " (that computer's FF-pane doesn't support it; update it first)",
       "switchRequested": "{{by}} asks you to turn on \"{{name}}\" ({{time}})",
       "switchAllow": "Turn on",
       "switchDismiss": "Decline",
-      "mirrorHint": "Whether that computer may keep a read-only copy of this project's source (excluding .gitignore'd files and Unity's Library and Temp) for its AI to read and search. Turning it off deletes that copy. Off by default."
+      "mirrorHint": "Whether that computer may keep a read-only copy of this project's source (excluding .gitignore'd files and Unity's Library and Temp) for its AI to read and search. Turning it off deletes that copy. Off by default.",
+      "desktopHint": "When on, that computer can see and operate this whole desktop (not just the opened projects). For people only; AI cannot use it. While on, the screen does not turn off by itself.",
+      "desktopActive": "Controlling this computer"
     },
     "devices": {
       "title": "My devices",
@@ -2001,7 +2005,8 @@
       "startedAgo": "started {{minutes}} min ago",
       "stopCancel": "Don't stop",
       "stopFailed": "Couldn't stop: {{error}}",
-      "connectedNoProject": "{{device}} is connected (no project given to it right now)"
+      "connectedNoProject": "{{device}} is connected (no project given to it right now)",
+      "badgeControlled": "Being controlled by {{device}}"
     },
     "sandbox": {
       "title": "Sandbox",
