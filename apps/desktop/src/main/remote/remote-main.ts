@@ -22,6 +22,7 @@ import { createDesktopCapture, type DesktopCaptureOptions } from "./desktop-capt
 import { createInjectorFor, createRecordingInjector } from "./desktop-inject";
 import type { Rect } from "./desktop-input";
 import { DesktopInputHost } from "./desktop-input-host";
+import { desktopPermissions, openDesktopPermission } from "./desktop-permissions";
 import { type DesktopViewerOptions, DesktopViewers } from "./desktop-viewer";
 import { isRemoteShell, isValidPort } from "./host-config";
 import { HostSessions } from "./host-sessions";
@@ -222,6 +223,12 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
     "remote:device-remove": ({ deviceId }) => client(() => service.removeDevice(String(deviceId))),
     "remote:device-reconnect": ({ deviceId }) => client(() => service.reconnect(String(deviceId))),
     "remote:desktop-open": ({ deviceId }) => client(() => service.showDesktop(String(deviceId))),
+    // 十一：远程桌面在本机要的系统权限（Mac 的屏幕录制、辅助功能；Linux Wayland 只能看）
+    "remote:desktop-permissions": async () => desktopPermissions(desktopCanInject),
+    "remote:desktop-permission-open": async ({ kind }) => {
+      await openDesktopPermission(kind === "accessibility" ? "accessibility" : "screen");
+      return desktopPermissions(desktopCanInject);
+    },
     // 只在 e2e 里有东西：远程桌面收到的键鼠（只记下来、没注入）
     "remote:desktop-input-log": async () => ({
       entries: process.env["FF_PANE_E2E"] === "1" ? [...e2eDesktopInputLog] : [],
@@ -368,6 +375,8 @@ export function createRemoteHandlers(service: RemoteService): Pick<InvokeHandler
 
 /** e2e 里远程桌面收到的键鼠（只记下来，不注入）。 */
 export const e2eDesktopInputLog: string[] = [];
+/** 本机能不能注入键鼠（不能就只能看；十一）。 */
+let desktopCanInject = false;
 
 /**
  * 一块显示器在桌面上的位置，单位按注入的要求：Windows 物理像素、Mac 点（就是 Electron 的单位）、
@@ -538,13 +547,17 @@ export async function startRemoteService(options: {
       options.desktopCapture !== undefined
         ? createDesktopCapture(options.desktopCapture)
         : undefined;
+    const injector =
+      capture === undefined
+        ? undefined
+        : process.env["FF_PANE_E2E"] === "1"
+          ? createRecordingInjector(e2eDesktopInputLog)
+          : createInjectorFor();
+    desktopCanInject = injector !== undefined;
     const inputHost =
       capture !== undefined
         ? new DesktopInputHost({
-            injector:
-              process.env["FF_PANE_E2E"] === "1"
-                ? createRecordingInjector(e2eDesktopInputLog)
-                : createInjectorFor(),
+            injector,
             screenBounds: (deviceId) => displayBounds(capture.screenOf(deviceId)?.displayId),
             now: () => Date.now(),
             clipboard: {

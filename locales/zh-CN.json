@@ -2193,6 +2193,17 @@
       "darwin": "macOS",
       "linux": "Linux",
       "other": "其他系统"
+    },
+    "desktopPermission": {
+      "title": "远程桌面要的系统权限",
+      "screen": "屏幕录制",
+      "accessibility": "辅助功能（让对方能操作鼠标键盘）",
+      "granted": "已打开",
+      "missing": "没打开",
+      "open": "打开系统设置",
+      "macHint": "在系统设置的「隐私与安全性」里把 FF-pane 打开；屏幕录制打开后要退出 FF-pane 再打开才生效。只能你自己点，对方点不了。",
+      "wayland": "Wayland 桌面：对方只能看不能操作（系统不让别的程序注入鼠标键盘）；每次开远程桌面，系统会问你要共享哪块屏。要能操作，登录时换成「X11」会话（Xorg）。",
+      "noInject": "本机不能被远程操作鼠标键盘（只能看）：Linux 上要有 libXtst（比如 sudo apt install libxtst6）。"
     }
   }
 }

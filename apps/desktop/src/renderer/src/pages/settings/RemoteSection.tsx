@@ -20,6 +20,7 @@ import type {
   RemoteAuditEntryView,
   RemoteClientResult,
   RemoteClientView,
+  RemoteDesktopPermissionsView,
   RemoteDeviceView,
   RemoteFoundView,
   RemoteHostResult,
@@ -386,6 +387,7 @@ function ThisDevicePanel(): ReactElement {
           {t("remote.host.screenAwake")}
         </p>
       ) : null}
+      {view.peers.some((p) => p.switches.desktop) ? <DesktopPermissionsBlock /> : null}
       <PublicAccessBlock view={view} busy={busy} apply={apply} />
 
       <div className="flex flex-col gap-2">
@@ -903,6 +905,86 @@ function ThisDevicePanel(): ReactElement {
 }
 
 // ---------- 我连的设备 ----------
+
+/**
+ * 本机：远程桌面要的系统权限（十一）。Mac 的屏幕录制、辅助功能只能本机的人自己在系统设置里打开；
+ * Linux Wayland 只能看、每次要选共享哪块屏。Windows 不用，什么都不显示（除非注入用不了）。
+ */
+function DesktopPermissionsBlock(): ReactElement | null {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<RemoteDesktopPermissionsView | undefined>();
+  useEffect(() => {
+    const load = (): void => {
+      void invokeQuery("remote:desktop-permissions", {}).then((settled) => {
+        if (settled.status === "success") {
+          setStatus(settled.data);
+        }
+      });
+    };
+    load();
+    // 在系统设置里点开以后回来能看到变了
+    const timer = setInterval(load, 5000);
+    return () => clearInterval(timer);
+  }, []);
+  if (status === undefined) {
+    return null;
+  }
+  const open = (kind: "screen" | "accessibility"): void => {
+    void invokeQuery("remote:desktop-permission-open", { kind }).then((settled) => {
+      if (settled.status === "success") {
+        setStatus(settled.data);
+      }
+    });
+  };
+  const lines: ReactElement[] = [];
+  if (status.platform === "darwin") {
+    for (const kind of ["screen", "accessibility"] as const) {
+      const granted =
+        kind === "screen" ? status.screen === "granted" : status.accessibility === true;
+      lines.push(
+        <div key={kind} className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-fg">{t(`remote.desktopPermission.${kind}`)}</span>
+          <Badge
+            tone={granted ? "success" : "warning"}
+            data-testid={`remote-desktop-permission-${kind}`}
+          >
+            {t(granted ? "remote.desktopPermission.granted" : "remote.desktopPermission.missing")}
+          </Badge>
+          {!granted ? (
+            <Button size="sm" variant="secondary" onClick={() => open(kind)}>
+              {t("remote.desktopPermission.open")}
+            </Button>
+          ) : null}
+        </div>,
+      );
+    }
+  }
+  if (status.platform === "linux" && status.wayland === true) {
+    lines.push(
+      <p key="wayland" className="text-2xs text-warning-text">
+        {t("remote.desktopPermission.wayland")}
+      </p>,
+    );
+  } else if (!status.canInject) {
+    lines.push(
+      <p key="noInject" className="text-2xs text-warning-text">
+        {t("remote.desktopPermission.noInject")}
+      </p>,
+    );
+  }
+  if (lines.length === 0) {
+    return null;
+  }
+  return (
+    <div className="flex flex-col gap-1" data-testid="remote-desktop-permissions">
+      <span className="text-xs font-medium text-fg">{t("remote.desktopPermission.title")}</span>
+      {lines}
+      {status.platform === "darwin" ? (
+        <p className="text-2xs text-fg-subtle">{t("remote.desktopPermission.macHint")}</p>
+      ) : null}
+    </div>
+  );
+}
 
 /** 「macOS · arm64」（八）。 */
 function systemLabel(

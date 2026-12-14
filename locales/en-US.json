@@ -2193,6 +2193,17 @@
       "darwin": "macOS",
       "linux": "Linux",
       "other": "Other"
+    },
+    "desktopPermission": {
+      "title": "System permissions for remote desktop",
+      "screen": "Screen Recording",
+      "accessibility": "Accessibility (lets the other side use the mouse and keyboard)",
+      "granted": "On",
+      "missing": "Off",
+      "open": "Open System Settings",
+      "macHint": "Turn on FF-pane under Privacy & Security in System Settings; after turning on Screen Recording, quit and reopen FF-pane. Only you can do this, not the other side.",
+      "wayland": "Wayland desktop: the other side can only watch, not operate (the system does not let other programs inject mouse and keyboard); each time remote desktop opens, the system asks which screen to share. To allow control, log in with an X11 (Xorg) session.",
+      "noInject": "This computer cannot be operated remotely (view only): on Linux, libXtst is needed (for example sudo apt install libxtst6)."
     }
   }
 }

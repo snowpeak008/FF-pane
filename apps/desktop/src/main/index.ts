@@ -558,6 +558,10 @@ function prepareBeforeReady(): void {
   if (!isSmokeMode) {
     startLocalCrashReporter();
   }
+  // 十一：Linux Wayland 上远程桌面截屏走 PipeWire（系统每次会问共享哪块屏）
+  if (process.platform === "linux" && process.env["XDG_SESSION_TYPE"] === "wayland") {
+    app.commandLine.appendSwitch("enable-features", "WebRTCPipeWireCapturer");
+  }
   // 画板图片协议（T11.0d）：要在 ready 之前登记成标准、安全、可跨源，<img> 和 canvas 导出才都能用。
   protocol.registerSchemesAsPrivileged([
     {

@@ -815,6 +815,19 @@ export interface RemotePairingView {
   readonly pausedUntil?: number;
 }
 
+/** B 端：远程桌面要的系统权限（十一）。 */
+export interface RemoteDesktopPermissionsView {
+  readonly platform: string;
+  /** Mac：屏幕录制（granted、denied、not-determined……）。 */
+  readonly screen?: string;
+  /** Mac：辅助功能。 */
+  readonly accessibility?: boolean;
+  /** Linux：是不是 Wayland。 */
+  readonly wayland?: boolean;
+  /** 能不能注入键鼠（不能就只能看）。 */
+  readonly canInject: boolean;
+}
+
 /** B 端：UPnP 端口映射（七-3 第 4 步）。 */
 export type RemoteUpnpView =
   | { readonly state: "off" | "working" }
@@ -2711,6 +2724,16 @@ export interface IpcInvokeContracts {
     request: { readonly deviceId: string };
     response: RemoteClientResult;
   };
+  /** 十一：远程桌面在本机要的系统权限。 */
+  "remote:desktop-permissions": {
+    request: Record<string, never>;
+    response: RemoteDesktopPermissionsView;
+  };
+  /** 十一：打开 Mac 系统设置里对应的权限页。 */
+  "remote:desktop-permission-open": {
+    request: { readonly kind: "screen" | "accessibility" };
+    response: RemoteDesktopPermissionsView;
+  };
   /** 十：只在 e2e 里有东西：远程桌面收到的键鼠（只记下来、没注入）。 */
   "remote:desktop-input-log": {
     request: Record<string, never>;
@@ -3217,6 +3240,8 @@ export const INVOKE_CHANNELS = [
   "remote:device-reroute",
   "remote:desktop-open",
   "remote:desktop-input-log",
+  "remote:desktop-permissions",
+  "remote:desktop-permission-open",
   "remote:records-view",
   "remote:records-has",
   "remote:records-note",
