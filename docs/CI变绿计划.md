@@ -43,7 +43,7 @@ npx vitest run ... ; npx playwright test ...
 
 ## 还没解决 / 另记
 
-- 本机短名临时目录下，远程会话进 Claude Windows 沙盒时报「控制通道超时」（规范路径下正常）。GitHub 机器没装沙盒碰不到。可能是沙盒授权按短名路径给的，没查。
+- ~~本机短名临时目录下，远程会话进 Claude Windows 沙盒时报「控制通道超时」~~：2026-12-16 本机复现并修好。沙盒按真实路径放行，按 8.3 短名给的可写目录不算数，会话起不来。沙盒小进程（`sandbox-session-entry.ts`）先把项目、起始目录、收件目录、会话脚本换成真实路径。本机装了沙盒，短名、正常两种临时目录下 e2e 都过。
 - Cursor 窗口在 Mac、Linux 上开不了（只认 Windows 的装法），是功能缺口，不是这次的事。
 
 ## 进度
@@ -57,8 +57,13 @@ npx vitest run ... ; npx playwright test ...
 | 4 | 4203176 | 通过 | 通过 | 通过 | 15 条失败；带回应用日志 |
 | 5 | 1e84de1 | 1 条超时（两千向量那条，偶发） | 通过 | 通过 | 没跑起来：机器自带的微软源 403，apt-get update 失败 |
 | 6 | b4e373f | 通过 | 通过 | 通过 | 3 条失败（钥匙串好了：15 → 3） |
-| 7 | （下一轮） | | | | |
+| 7 | 7e384d3 | 通过 | 通过 | 1 条偶发（远程断开，前后六轮都过） | **通过** |
+| 8 | （下一轮） | | | | |
 
 第 4 轮带回来的日志：e2e 里每个实例都是 `backend=basic_text`。**Playwright 启动 Electron 时强加 `--password-store=basic`**（`playwright-core/lib/server/electron/loader.js`），平台于是当成明文、拒绝存密钥，远程也起不来。主进程在 ready 前认测试变量 `FF_PANE_E2E_PASSWORD_STORE`（只在 `FF_PANE_E2E=1` 的 Linux 上）把开关改回去，CI 设成 `gnome-libsecret`。
+
+CI 上 e2e 失败的重跑一次（`playwright.config.ts`），重跑才过的在报告里标成 flaky；本机不重跑。
+
+2026-12-16 本机（装了 Claude 沙盒）跑完整 Windows e2e：105 条全过。
 
 另外加的：Linux 上启动时日志记一行 `[secrets] safeStorage available=… backend=…`（用户的 Linux 机器上钥匙串没起来时也看得出来）；CI 上 e2e 把应用日志留进测试输出目录，失败时随报告上传。

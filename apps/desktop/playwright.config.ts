@@ -15,7 +15,9 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env["CI"],
-  retries: 0,
+  // CI 上失败的重跑一次：GitHub 的机器慢且不稳，偶发一条（比如 2026-12-16 远程断开那条，前后六轮都过）不让整组变红；
+  // 重跑才过的在报告里标成 flaky，照样看得到。本机不重跑，失败就是失败。
+  retries: process.env["CI"] ? 1 : 0,
   // Electron 冷启动 + 构建产物加载在 CI（尤其 xvfb 下）偏慢，给足超时
   timeout: 60_000,
   expect: { timeout: 15_000 },

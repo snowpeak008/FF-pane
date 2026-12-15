@@ -12,7 +12,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 
 export interface SandboxSessionSpec {
   /** B 是哪个系统（主进程填的；没有就是 Windows，2.5.0 及以前只有 Windows）。 */
@@ -67,6 +67,15 @@ export function sandboxConfigFor(spec: SandboxSessionSpec): Record<string, unkno
   };
 }
 
+/** 换成真实路径；不存在、读不出来就照原样。 */
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
 function fail(message: string, code: number): never {
   process.stdout.write(`@@FF fatal ${Buffer.from(message, "utf8").toString("base64")}\n`);
   process.exit(code);
@@ -77,7 +86,18 @@ async function main(): Promise<void> {
   if (raw === undefined) {
     fail("缺参数", 2);
   }
-  const spec = JSON.parse(Buffer.from(raw, "base64").toString("utf8")) as SandboxSessionSpec;
+  const given = JSON.parse(Buffer.from(raw, "base64").toString("utf8")) as SandboxSessionSpec;
+  // Linux 的 bwrap 只给已经存在的目录开写：收件目录先建好，不然会话在里面建不了命名管道
+  mkdirSync(given.inbox, { recursive: true });
+  // 沙盒按真实路径放行：Windows 上项目在 8.3 短名（RUNNER~1）、subst 盘符下时，按原写法给的可写目录不算数，
+  // 会话起不来，A 那边只看到「控制通道超时」（2026-12-16 本机复现）。Mac 上 /tmp 其实是 /private/tmp，同理。
+  const spec: SandboxSessionSpec = {
+    ...given,
+    projectRoot: realPath(given.projectRoot),
+    startDir: realPath(given.startDir),
+    inbox: realPath(given.inbox),
+    hostScript: realPath(given.hostScript),
+  };
   const windows = (spec.platform ?? "win32") === "win32";
   const { SandboxManager } = await import("@anthropic-ai/sandbox-runtime");
   if (!windows) {
@@ -86,8 +106,6 @@ async function main(): Promise<void> {
       fail(`沙盒起不来，缺：${deps.errors.join("；")}`, 3);
     }
   }
-  // Linux 的 bwrap 只给已经存在的目录开写：收件目录先建好，不然会话在里面建不了命名管道
-  mkdirSync(spec.inbox, { recursive: true });
   try {
     await SandboxManager.initialize(sandboxConfigFor(spec) as never);
   } catch (error) {
