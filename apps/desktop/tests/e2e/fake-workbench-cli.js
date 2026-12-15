@@ -235,7 +235,7 @@ async function main() {
     process.stdout.write(`FFPANE_REMOTE_WS=${listed.isError ? "error" : "ok"}\n`);
     const ran = await tool("ffpane_remote", {
       action: "shell",
-      command: 'Write-Output ("AI_" + 6*7)',
+      command: "echo AI_$((6*7))",
       waitSec: 60,
     });
     process.stdout.write(

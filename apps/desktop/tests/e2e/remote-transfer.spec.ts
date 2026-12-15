@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
+import { writePosixCliShim } from "./_fake-cli";
 import {
   e2eTempDir,
   freePort,
@@ -41,6 +42,7 @@ function seedFakeClaude(dir: string): void {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(dir, "claude");
 }
 
 function invoke(page: Page, channel: string, req?: unknown): Promise<unknown> {
@@ -114,7 +116,7 @@ test("传文件：开关关着被拒、A 请求打开、B 在面板里打开；A
     await invoke(b, "remote:share-set", {
       projectId: bProject,
       maxPermission: "edit-exec",
-      shell: "powershell",
+      shell: process.platform === "win32" ? "powershell" : "bash",
     });
     await invoke(b, "remote:pairing-create", { projectIds: [bProject] });
     const hostView = (await invoke(b, "remote:host-view")) as { pairing?: { code: string } };

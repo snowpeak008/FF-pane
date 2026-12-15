@@ -56,8 +56,11 @@ test("点终端里的链接弹说明框；用浏览器打开交给系统浏览�
   const url = "https://example.com/ffpane-link-test";
   const terminal = page.locator(".xterm").first();
   await terminal.click();
+  // Windows 上终端是 PowerShell，Mac、Linux 上是 bash / zsh
   await page.keyboard.type(
-    `cls; $e=[char]27; Write-Host ("$e]8;;${url}$e\\" + ("LINK" * 15) + "$e]8;;$e\\")`,
+    process.platform === "win32"
+      ? `cls; $e=[char]27; Write-Host ("$e]8;;${url}$e\\" + ("LINK" * 15) + "$e]8;;$e\\")`
+      : `clear; printf '\\033]8;;${url}\\033\\\\${"LINK".repeat(15)}\\033]8;;\\033\\\\\\n'`,
   );
   await page.keyboard.press("Enter");
 

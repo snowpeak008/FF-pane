@@ -54,7 +54,7 @@ test("A 的任务账本和消息同步到 B，B 不连远程也看得到；A 新
     );
     writeFileSync(join(ff, "threads", "index.jsonl"), threadLine("m-1", "Start with the sea"));
     // 在 B 上跑一条命令，B 的「在本机的操作」里要看得到
-    await runOnRemote(a, 'Write-Output ("REC_" + 6*7)', "REC_42");
+    await runOnRemote(a, "echo REC_$((6*7))", "REC_42");
 
     await gotoRoute(b, "/projects");
     await b.getByRole("button", { name: /^B Feat/ }).click();

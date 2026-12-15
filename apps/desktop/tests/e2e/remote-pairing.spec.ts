@@ -123,7 +123,7 @@ test("B 允许连接、开放项目、生成配对码；A 找到 B、核对指�
   await a.getByTestId("remote-open-sessions").click();
   await a.getByTestId("remote-tab-outgoing").click();
   const aTranscript = a.getByTestId("remote-outgoing-transcript");
-  await a.getByTestId("remote-client-input").fill('Write-Output ("REMOTE_" + 6*7)');
+  await a.getByTestId("remote-client-input").fill("echo REMOTE_$((6*7))");
   await a.getByTestId("remote-client-send").click();
   await expect(aTranscript).toContainText("REMOTE_42", { timeout: 30_000 });
   await b.getByTestId("remote-open-sessions").click();
@@ -133,15 +133,15 @@ test("B 允许连接、开放项目、生成配对码；A 找到 B、核对指�
   // B 的主人接管：确认后能敲，A 被暂停；交还后 A 恢复
   await b.getByTestId("remote-manual-on").click();
   await b.getByRole("button", { name: "I want to type" }).last().click();
-  await b.getByTestId("remote-owner-input").fill('Write-Output "OWNER_TYPED"');
+  await b.getByTestId("remote-owner-input").fill("echo OWNER_TYPED");
   await b.getByTestId("remote-owner-input").press("Enter");
   await expect(bTranscript).toContainText("OWNER_TYPED", { timeout: 30_000 });
   await expect(aTranscript).toContainText("OWNER_TYPED", { timeout: 10_000 });
-  await a.getByTestId("remote-client-input").fill('Write-Output "BLOCKED"');
+  await a.getByTestId("remote-client-input").fill("echo BLOCKED");
   await a.getByTestId("remote-client-send").click();
   await expect(a.getByText(/手动操作/)).toBeVisible({ timeout: 10_000 });
   await b.getByTestId("remote-manual-off").click();
-  await a.getByTestId("remote-client-input").fill('Write-Output "AGAIN_OK"');
+  await a.getByTestId("remote-client-input").fill("echo AGAIN_OK");
   await a.getByTestId("remote-client-send").click();
   await expect(aTranscript).toContainText("AGAIN_OK", { timeout: 30_000 });
   await expect(aTranscript).not.toContainText("BLOCKED\n");

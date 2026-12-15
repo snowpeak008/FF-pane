@@ -105,10 +105,15 @@ function assertPlainToken(value: string): void {
 }
 
 function assertNoUserConfig(env: Record<string, string>, args: readonly string[]): void {
-  const blob = `${JSON.stringify(env)}\n${args.join("\n")}`.toLowerCase();
-  const home = homedir().toLowerCase();
+  // 统一成正斜杠再比（参数里的读写规则是 //c:/users/... 这种写法）；Claude 的计划目录是有意放行的，先去掉
+  const slash = (value: string): string => value.replace(/\\/g, "/").toLowerCase();
+  const home = slash(homedir());
+  const blob = slash(`${JSON.stringify(env)}\n${args.join("\n")}`).replaceAll(
+    `${home}/.claude/plans`,
+    "",
+  );
   for (const dir of [".claude", ".codex", ".grok"]) {
-    expect(blob).not.toContain(join(home, dir).toLowerCase());
+    expect(blob).not.toContain(`${home}/${dir}`);
   }
 }
 

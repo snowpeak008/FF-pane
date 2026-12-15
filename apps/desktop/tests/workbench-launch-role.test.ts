@@ -269,7 +269,9 @@ describe("launchCliWindow 角色与 hooks", () => {
       expect(joined).not.toContain(codexToken);
       // 内联 hook 的命令串带 `& ` 前缀（PowerShell 不认裸引号路径），且不含令牌
       const hookConfig = codex?.args.find((arg) => arg.startsWith("hooks.PostToolUse=")) ?? "";
-      expect(hookConfig).toContain("& ");
+      if (process.platform === "win32") {
+        expect(hookConfig).toContain("& ");
+      }
       expect(hookConfig).toContain("CodexPostToolUse");
       expect(hookConfig).not.toContain(codexToken);
       const notifyArg = codex?.args.find((arg) => arg.startsWith("notify=[")) ?? "";

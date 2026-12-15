@@ -95,6 +95,8 @@ async function openCursorAccountInProviderEditor(page: LaunchedApp["page"]): Pro
 }
 
 test("设置里登录 Cursor、选默认模型、退出；新开窗口看得到账号", async () => {
+  // 平台找 Cursor CLI 只认 Windows 的装法（cursor-agent.cmd 旁边的 node.exe + index.js）
+  test.skip(process.platform !== "win32", "Cursor 窗口目前只支持 Windows");
   test.setTimeout(120_000);
   const fakeDir = seedFakeCursor();
   const projectDir = e2eTempDir("ffpane-e2e-cursor-proj-");

@@ -9,6 +9,9 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { gotoRoute, type LaunchedApp, launchApp } from "./_launch";
 
+/** Windows 上终端是 PowerShell，Mac、Linux 上是 bash / zsh：粘贴的命令按平台写，算出来的结果一样。 */
+const onWindows = process.platform === "win32";
+
 let launched: LaunchedApp;
 let projectDir: string;
 let savedClipboard = "";
@@ -86,7 +89,9 @@ test("Ctrl+V 和右键粘贴；有选中时 Ctrl+C、右键复制且不粘贴", 
   await textarea.click({ force: true });
 
   // Ctrl+V：粘贴剪贴板文字。
-  await writeClipboard('Write-Output ("CLIP_CTRLV_" + 6*7)');
+  await writeClipboard(
+    onWindows ? 'Write-Output ("CLIP_CTRLV_" + 6*7)' : 'echo "CLIP_CTRLV_$((6*7))"',
+  );
   await page.keyboard.press("Control+v");
   // 剪贴板是异步读的：等粘贴的字到了再回车。
   await expect.poll(() => plain(windowId), { timeout: 15_000 }).toContain("6*7)");
@@ -94,7 +99,9 @@ test("Ctrl+V 和右键粘贴；有选中时 Ctrl+C、右键复制且不粘贴", 
   await expect.poll(() => plain(windowId), { timeout: 15_000 }).toContain("CLIP_CTRLV_42");
 
   // 右键，没选中：粘贴。
-  await writeClipboard('Write-Output ("CLIP_RIGHT_" + 5*5)');
+  await writeClipboard(
+    onWindows ? 'Write-Output ("CLIP_RIGHT_" + 5*5)' : 'echo "CLIP_RIGHT_$((5*5))"',
+  );
   await host.click({ button: "right" });
   await expect.poll(() => plain(windowId), { timeout: 15_000 }).toContain("5*5)");
   await page.keyboard.press("Enter");

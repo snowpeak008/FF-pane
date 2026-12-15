@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { writePosixCliShim } from "./_fake-cli";
 import { gotoRoute, type LaunchedApp, launchApp } from "./_launch";
 
 function writePersistentClaude(dir: string): void {
@@ -39,6 +40,7 @@ function writePersistentClaude(dir: string): void {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(dir, "claude");
 }
 
 function parseArgv(replay: string): string[] {

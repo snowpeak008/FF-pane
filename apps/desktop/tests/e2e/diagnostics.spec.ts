@@ -101,11 +101,15 @@ test("同一份数据再启动一次：新的那份直接退出，原来的还�
   const launched = await launchApp();
   try {
     const electronPath = createRequire(import.meta.url)("electron") as unknown as string;
-    const second = spawn(electronPath, [".", `--user-data-dir=${launched.userDataDir}`], {
-      cwd: desktopDir,
-      env: { ...launched.env },
-      stdio: "ignore",
-    });
+    const second = spawn(
+      electronPath,
+      [".", `--user-data-dir=${launched.userDataDir}`, ...LINUX_NO_SANDBOX],
+      {
+        cwd: desktopDir,
+        env: { ...launched.env },
+        stdio: "ignore",
+      },
+    );
     const code = await new Promise<number | null>((resolve, reject) => {
       const timer = setTimeout(() => {
         second.kill();
@@ -122,6 +126,9 @@ test("同一份数据再启动一次：新的那份直接退出，原来的还�
     await launched.cleanup();
   }
 });
+
+/** 和 launchApp 一样：GitHub 的 Linux 机器上没有 SUID 沙盒，Chromium 要关掉沙盒才起得来。 */
+const LINUX_NO_SANDBOX = process.platform === "linux" ? ["--no-sandbox"] : [];
 
 /** 进程还在不在（Windows 下 process.kill(pid, 0) 只看得出句柄能不能开，够用）。 */
 function isAlive(pid: number): boolean {
@@ -182,7 +189,7 @@ test("T11.12 上一份卡死：再起一份时结束它，新的一份接着正�
     const electronPath = createRequire(import.meta.url)("electron") as unknown as string;
     const env: Record<string, string> = { ...launched.env, FF_PANE_TEST_STALE_CHOICE: "end" };
     delete env["FF_PANE_TEST_FREEZE_MAIN"];
-    second = spawn(electronPath, [".", `--user-data-dir=${userDataDir}`], {
+    second = spawn(electronPath, [".", `--user-data-dir=${userDataDir}`, ...LINUX_NO_SANDBOX], {
       cwd: desktopDir,
       env,
       stdio: "ignore",

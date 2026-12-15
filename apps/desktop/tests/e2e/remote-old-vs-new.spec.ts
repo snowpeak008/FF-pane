@@ -77,7 +77,7 @@ test("B 是上一个正式版、A 是这次的", async () => {
     await expect(
       a.locator('[data-testid^="remote-device-"][data-testid$="-route-detail"]'),
     ).toContainText(noAddrs ? /Via 127\.0\.0\.1:\d+/ : /Via [0-9.]+:\d+/);
-    await runOnRemote(a, 'Write-Output ("OLD_B_" + 6*7)', "OLD_B_42");
+    await runOnRemote(a, "echo OLD_B_$((6*7))", "OLD_B_42");
   } finally {
     await cleanup();
   }
@@ -99,7 +99,7 @@ test("A 是上一个正式版、B 是这次的", async () => {
       return;
     }
     // 核心功能一样：旧版 A 连得上、命令照跑；B 这边不写要更新
-    await runOnRemote(a, 'Write-Output ("OLD_A_" + 6*7)', "OLD_A_42");
+    await runOnRemote(a, "echo OLD_A_$((6*7))", "OLD_A_42");
     await gotoRoute(b, "/settings?group=remote");
     await expect(b.locator('[data-testid^="remote-peer-"]').first()).toContainText("Online");
     await expect(b.locator('[data-testid^="remote-peer-"][data-testid$="-missing"]')).toHaveCount(

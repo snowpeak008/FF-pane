@@ -188,7 +188,7 @@ test("经云服务器中转：B 经服务器接受连接，A 经服务器核对�
     await a.locator('[data-testid^="remote-mount-add-"]').click();
     await a.getByTestId("remote-open-sessions").click();
     await a.getByTestId("remote-tab-outgoing").click();
-    await a.getByTestId("remote-client-input").fill('Write-Output ("VIA_RELAY_" + 7*6)');
+    await a.getByTestId("remote-client-input").fill("echo VIA_RELAY_$((7*6))");
     await a.getByTestId("remote-client-send").click();
     await expect(a.getByTestId("remote-outgoing-transcript")).toContainText("VIA_RELAY_42", {
       timeout: 30_000,

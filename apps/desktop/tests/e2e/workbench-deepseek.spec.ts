@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { writePosixCliShim } from "./_fake-cli";
 import { gotoRoute, launchApp } from "./_launch";
 
 function seedFakeClaude(dir: string): void {
@@ -40,6 +41,7 @@ function seedFakeClaude(dir: string): void {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(dir, "claude");
 }
 
 test("配置有 DeepSeek 这一路时，假的 claude 能开出 DeepSeek 窗口", async () => {

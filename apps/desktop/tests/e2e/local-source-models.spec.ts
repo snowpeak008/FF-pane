@@ -6,6 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { writePosixCliShim } from "./_fake-cli";
 import { e2eTempDir, gotoRoute, type LaunchedApp, launchApp, removeE2eTempDirs } from "./_launch";
 import { dismissOverlays } from "./_workbench-ui";
 
@@ -40,6 +41,7 @@ function seedFakeCodex(dir: string): void {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(dir, "codex");
 }
 
 async function replayOf(page: LaunchedApp["page"], windowId: string): Promise<string> {

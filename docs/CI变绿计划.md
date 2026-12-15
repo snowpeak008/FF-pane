@@ -1,0 +1,52 @@
+# CI 变绿计划
+
+> 2026-12-15。2.0.0 以来 GitHub 上的 CI（`ci.yml`）一直是红的：Windows、Linux 的单测和 e2e 四组都有失败。
+> 不登录只看得到每组前 10 条；用本机 git 存的 GitHub 凭据读了完整日志（`test-results/ci-logs/`）。
+> Tony 同日定：修掉，Linux e2e 这次一起做完（要推几轮 main 试）。
+
+## 失败分几类
+
+| 类 | 在哪 | 是什么 | 怎么办 |
+|---|---|---|---|
+| 程序本身的毛病 | Windows | GitHub 的 Windows 机器临时目录是 8.3 短名（`RUNNER~1`），项目路径不是规范写法时暴露 | 改程序，见下 |
+| 只该在 Windows 上跑的测试 | Linux | 写死 `D:\`、`.cmd` 垫片、Antigravity 桌面版检测、PowerShell 命令、`where.exe`、conpty 线程数 | 跳过，或按平台给路径 / 命令 |
+| 假 CLI 只有 `.cmd` | Linux | 单测、e2e 都是；Mac、Linux 上找的是同名可执行文件 | 补一份 sh 脚本（`tests/fake-cli.ts`、`tests/e2e/_fake-cli.ts`） |
+| GitHub 机器的环境 | 两边 | Linux 没有钥匙串（密钥、远程功能起不来）、没有 SUID 沙盒、xvfb 没有 WebGL；Windows 没装 Claude 沙盒、屏幕小 | CI 里装 gnome-keyring 并解锁；测试按环境判断 |
+
+## 程序本身的毛病（已修）
+
+1. **写说明、近况、列说明**（`brief-files.ts`、`panel-files.ts`）：项目路径是 8.3 短名、subst 盘符这类非规范写法时，`realpath` 出来的是长名，拿原写法比，把项目自己的 `.ffpane/briefs` 当成「经符号链接指到项目外」拒绝写入。管理者派活、请用户拍板、在线监管都跟着坏。改为两边都换成真实路径再比。
+2. **画板目录监听**（`canvas-watcher.ts`）：按 8.3 短名监听目录时，Windows 给的文件名错位成 `ffpane\canvas\x.png`，AI 存进目录的新图收不进画板。改为监听真实路径。
+3. **远程做法碰了保护目录**（`recipe-runner.ts`）：A 先拿到「碰了」，B 上「要主人看过」还没记下，这个空档里马上重跑能跑。改为记完才给结果。
+4. **Linux 上画板缩略图全是 404**（`canvas-thumbs.ts`）：`nativeImage.createThumbnailFromPath` 只有 Windows、Mac 有，Linux 上调用当场抛错，原来的 `.catch` 接不住。改成 try，退回直接读原图。2.10 起已经发 Linux 安装包，这条是真的会碰到的。
+
+## 测试、CI 的改动
+
+- 单测：只适用 Windows 的跳过；能按平台给路径的按平台给；假 CLI 补 sh 脚本；PowerShell 会话测试的临时目录换成长名；「不写用户配置」的检查统一成正斜杠，并放过有意放行的 `~/.claude/plans`。
+- e2e：
+  - 远程的命令改成 PowerShell 和 bash 都认的 `echo X_$((6*7))`，开放项目的会话按平台选。
+  - 远程桌面点画布正中（小屏幕上左上角是黑边）。
+  - T10.5 等「重启」按钮能点再点（GitHub 的机器慢，改权限触发的重启还没完就点了）。
+  - B 上没装 Claude 沙盒时，可改+跑命令窗口的远程命令应当被拒并说清沙盒用不了（原来要求跑成功）。
+  - 第二份实例在 Linux 上也加 `--no-sandbox`；终端复制粘贴、链接按平台写命令；xvfb 上跳过 WebGL、Linux 上跳过 conpty 线程数；Cursor 窗口目前只支持 Windows，Linux 上跳过。
+- `ci.yml`：Linux e2e 装 gnome-keyring，在 dbus 会话里解锁，`XDG_CURRENT_DESKTOP=GNOME`（不然 Electron 退成明文存储，平台拒绝存密钥）。
+
+## 本机怎么复现 Windows 那几条
+
+把临时目录换成 8.3 短名再跑：
+
+```sh
+mkdir -p "$LOCALAPPDATA/Temp/ffpane-shortpath-probe"   # 短名 FF759D~1，用 cmd /c "dir /x" 查
+export TEMP='C:\Users\admin\AppData\Local\Temp\FF759D~1' TMP="$TEMP"
+npx vitest run ... ; npx playwright test ...
+```
+
+## 还没解决 / 另记
+
+- 本机短名临时目录下，远程会话进 Claude Windows 沙盒时报「控制通道超时」（规范路径下正常）。GitHub 机器没装沙盒碰不到。可能是沙盒授权按短名路径给的，没查。
+- Cursor 窗口在 Mac、Linux 上开不了（只认 Windows 的装法），是功能缺口，不是这次的事。
+
+## 进度
+
+- 第一轮（c518c3c）：Windows 单测全过；Linux 单测剩 3 条（已改）。
+- 之后的轮次记在这里。

@@ -15,7 +15,7 @@ test("B 断开后 A 不自己连回去，A 的人点重新连接才行；B 一�
   test.setTimeout(180_000);
   const { a, b, cleanup } = await pairedPair();
   try {
-    await runOnRemote(a, 'Write-Output ("BEFORE_" + 6*7)', "BEFORE_42");
+    await runOnRemote(a, "echo BEFORE_$((6*7))", "BEFORE_42");
 
     // ---- B：标题栏一直显示正被远程开发（标题栏在工作台，先选中 B 的项目） ----
     await gotoRoute(b, "/projects");
@@ -40,7 +40,7 @@ test("B 断开后 A 不自己连回去，A 的人点重新连接才行；B 一�
     // ---- A：命令马上回「对方断开了」，不自己连回去 ----
     await a.getByTestId("remote-open-sessions").click();
     await a.getByTestId("remote-tab-outgoing").click();
-    await a.getByTestId("remote-client-input").fill('Write-Output "AFTER_DISCONNECT"');
+    await a.getByTestId("remote-client-input").fill("echo AFTER_DISCONNECT");
     await a.getByTestId("remote-client-send").click();
     await expect(a.getByText("对方（B 的主人）断开了连接").first()).toBeVisible({
       timeout: 15_000,
@@ -61,7 +61,7 @@ test("B 断开后 A 不自己连回去，A 的人点重新连接才行；B 一�
     await expect(
       a.locator('[data-testid^="remote-device-"][data-testid$="-disconnected"]'),
     ).toHaveCount(0, { timeout: 10_000 });
-    await runOnRemote(a, 'Write-Output ("AGAIN_" + 6*7)', "AGAIN_42");
+    await runOnRemote(a, "echo AGAIN_$((6*7))", "AGAIN_42");
     await expect(
       b.locator('[data-testid^="remote-peer-"][data-testid$="-disconnected"]'),
     ).toHaveCount(0, { timeout: 10_000 });

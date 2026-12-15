@@ -15,16 +15,20 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { writePosixCliShim } from "./_fake-cli";
 import { gotoRoute, launchApp } from "./_launch";
 
 function seedFakeGrok(dir: string): void {
   // 本机 PATH 上已有 grok.exe。放一个同名 exe 在更前面，避免测例启动真的 Grok。
-  const node = execFileSync("where.exe", ["node"], { encoding: "utf8" })
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.toLowerCase().endsWith("node.exe"));
-  if (node !== undefined) {
-    copyFileSync(node, join(dir, "grok.exe"));
+  // （Mac、Linux 上 PATH 最前面的同名脚本就是这里的假 grok，用不着。）
+  if (process.platform === "win32") {
+    const node = execFileSync("where.exe", ["node"], { encoding: "utf8" })
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.toLowerCase().endsWith("node.exe"));
+    if (node !== undefined) {
+      copyFileSync(node, join(dir, "grok.exe"));
+    }
   }
   const bin = join(dir, "node_modules", "grok", "bin");
   mkdirSync(bin, { recursive: true });
@@ -55,6 +59,7 @@ function seedFakeGrok(dir: string): void {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(dir, "grok");
 }
 
 test("配置有 Grok 这一路时能开窗口，项目配置不含令牌明文", async () => {

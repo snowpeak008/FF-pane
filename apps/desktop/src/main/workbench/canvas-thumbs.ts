@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { nativeImage, net } from "electron";
+import { type NativeImage, nativeImage, net } from "electron";
 import {
   type CanvasImageSize,
   canvasImageEdge,
@@ -55,9 +55,14 @@ export function canvasThumbCacheName(
 }
 
 async function makeThumb(source: string, target: string, edge: number): Promise<string> {
-  let image = await nativeImage
-    .createThumbnailFromPath(source, { width: edge, height: edge })
-    .catch(() => nativeImage.createFromPath(source));
+  // 系统缩略图只有 Windows、Mac 有；Linux 上 createThumbnailFromPath 不存在，调用当场抛错（不是返回失败的 Promise），
+  // 要包在 try 里才能退回直接读原图，否则 Linux 上画板缩略图全是 404。
+  let image: NativeImage;
+  try {
+    image = await nativeImage.createThumbnailFromPath(source, { width: edge, height: edge });
+  } catch {
+    image = nativeImage.createFromPath(source);
+  }
   if (image.isEmpty()) {
     return source;
   }

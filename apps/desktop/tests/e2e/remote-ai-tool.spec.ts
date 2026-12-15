@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
+import { writePosixCliShim } from "./_fake-cli";
 import {
   e2eTempDir,
   freePort,
@@ -60,6 +61,7 @@ function seedFakeClaude(dir: string): void {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(dir, "claude");
 }
 
 async function createProject(app: LaunchedApp, dir: string, name: string): Promise<string> {
@@ -132,7 +134,7 @@ test("A 的 AI 窗口用 ffpane_remote 在 B 上跑命令、写文件、读回�
     await invoke(b, "remote:share-set", {
       projectId: bProject,
       maxPermission: "yolo",
-      shell: "powershell",
+      shell: process.platform === "win32" ? "powershell" : "bash",
     });
     await invoke(b, "remote:pairing-create", { projectIds: [bProject] });
     const hostView = (await invoke(b, "remote:host-view")) as { pairing?: { code: string } };
@@ -233,7 +235,10 @@ test("A 的 AI 窗口用 ffpane_remote 在 B 上跑命令、写文件、读回�
     const sessions = (await invoke(b, "remote:host-sessions", { after: 0 })) as {
       events: { kind: string; text: string; who?: string }[];
     };
-    expect(sessions.events.some((e) => e.kind === "cmd" && e.text.includes("AI_"))).toBe(true);
+    // 沙盒用不了时命令根本没进会话，B 那边没有这条
+    expect(sessions.events.some((e) => e.kind === "cmd" && e.text.includes("AI_"))).toBe(
+      sandboxReady(),
+    );
   } finally {
     await clientApp.cleanup();
     await hostApp.cleanup();

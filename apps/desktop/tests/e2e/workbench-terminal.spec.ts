@@ -242,7 +242,9 @@ test("workbench terminal survives page switch (T10.1 compat)", async () => {
     .toContain("ffpane-e2e");
 });
 
+// GitHub 的 Linux 机器跑在 xvfb 上，没有 WebGL，终端一开始就是 DOM 渲染，测不了「丢了再装回」
 test("WebGL 上下文丢了、等不到恢复：终端先退回 DOM 渲染，再自动装回（T11.14）", async () => {
+  test.skip(process.platform === "linux", "xvfb 上没有 WebGL");
   const { page } = launched;
   await selectProject(page, "WB Project A");
   await gotoRoute(page, "/workbench");
@@ -291,6 +293,8 @@ test("WebGL 上下文丢了、等不到恢复：终端先退回 DOM 渲染，再
 });
 
 test("开关窗口 20 次，主进程私有内存涨幅不超过 60MB（T11.19 node-pty 漏线程）", async () => {
+  // 漏的是 Windows 上 conpty 那条路的工作线程，量线程数也用的是 PowerShell
+  test.skip(process.platform !== "win32", "只有 Windows 的 conpty 有这个问题");
   test.setTimeout(300_000);
   const { app, page } = launched;
   await createProject(app, page, projectLeak, "WB Project Leak");

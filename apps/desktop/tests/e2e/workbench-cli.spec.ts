@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
+import { writePosixCliShim } from "./_fake-cli";
 import { gotoRoute, type LaunchedApp, launchApp } from "./_launch";
 import { dismissOverlays, openWindowMenu, windowDetails } from "./_workbench-ui";
 
@@ -73,6 +74,7 @@ function writeFakeCli(dir: string, name: "claude" | "codex", envKey: string): vo
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(dir, name);
 }
 
 /** 不退出，并把 stdin 回写到 stdout。可选：看到触发文件就用打包的 hook 脚本上报。 */
@@ -139,6 +141,7 @@ function writePersistentFakeCli(
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(dir, name);
 }
 
 function seedFakeClaude(dir: string): void {
@@ -717,14 +720,17 @@ test("T10.5：只读 Claude 权限参数 + 令牌 env 存在 + 改 yolo 重启",
     await expect(page.getByTestId("workbench-permission-editor")).toBeVisible();
     await page.getByTestId("workbench-permission-select").selectOption("yolo");
     await page.getByTestId("workbench-permission-yolo-confirm").check();
+    // 界面要先知道 CLI 已经退了（按钮写「Apply」，不是「Apply and restart」）。不然改权限会由平台
+    // 直接重启一次、不问，后面点「重新开始」就不是这条测的路了（GitHub 的机器慢，退出事件晚到，每次都这样）。
+    await expect(page.getByTestId("workbench-permission-apply")).toHaveText("Apply", {
+      timeout: 20_000,
+    });
     await page.getByTestId("workbench-permission-apply").click();
     await expect(permPane.getByTestId("workbench-window-header")).toHaveAttribute(
       "data-permission",
       "yolo",
     );
 
-    // 界面上还当它在跑时，改权限会由平台重启一次，按钮在这期间是灰的（点了没反应）：等它能点再点。
-    // （GitHub 的机器慢，每次都卡在这；本机快，碰不上。）
     await expect(page.getByTestId("cli-restart-fresh")).toBeEnabled({ timeout: 20_000 });
     await page.getByTestId("cli-restart-fresh").click({ force: true });
     await page.getByRole("dialog").getByRole("button", { name: "Start" }).click();
@@ -1055,7 +1061,10 @@ test("CLI 第一次解析失败后，补上可执行文件再点仍能启动", a
     await page.getByTestId("workbench-new-tab").click();
     await confirmAiWindow(page, "claude");
     const windowId = await requireWindowId(page);
-    await expect(page.getByText(/Cannot resolve claude/)).toBeVisible({ timeout: 20_000 });
+    // Mac、Linux 上没有 .cmd 垫片这回事，PATH 上找不到就是「没装」
+    await expect(page.getByText(/Cannot resolve claude|CLI not found on PATH: claude/)).toBeVisible(
+      { timeout: 20_000 },
+    );
     await expect(page.getByTestId("cli-restart-fresh")).toBeEnabled();
 
     seedFakeClaude(fakeBinDir);

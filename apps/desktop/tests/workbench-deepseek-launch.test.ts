@@ -155,8 +155,13 @@ describe("launchCliWindow DeepSeek", () => {
     expect(env["ANTHROPIC_DEFAULT_OPUS_MODEL"]).toBe("deepseek-chat");
     expect(env["CLAUDE_CONFIG_DIR"]).toBeUndefined();
     expect(args.join("\n")).not.toContain(secret);
-    const homeClaude = join(homedir(), ".claude").toLowerCase();
-    const surfaces = [...args, ...Object.values(env)].join("\n").toLowerCase();
+    // 统一成正斜杠再比；Claude 的计划目录是有意放行的，先去掉
+    const slash = (value: string): string => value.replace(/\\/g, "/").toLowerCase();
+    const homeClaude = `${slash(homedir())}/.claude`;
+    const surfaces = slash([...args, ...Object.values(env)].join("\n")).replaceAll(
+      `${homeClaude}/plans`,
+      "",
+    );
     expect(surfaces).not.toContain(homeClaude);
     expect(existsSync(join(projectRoot, ".claude"))).toBe(false);
     const mcpFlag = args.indexOf("--mcp-config");

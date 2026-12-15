@@ -43,7 +43,7 @@ test("B 没有会话记录这项附加功能：A 的会话窗口只有输入框�
     await a.getByTestId("remote-tab-outgoing").click();
     await expect(a.getByTestId("remote-client-input")).toBeVisible();
     await expect(a.getByTestId("remote-outgoing-transcript")).toHaveCount(0);
-    await a.getByTestId("remote-client-input").fill('Write-Output ("ONLY_SHELL_" + 6*7)');
+    await a.getByTestId("remote-client-input").fill("echo ONLY_SHELL_$((6*7))");
     await a.getByTestId("remote-client-send").click();
     await expect(a.getByTestId("remote-client-input")).toHaveValue("");
     await a.keyboard.press("Escape");
@@ -78,7 +78,7 @@ test("B 要求 A 必须会一项 A 没有的功能：两边都写清楚缺哪项
     );
     await a.getByTestId("remote-open-sessions").click();
     await a.getByTestId("remote-tab-outgoing").click();
-    await a.getByTestId("remote-client-input").fill('Write-Output "SHOULD_NOT_RUN"');
+    await a.getByTestId("remote-client-input").fill("echo SHOULD_NOT_RUN");
     await a.getByTestId("remote-client-send").click();
     // 发送失败的提示和会话窗口里都写着主进程回的说明（设置页是英文，这句只在这两处）
     await expect(

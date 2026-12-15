@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { writePosixCliShim } from "./_fake-cli";
 import { e2eTempDir, gotoRoute, launchApp, removeE2eTempDirs } from "./_launch";
 import { dismissOverlays, windowDetails } from "./_workbench-ui";
 
@@ -33,6 +34,7 @@ function seedFakeCli(dir: string, name: "claude" | "codex"): void {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(dir, name);
 }
 
 test("没有档案时默认配置能开 Claude 和 Codex", async () => {

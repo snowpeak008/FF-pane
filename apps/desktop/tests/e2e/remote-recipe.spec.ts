@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
+import { writePosixCliShim } from "./_fake-cli";
 import {
   e2eTempDir,
   freePort,
@@ -40,6 +41,7 @@ function seedFakeClaude(dir: string): void {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(dir, "claude");
 }
 
 function invoke(page: Page, channel: string, req?: unknown): Promise<unknown> {
@@ -121,7 +123,7 @@ test("做法：B 从模板登记、A 的 AI 只能按登记的做法跑、拿到
     await invoke(b, "remote:share-set", {
       projectId: bProject,
       maxPermission: "edit-exec",
-      shell: "powershell",
+      shell: process.platform === "win32" ? "powershell" : "bash",
     });
 
     // ---- B 的主人：从模板加做法，程序换成本机的，保存 ----
