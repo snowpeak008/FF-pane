@@ -28,7 +28,7 @@ import {
 } from "node:fs";
 import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication, expect, type Page, test } from "@playwright/test";
 
@@ -261,7 +261,9 @@ export async function launchApp(options: LaunchOptions = {}): Promise<LaunchedAp
     // CI 上把应用自己的日志留进这条测试的输出目录（失败时随报告一起上传）：GitHub 的机器上没法进去看
     if (process.env["CI"] !== undefined) {
       try {
-        cpSync(join(dataRoot, "logs"), test.info().outputPath("app-logs"), { recursive: true });
+        cpSync(join(dataRoot, "logs"), test.info().outputPath(`app-logs-${basename(dataRoot)}`), {
+          recursive: true,
+        });
       } catch {
         // 没有日志就算了
       }

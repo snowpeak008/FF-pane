@@ -103,33 +103,36 @@ test("B 开了「远控电脑」，A 打开远程桌面看得到画面；最小�
     await gotoRoute(b, "/settings?group=remote");
 
     // ---- 最小化：B 停截屏，不再发帧 ----
-    await clientApp.app.evaluate(({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows()
-        .find((w) => w.getTitle().startsWith("远程桌面"))
-        ?.minimize();
-    });
-    await view.waitForTimeout(1500);
-    expect(
-      await view.evaluate(
-        () =>
-          (window as unknown as { __ffDesktopStats: { viewState: string } }).__ffDesktopStats
-            .viewState,
-      ),
-    ).toBe("hidden");
-    const pausedAt = (await stats(view)).received;
-    await view.waitForTimeout(2500);
-    expect((await stats(view)).received - pausedAt).toBeLessThanOrEqual(2);
+    // GitHub 的 Linux 机器跑在 xvfb 上，没有窗口管理器，最小化不生效（窗口一直算看得见），这段只在 Windows、Mac 上测
+    if (process.platform !== "linux") {
+      await clientApp.app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()
+          .find((w) => w.getTitle().startsWith("远程桌面"))
+          ?.minimize();
+      });
+      await view.waitForTimeout(1500);
+      expect(
+        await view.evaluate(
+          () =>
+            (window as unknown as { __ffDesktopStats: { viewState: string } }).__ffDesktopStats
+              .viewState,
+        ),
+      ).toBe("hidden");
+      const pausedAt = (await stats(view)).received;
+      await view.waitForTimeout(2500);
+      expect((await stats(view)).received - pausedAt).toBeLessThanOrEqual(2);
 
-    // ---- 还原：接着发 ----
-    await clientApp.app.evaluate(({ BrowserWindow }) => {
-      const w = BrowserWindow.getAllWindows().find((x) => x.getTitle().startsWith("远程桌面"));
-      w?.restore();
-      w?.focus();
-    });
-    const resumedFrom = (await stats(view)).decoded;
-    await expect
-      .poll(async () => (await stats(view)).decoded, { timeout: 15_000 })
-      .toBeGreaterThan(resumedFrom + 5);
+      // ---- 还原：接着发 ----
+      await clientApp.app.evaluate(({ BrowserWindow }) => {
+        const w = BrowserWindow.getAllWindows().find((x) => x.getTitle().startsWith("远程桌面"));
+        w?.restore();
+        w?.focus();
+      });
+      const resumedFrom = (await stats(view)).decoded;
+      await expect
+        .poll(async () => (await stats(view)).decoded, { timeout: 15_000 })
+        .toBeGreaterThan(resumedFrom + 5);
+    }
 
     // ---- 关窗口：B 的标记没了 ----
     await view.close();

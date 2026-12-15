@@ -13,6 +13,9 @@ test.afterEach(removeE2eTempDirs);
 
 const missing = (page: Page) => page.locator('[data-testid$="-missing"]');
 
+/** Mac、Linux 上 B 的会话是 zsh / bash，要报 shell.posix 才让 A 在里面跑命令（没有它的 A 会把命令当 PowerShell）。 */
+const POSIX_SHELL = process.platform === "win32" ? "" : ",shell.posix";
+
 test("B 像 2.1.x 一样不报功能：能配对，但缺七-1 的核心功能，A 写清楚要更新对方", async () => {
   test.setTimeout(150_000);
   const { a, b, cleanup } = await pairedPair({
@@ -36,7 +39,9 @@ test("B 像 2.1.x 一样不报功能：能配对，但缺七-1 的核心功能�
 test("B 没有会话记录这项附加功能：A 的会话窗口只有输入框、没有会话记录，也不提示为什么；命令照样在 B 上跑", async () => {
   test.setTimeout(150_000);
   const { a, b, cleanup } = await pairedPair({
-    host: { extraEnv: { FF_PANE_REMOTE_FEATURES: "shell,fs,pair.rolling,msg.ack,relay" } },
+    host: {
+      extraEnv: { FF_PANE_REMOTE_FEATURES: `shell,fs,pair.rolling,msg.ack,relay${POSIX_SHELL}` },
+    },
   });
   try {
     await a.getByTestId("remote-open-sessions").click();
@@ -98,7 +103,9 @@ test("核心功能版本对不上（§11）：两边都写落后的 A 要更新�
   test.setTimeout(150_000);
   const { a, b, cleanup } = await pairedPair({
     host: {
-      extraEnv: { FF_PANE_REMOTE_FEATURES: "shell@2-2,fs,pair.rolling,msg.ack,session.read,relay" },
+      extraEnv: {
+        FF_PANE_REMOTE_FEATURES: "shell@2-2,fs,pair.rolling,msg.ack,session.read,relay",
+      },
     },
   });
   try {
