@@ -100,6 +100,8 @@ jobs:
         if: runner.os == 'Linux'
         env:
           XDG_CURRENT_DESKTOP: GNOME
+          # Playwright 启动 Electron 时强加 --password-store=basic，平台按这个变量改回系统钥匙串（只在 e2e 里认）
+          FF_PANE_E2E_PASSWORD_STORE: gnome-libsecret
         run: dbus-run-session -- bash apps/desktop/scripts/ci-e2e-linux.sh
 
       - name: E2E (Windows)

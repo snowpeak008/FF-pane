@@ -586,6 +586,17 @@ function prepareBeforeReady(): void {
   if (!isSmokeMode) {
     startLocalCrashReporter();
   }
+  // e2e：Playwright 启动 Electron 时强加 --password-store=basic（明文），Linux 上平台因此拒绝存密钥、远程起不来。
+  // CI 起了真钥匙串后用这个变量改回去（后加的开关覆盖前面的）。只认测试变量，平常不碰。
+  const e2ePasswordStore = process.env["FF_PANE_E2E_PASSWORD_STORE"];
+  if (
+    process.platform === "linux" &&
+    process.env["FF_PANE_E2E"] === "1" &&
+    e2ePasswordStore !== undefined &&
+    e2ePasswordStore !== "basic"
+  ) {
+    app.commandLine.appendSwitch("password-store", e2ePasswordStore);
+  }
   // 十一：Linux Wayland 上远程桌面截屏走 PipeWire（系统每次会问共享哪块屏）
   if (process.platform === "linux" && process.env["XDG_SESSION_TYPE"] === "wayland") {
     app.commandLine.appendSwitch("enable-features", "WebRTCPipeWireCapturer");
