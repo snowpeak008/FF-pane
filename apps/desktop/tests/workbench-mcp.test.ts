@@ -2716,6 +2716,102 @@ describe("模型、思考强度与就地修复", () => {
       (await call(h.deps, "A", "ffpane_restart_window", { windowId: "B", fresh: "yes" })).isError,
     ).toBe(true);
   });
+
+  // 2026-12-15 现场：agy 额度用完换模型，换完再单独发消息，三条都卡在「等用户点立即发送」。
+  it("restart_window 带 message：重启好后按 send_message 发出去，记进对话", async () => {
+    const h = harness(tempDir());
+    const order: string[] = [];
+    const deps: WorkbenchToolDeps = {
+      ...h.deps,
+      restartWindow: async () => {
+        order.push("restart");
+        return { ok: true as const, how: "fresh" as const, source: "launch" as const };
+      },
+      remind: (windowId, textForCount) => {
+        order.push("remind");
+        h.reminders.push({ windowId, text: textForCount(1) });
+        return "delivered";
+      },
+    };
+    const restarted = await call(deps, "A", "ffpane_restart_window", {
+      windowId: "B",
+      fresh: true,
+      message: "换好模型了，从头开工",
+    });
+    expect(order).toEqual(["restart", "remind"]);
+    expect(restarted.json).toMatchObject({
+      how: "开了新对话（原对话没有续接）",
+      messageSent: { delivery: "delivered" },
+    });
+    expect(restarted.json).not.toHaveProperty("next");
+    const inbox = await call(h.deps, "B", "ffpane_read_inbox");
+    expect(JSON.stringify(inbox.json)).toContain("换好模型了，从头开工");
+  });
+
+  it("restart_window 的 message 不合格：不重启", async () => {
+    const h = harness(tempDir());
+    let restarts = 0;
+    const deps: WorkbenchToolDeps = {
+      ...h.deps,
+      restartWindow: async () => {
+        restarts += 1;
+        return { ok: true as const, how: "fresh" as const };
+      },
+    };
+    expect(
+      (await call(deps, "A", "ffpane_restart_window", { windowId: "B", message: " " })).isError,
+    ).toBe(true);
+    expect(
+      (
+        await call(deps, "A", "ffpane_restart_window", {
+          windowId: "B",
+          message: "长".repeat(4000),
+        })
+      ).isError,
+    ).toBe(true);
+    expect(restarts).toBe(0);
+  });
+
+  it("set_model_effort 带 message：当场生效才发，排队时不发并写明", async () => {
+    const h = harness(tempDir());
+    const applied = await call(
+      {
+        ...h.deps,
+        setModelEffort: async () => ({
+          ok: true as const,
+          status: "applied" as const,
+          message: "已生效",
+          how: "resume" as const,
+          model: "gemini-4-neon-high",
+          source: "launch" as const,
+        }),
+      },
+      "A",
+      "ffpane_set_model_effort",
+      { windowId: "B", model: "gemini-4-neon-high", message: "额度问题解决了，接着做" },
+    );
+    expect(applied.json).toMatchObject({
+      status: "已生效",
+      messageSent: { delivery: "delivered" },
+    });
+    expect(h.reminders.map((item) => item.windowId)).toEqual(["B"]);
+    const queued = await call(
+      {
+        ...h.deps,
+        setModelEffort: async () => ({
+          ok: true as const,
+          status: "queued" as const,
+          message: "排队中：窗口在忙，空闲后自动重启生效",
+        }),
+      },
+      "A",
+      "ffpane_set_model_effort",
+      { windowId: "B", model: "gemini-4-neon-high", message: "接着做" },
+    );
+    expect(queued.json).toMatchObject({ status: "排队中" });
+    expect(queued.json).toHaveProperty("messageNotSent");
+    expect(h.reminders).toHaveLength(1);
+  });
 });
 
 describe("ffpane_run_outside（沙盒外能跑的程序，2026-12-12）", () => {

@@ -206,6 +206,11 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: "boolean",
           description: "true = 不续接，开新对话。缺省 false：能续接就续接。",
         },
+        message: {
+          type: "string",
+          description:
+            "重启好后发给它的消息（和 ffpane_send_message 一样记进对话、进它的收件箱）。要它接着干活就写在这里，不用重启完再单独发。",
+        },
       },
       required: ["windowId"],
       additionalProperties: false,
@@ -707,6 +712,11 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         reasoningEffort: {
           type: "string",
           description: "新的思考强度。不填则不改强度。",
+        },
+        message: {
+          type: "string",
+          description:
+            "当场生效后发给它的消息（和 ffpane_send_message 一样）。比如额度用完换模型后叫它接着干。排队、仅记录、等确认时不发，返回里会写明。",
         },
       },
       required: ["windowId"],

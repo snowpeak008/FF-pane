@@ -12,11 +12,16 @@
  *   干活时上方有「Working (2s • esc to interrupt)」；选择器的行是「› 1. …」，底下有「enter select · esc back」；
  *   还没启动好时打字会出现「Waiting for startup」。/model 选完会打出「Model changed to gpt-6-astra xhigh …」。
  *   有新版本时启动几秒后会弹「1. Update now / 2. Skip」，底下是「enter continue · esc skip」，也不算空闲。
+ * - agy（Antigravity CLI 1.5.31，2026-12-15 真机渲染）：输入框是上下两条横线夹着的「> 」行，下沿横线下面
+ *   只有一行状态：空闲是「? for shortcuts … Gemini 4 Carbon · medium」，框里有字时只剩「模型 · 强度」，
+ *   干活时开头是「esc to cancel」。启动、续接时都不发钩子，要等第一句话才有 SessionStart，
+ *   所以平台重启、续接过的 agy 只能靠看屏幕判空闲（2026-12-15 现场：换模型后消息一直等用户点立即发送）。
+ *   历史里用户说过的话也是「横线 + > 那句话」，只认最下面那对横线。权限确认框的选项是「> 1. Yes」。
  */
 
 import type { DeliverPhase } from "./idle-deliver";
 
-export type PromptRuntime = "claude-code" | "codex";
+export type PromptRuntime = "claude-code" | "codex" | "agy";
 
 export interface PromptScreen {
   /** 停在空闲的输入提示符上。 */
@@ -97,6 +102,53 @@ function claudeReady(lines: readonly string[]): boolean {
   return false;
 }
 
+/** agy 的输入框：最下面那条横线之下最多一行状态，往上到「> 」行，它上面也是横线。 */
+const AGY_PROMPT = /^>(\s|$)/;
+
+function agyInputBox(
+  lines: readonly string[],
+): { readonly prompt: number; readonly lowerRule: number } | undefined {
+  // 渲染出来的屏幕底部常有空行，从最后一行有字的往上数。
+  let end = lines.length;
+  while (end > 0 && (lines[end - 1] ?? "").trim() === "") {
+    end -= 1;
+  }
+  const start = Math.max(0, end - PROMPT_TAIL_LINES);
+  let lowerRule = -1;
+  let below = 0;
+  for (let index = end - 1; index >= start; index -= 1) {
+    const line = lines[index] ?? "";
+    if (RULE.test(line)) {
+      lowerRule = index;
+      break;
+    }
+    if (line.trim() !== "") {
+      below += 1;
+      if (below > 1) {
+        // 横线下面不止一行状态：在弹菜单、选择器，或者根本不是输入框。
+        return undefined;
+      }
+    }
+  }
+  if (lowerRule < 0) {
+    return undefined;
+  }
+  for (
+    let index = lowerRule - 1;
+    index >= Math.max(start, lowerRule - INPUT_MAX_LINES);
+    index -= 1
+  ) {
+    const line = lines[index] ?? "";
+    if (RULE.test(line)) {
+      return undefined;
+    }
+    if (AGY_PROMPT.test(line) && !CHOICE_LINE.test(line) && RULE.test(lines[index - 1] ?? "")) {
+      return { prompt: index, lowerRule };
+    }
+  }
+  return undefined;
+}
+
 function codexReady(lines: readonly string[]): boolean {
   const start = Math.max(0, lines.length - PROMPT_TAIL_LINES);
   for (let index = lines.length - 1; index >= start; index -= 1) {
@@ -119,8 +171,18 @@ export function readPromptScreen(text: string, runtime: PromptRuntime): PromptSc
   const lines = all.slice(Math.max(0, all.length - TAIL_LINES));
   const bottom = lines.slice(Math.max(0, lines.length - PROMPT_TAIL_LINES));
   const busy = bottom.some((line) => BUSY_MARKERS.some((marker) => marker.test(line)));
-  const ready = !busy && (runtime === "codex" ? codexReady(lines) : claudeReady(lines));
+  const ready =
+    !busy &&
+    (runtime === "codex"
+      ? codexReady(lines)
+      : runtime === "agy"
+        ? agyInputBox(lines) !== undefined
+        : claudeReady(lines));
   let seen: { model: string; effort: string } | undefined;
+  if (runtime === "agy") {
+    // 屏幕上是「Gemini 4 Neon · high」，和启动参数 gemini-4-neon-high 对不上号，不从屏幕读模型。
+    return { ready, busy };
+  }
   if (runtime === "codex") {
     // /model 之后状态行不一定重画（真机见过切完还显示旧强度），有「Model changed」就以它为准。
     const pick =
@@ -188,6 +250,16 @@ export function inputHasText(screen: string, runtime: PromptRuntime): boolean | 
 /** 屏幕最下面那个输入框里的文字（去掉提示符，折行拼起来）。看不到输入框返回 undefined。 */
 function readInputBody(text: string, runtime: PromptRuntime): string | undefined {
   const lines = text.split("\n").map((line) => line.replace(/\s+$/, ""));
+  if (runtime === "agy") {
+    const box = agyInputBox(lines);
+    if (box === undefined) {
+      return undefined;
+    }
+    return lines
+      .slice(box.prompt, box.lowerRule)
+      .map((part, index) => (index === 0 ? part.slice(1) : part).trim())
+      .join("");
+  }
   const start = Math.max(0, lines.length - PROMPT_TAIL_LINES);
   const marker = runtime === "codex" ? /^›(\s|$)/ : CLAUDE_PROMPT;
   for (let index = lines.length - 1; index >= start; index -= 1) {

@@ -23,3 +23,6 @@
 packages/adapters/fixtures/aider/*.stdout.txt -text
 packages/adapters/fixtures/aider/*.stderr.txt -text
 packages/adapters/fixtures/aider/*.chat-history.md -text
+
+# agy 终端原始输出的逐字节录制（2026-12-15）：渲染要靠里面的 \r，不做行尾转换。
+apps/desktop/tests/fixtures/agy-screen/*.raw -text

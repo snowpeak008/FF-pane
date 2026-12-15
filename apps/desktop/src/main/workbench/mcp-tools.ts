@@ -239,7 +239,8 @@ const REMIND_DELIVERY_TEXT: Readonly<Record<RemindDelivery, string>> = {
     "提醒打进了对方输入框，但没有提交（补按一次回车也没开始干活）。消息还在它的收件箱里；可以稍后再发，或请用户在那个窗口按回车。",
   "queued-busy": "对方正忙，提醒排队，空闲后自动送达。",
   "queued-next": "对方空闲，前面还有提醒在送，这条接着自动送达。",
-  "queued-manual": "对方状态未知，提醒等用户在该窗口点立即发送。",
+  "queued-manual":
+    "对方状态未知，提醒排着：平台认出它停在输入框上会自动送达，认不出就要用户在那个窗口点「立即发送」。一会儿用 ffpane_list_windows 看它还有没有排着的提醒；还排着就直接告诉用户去点，别干等。",
   "queued-blocked": "对方在等用户批准，批准后才送达提醒。",
   "queued-draft": "用户在对方的输入框里打过字，提醒等用户发完（或确认框是空的）再自动送达。",
   "not-running": "对方终端没有运行，只写进了收件箱。",
@@ -574,7 +575,7 @@ export async function executeWorkbenchTool(
     case "ffpane_memory_add":
       return addMemory(caller, args, deps);
     case "ffpane_set_model_effort":
-      return setModelEffort(callerId, args, deps);
+      return setModelEffort(caller, args, tree, deps);
     case "ffpane_set_permission":
       return setPermission(caller, args, tree, deps);
     case "ffpane_broadcast":
@@ -588,7 +589,7 @@ export async function executeWorkbenchTool(
     case "ffpane_request_decision":
       return requestDecision(caller, args, deps);
     case "ffpane_restart_window":
-      return restartWindow(callerId, args, deps);
+      return restartWindow(caller, args, tree, deps);
     case "ffpane_tasks":
       return executeTasksTool(caller, args, deps);
     case "ffpane_submit_review":
@@ -2376,14 +2377,75 @@ async function addMemory(
   });
 }
 
-async function setModelEffort(
-  callerId: string,
+/**
+ * 重启、换模型时顺带的那句话（2026-12-15 现场：agy 额度用完换模型，管理者换完再 send_message，
+ * 三条都卡在「等用户点立即发送」）。重启之前先查好能不能发，免得重启完才发现发不出去。
+ */
+function readFollowUp(
+  caller: ToolWindowView,
+  targetId: string,
   args: Readonly<Record<string, unknown>>,
+  tree: Readonly<Record<string, WorkbenchAuthNode>>,
+):
+  | { readonly ok: true; readonly text?: string }
+  | { readonly ok: false; readonly error: ToolTextResult } {
+  const raw = args["message"];
+  if (raw === undefined) {
+    return { ok: true };
+  }
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { ok: false, error: fail("message 要是一段不为空的文字。") };
+  }
+  if (Buffer.byteLength(raw, "utf8") > MESSAGE_MAX_BYTES) {
+    return { ok: false, error: tooLong() };
+  }
+  const decision = authorize({
+    actor: { kind: "window", windowId: caller.id },
+    action: "send-message",
+    targetWindowId: targetId,
+    tree,
+  });
+  if (!decision.ok) {
+    return { ok: false, error: fail("只能给自己的后代发消息。") };
+  }
+  return { ok: true, text: raw };
+}
+
+/** 重启完把顺带的那句话按 ffpane_send_message 发出去，结果并进返回值。 */
+async function sendFollowUp(
+  caller: ToolWindowView,
+  targetId: string,
+  text: string,
+  tree: Readonly<Record<string, WorkbenchAuthNode>>,
+  deps: WorkbenchToolDeps,
+): Promise<Record<string, unknown>> {
+  const sent = await sendMessage(caller, { windowId: targetId, text }, tree, deps);
+  if (sent.isError === true) {
+    return {
+      messageError: `重启好了，但消息没发出去：${sent.text}。请再用 ffpane_send_message 发。`,
+    };
+  }
+  try {
+    return { messageSent: JSON.parse(sent.text) as unknown };
+  } catch {
+    return { messageSent: sent.text };
+  }
+}
+
+async function setModelEffort(
+  caller: ToolWindowView,
+  args: Readonly<Record<string, unknown>>,
+  tree: Readonly<Record<string, WorkbenchAuthNode>>,
   deps: WorkbenchToolDeps,
 ): Promise<ToolTextResult> {
+  const callerId = caller.id;
   const windowId = args["windowId"];
   if (typeof windowId !== "string" || windowId.trim() === "") {
     return fail("ffpane_set_model_effort 需要目标窗口 id。");
+  }
+  const followUp = readFollowUp(caller, windowId.trim(), args, tree);
+  if (!followUp.ok) {
+    return followUp.error;
   }
   const result = await deps.setModelEffort({
     callerId,
@@ -2394,6 +2456,19 @@ async function setModelEffort(
   if (!result.ok) {
     return fail(result.error);
   }
+  // 只在当场生效（重启或在窗口里切换完）时发：排队、仅记录、等确认时窗口还没重启，
+  // 这时发的话会先于重启送到，重启后新对话里就没有了。
+  const followUpResult =
+    followUp.text === undefined
+      ? {}
+      : result.status === "applied"
+        ? await sendFollowUp(caller, windowId.trim(), followUp.text, tree, deps)
+        : {
+            messageNotSent:
+              result.status === "queued"
+                ? "还没生效，消息没发。收到「[模型]」提醒后再用 ffpane_send_message 发。"
+                : "没有当场生效，消息没发。可以用 ffpane_restart_window 带上 message 重启它，或等用户处理后再发。",
+          };
   return ok({
     ok: true,
     windowId: windowId.trim(),
@@ -2410,20 +2485,27 @@ async function setModelEffort(
     ...(result.status === "queued"
       ? { next: "生效后平台会给你发一条「[模型]」提醒，不用反复调用。" }
       : {}),
+    ...followUpResult,
   });
 }
 
 async function restartWindow(
-  callerId: string,
+  caller: ToolWindowView,
   args: Readonly<Record<string, unknown>>,
+  tree: Readonly<Record<string, WorkbenchAuthNode>>,
   deps: WorkbenchToolDeps,
 ): Promise<ToolTextResult> {
+  const callerId = caller.id;
   const windowId = args["windowId"];
   if (typeof windowId !== "string" || windowId.trim() === "") {
     return fail("ffpane_restart_window 需要 windowId。");
   }
   if (args["fresh"] !== undefined && typeof args["fresh"] !== "boolean") {
     return fail("fresh 只能是 true 或 false。");
+  }
+  const followUp = readFollowUp(caller, windowId.trim(), args, tree);
+  if (!followUp.ok) {
+    return followUp.error;
   }
   if (deps.restartWindow === undefined) {
     return fail("这个版本不支持重启窗口。");
@@ -2436,6 +2518,10 @@ async function restartWindow(
   if (!result.ok) {
     return fail(result.error);
   }
+  const followUpResult =
+    followUp.text === undefined
+      ? {}
+      : await sendFollowUp(caller, windowId.trim(), followUp.text, tree, deps);
   return ok({
     ok: true,
     windowId: windowId.trim(),
@@ -2443,7 +2529,12 @@ async function restartWindow(
     model: result.model ?? "不知道",
     reasoningEffort: result.reasoningEffort ?? "不知道",
     ...(result.source !== undefined ? { source: MODEL_SOURCE_TEXT[result.source] } : {}),
-    next: "窗口重启后状态未知，平台看到输入提示符就会判为空闲；给它发消息照常用 ffpane_send_message。",
+    ...(followUp.text === undefined
+      ? {
+          next: "窗口重启后状态未知，平台看到输入提示符就会判为空闲；给它发消息照常用 ffpane_send_message，或下次重启时直接带上 message。",
+        }
+      : {}),
+    ...followUpResult,
   });
 }
 

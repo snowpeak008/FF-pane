@@ -185,6 +185,7 @@ import { addCallerProjectMemory, searchCallerProjectMemory } from "./project-mem
 import {
   createPromptWatch,
   inputHasText,
+  PROMPT_WATCH_QUIET_MS,
   type PromptRuntime,
   inputStillHolds as readInputStillHolds,
 } from "./prompt-ready";
@@ -1408,13 +1409,17 @@ export async function createWorkbenchCliLayer(
     codexTails.set(windowId, tail);
   };
 
-  /** 终端对应哪种 CLI 屏幕。Grok 的屏幕没核对过，不看。 */
+  /** 终端对应哪种 CLI 屏幕。Grok、Cursor 的屏幕没核对过，不看。 */
   const promptRuntimeOf = (
     metadata: Readonly<Record<string, unknown>> | undefined,
   ): PromptRuntime | undefined => {
     const kind = metadata?.["kind"];
     if (kind === "claude" || kind === "deepseek") {
       return "claude-code";
+    }
+    if (kind === "gemini") {
+      // agy 启动、续接都不发钩子，重启过的窗口只能看屏幕判空闲（2026-12-15 现场）。
+      return "agy";
     }
     return kind === "codex" ? "codex" : undefined;
   };
@@ -2352,6 +2357,17 @@ export async function createWorkbenchCliLayer(
         : undefined;
     while (terminalId !== undefined && runtime !== undefined && Date.now() < deadline) {
       const seen = await promptWatch.observe(terminalId, runtime);
+      const lastOutputAt = options.manager.get(terminalId)?.lastOutputAt ?? Date.now();
+      if (seen?.ready === true && Date.now() - lastOutputAt >= PROMPT_WATCH_QUIET_MS) {
+        // 重启后停在空输入框上：当场判空闲，不等监视器下一拍。
+        // 紧接着发的消息（restart_window、set_model_effort 带的 message）就能直接打进去，
+        // 不会先回一句「等用户点立即发送」。
+        idleQueue.notePromptReady(terminalId);
+        // agy 屏幕上不读模型：停在输入框上就不再等，用启动参数。
+        if (runtime === "agy") {
+          break;
+        }
+      }
       if (seen?.ready === true && seen.model !== undefined) {
         return {
           model: seen.model,
