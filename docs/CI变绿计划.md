@@ -48,5 +48,16 @@ npx vitest run ... ; npx playwright test ...
 
 ## 进度
 
-- 第一轮（c518c3c）：Windows 单测全过；Linux 单测剩 3 条（已改）。
-- 之后的轮次记在这里。
+| 轮 | 提交 | Windows 单测 | Linux 单测 | Windows e2e | Linux e2e |
+|---|---|---|---|---|---|
+| 改之前 | 9ee19de | 13 条失败 | 32 条失败 | 10 条失败 | 54 条失败 |
+| 1 | c518c3c | 通过 | 3 条失败 | 2 条失败 | 55 条失败（Linux 部分还没改） |
+| 2 | 9d5efda | 通过 | 通过 | 1 条失败（T10.5） | 21 条失败 |
+| 3 | 9f9fae0 | 通过 | 通过 | 通过 | 15 条失败（都是密钥 / 远程） |
+| 4 | 4203176 | 通过 | 通过 | 通过 | 15 条失败；带回应用日志 |
+| 5 | 1e84de1 | 1 条超时（两千向量那条，偶发） | 通过 | 通过 | 没跑起来：机器自带的微软源 403，apt-get update 失败 |
+| 6 | （下一轮） | | | | |
+
+第 4 轮带回来的日志：e2e 里每个实例都是 `backend=basic_text`。**Playwright 启动 Electron 时强加 `--password-store=basic`**（`playwright-core/lib/server/electron/loader.js`），平台于是当成明文、拒绝存密钥，远程也起不来。主进程在 ready 前认测试变量 `FF_PANE_E2E_PASSWORD_STORE`（只在 `FF_PANE_E2E=1` 的 Linux 上）把开关改回去，CI 设成 `gnome-libsecret`。
+
+另外加的：Linux 上启动时日志记一行 `[secrets] safeStorage available=… backend=…`（用户的 Linux 机器上钥匙串没起来时也看得出来）；CI 上 e2e 把应用日志留进测试输出目录，失败时随报告上传。

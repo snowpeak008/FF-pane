@@ -1083,6 +1083,7 @@ describe("20 条中文检索抽测", () => {
   });
 });
 
+// 两千条量级，GitHub 的 Windows 机器上偶尔超过默认 5 秒（2026-12-15），给足时间；比的是结果对不对，不是快慢。
 describe("大规模行为（容量目标 §8.3.2）", () => {
   it("两千块语料的检索与上下文扩展仍然正确", () => {
     const db = openDb();
@@ -1109,7 +1110,7 @@ describe("大规模行为（容量目标 §8.3.2）", () => {
     expect(result.hits[0]?.before[0]?.seq).toBe(1233);
     expect(result.hits[0]?.after[0]?.seq).toBe(1235);
     expect(getKnowledgeStats(db).chunks).toBe(2000);
-  });
+  }, 30_000);
 
   it("退路后端在两千向量上给出与暴力计算一致的最近邻", () => {
     const db = openDb();
@@ -1159,5 +1160,5 @@ describe("大规模行为（容量目标 §8.3.2）", () => {
     expect(created.index.search({ vector: query, limit: 5 }).map((n) => n.chunkRowid)).toEqual(
       bruteForce,
     );
-  });
+  }, 30_000);
 });

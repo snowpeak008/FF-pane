@@ -43,7 +43,7 @@ jobs:
       - name: Install sandbox tools (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          sudo apt-get update || true  # 自带的第三方源偶尔 403，别挡住；要装的都在 Ubuntu 自己的源里
           sudo apt-get install -y bubblewrap socat ripgrep zsh
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
