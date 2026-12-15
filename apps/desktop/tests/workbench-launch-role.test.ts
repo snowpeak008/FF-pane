@@ -14,6 +14,7 @@ import { releaseWindowHooks } from "../src/main/workbench/hook-launch";
 import { launchCliWindow } from "../src/main/workbench/launch-cli";
 import { WorkbenchMcpTempRegistry } from "../src/main/workbench/mcp-temp";
 import type { LaunchCliRoute } from "../src/main/workbench/resolve-config";
+import { writePosixCliShim } from "./fake-cli";
 
 const fakeBin = mkdtempSync(join(tmpdir(), "ffpane-launch-role-"));
 let restorePath: () => void = () => undefined;
@@ -38,6 +39,7 @@ function writeShim(name: string): void {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(fakeBin, name);
 }
 
 beforeAll(() => {

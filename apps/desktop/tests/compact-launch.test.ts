@@ -27,6 +27,7 @@ import { grokProjectConfigPath } from "../src/main/workbench/grok-mcp-config";
 import { launchCliWindow } from "../src/main/workbench/launch-cli";
 import { WorkbenchMcpTempRegistry } from "../src/main/workbench/mcp-temp";
 import type { LaunchCliRoute } from "../src/main/workbench/resolve-config";
+import { writePosixCliShim } from "./fake-cli";
 
 const COMPACT_ENV_KEYS = [
   CLAUDE_AUTO_COMPACT_WINDOW_ENV,
@@ -60,6 +61,7 @@ function writeShim(name: string): void {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(fakeBin, name);
 }
 
 beforeAll(() => {

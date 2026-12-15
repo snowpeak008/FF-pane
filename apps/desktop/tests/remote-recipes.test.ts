@@ -93,14 +93,16 @@ function recipe(over: Partial<Recipe> = {}): Recipe {
   };
 }
 
+/** 本机认得的完整路径（Mac、Linux 上 C:\\ 开头的不算完整路径）。 */
+const FULL_PROGRAM =
+  process.platform === "win32" ? "C:\\Unity\\Editor\\Unity.exe" : "/opt/Unity/Editor/Unity";
+
 describe("做法的规则", () => {
   it("模板填好路径才算数；参数名、格式、锁名、最长时间都核对", () => {
     for (const template of RECIPE_TEMPLATES) {
       const { template: _name, ...rest } = template;
       expect(recipeError({ ...rest, id: "r-tpl-1" })).toContain("完整路径");
-      expect(
-        recipeError({ ...rest, id: "r-tpl-1", program: "C:\\Unity\\Editor\\Unity.exe" }),
-      ).toBeUndefined();
+      expect(recipeError({ ...rest, id: "r-tpl-1", program: FULL_PROGRAM })).toBeUndefined();
     }
     const ok = recipe();
     expect(recipeError(ok)).toBeUndefined();

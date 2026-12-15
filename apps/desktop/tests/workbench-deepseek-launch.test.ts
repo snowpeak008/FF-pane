@@ -19,6 +19,7 @@ import { createWorkbenchAuthRegistry } from "../src/main/workbench/auth-registry
 import { launchCliWindow, WorkbenchCliLaunchError } from "../src/main/workbench/launch-cli";
 import { WorkbenchMcpTempRegistry } from "../src/main/workbench/mcp-temp";
 import type { LaunchCliRoute } from "../src/main/workbench/resolve-config";
+import { writePosixCliShim } from "./fake-cli";
 
 const fakeBin = mkdtempSync(join(tmpdir(), "ffpane-deepseek-launch-"));
 const projectRoot = mkdtempSync(join(tmpdir(), "ffpane-deepseek-proj-"));
@@ -43,6 +44,7 @@ beforeAll(() => {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(fakeBin, "claude");
   const key = Object.keys(process.env).find((item) => item.toUpperCase() === "PATH") ?? "PATH";
   const previous = process.env[key];
   process.env[key] = previous === undefined ? fakeBin : `${fakeBin}${delimiter}${previous}`;

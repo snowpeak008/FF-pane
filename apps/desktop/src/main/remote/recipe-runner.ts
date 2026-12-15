@@ -66,6 +66,8 @@ interface Run {
   readonly shapes: ReadonlyMap<string, DirShape>;
   readonly projectRoot: string;
   readonly endMarker?: string;
+  /** 「要 B 的主人看过」正在记；结果定下来前等它记完，免得 A 拿到「碰了」时做法还能再跑。 */
+  reviewSaved?: Promise<void>;
 }
 
 export interface RecipeRunnerDeps {
@@ -289,17 +291,24 @@ export class RecipeRunner {
       return false;
     }
     run.view = { ...run.view, changed: changed.slice(0, 50) };
+    // 先开始记、再停：进程退出后结果要等记完才定下来（settle 里等）
+    const saved = Promise.resolve(
+      this.deps.onProtectedTouched?.({
+        projectId: run.view.projectId,
+        recipeId: recipe.id,
+        runId: run.view.runId,
+        changed: changed.slice(0, 50),
+      }),
+    ).catch((error: unknown) => {
+      this.deps.log?.(`记「要看过」失败：${String(error)}`);
+    });
+    run.reviewSaved = saved;
     this.kill(
       run,
       "touched-protected",
       `碰了保护的目录（${changed.length} 个文件变了），已经停了；这个做法要 B 的主人看过才能再用`,
     );
-    await this.deps.onProtectedTouched?.({
-      projectId: run.view.projectId,
-      recipeId: recipe.id,
-      runId: run.view.runId,
-      changed: changed.slice(0, 50),
-    });
+    await saved;
     return true;
   }
 
@@ -377,6 +386,7 @@ export class RecipeRunner {
         });
       }
     }
+    await run.reviewSaved;
     run.settled = true;
     run.finish();
     this.deps.onChanged?.();

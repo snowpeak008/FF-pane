@@ -4,6 +4,7 @@
  * A 里开一个假 Claude 窗口（可改+跑命令），它调 ffpane_remote_view / ffpane_remote：列工作区、在 B 的会话里跑命令、写文件、读回来、越出项目被拒。
  */
 
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +21,25 @@ import {
 test.afterEach(removeE2eTempDirs);
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), "fake-workbench-cli.js");
+
+/**
+ * B 上装没装 Claude 的 Windows 沙盒（GitHub 的机器上没装）。可改+跑命令的窗口在 B 上的命令要进沙盒，
+ * 没装时应当拒绝、说清楚沙盒用不了，不能悄悄放到沙盒外面跑。
+ */
+function sandboxReady(): boolean {
+  if (process.platform !== "win32") {
+    return false;
+  }
+  const exe = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../node_modules/@anthropic-ai/sandbox-runtime/vendor/srt-win/x64/srt-win.exe",
+  );
+  if (!existsSync(exe)) {
+    return false;
+  }
+  const status = spawnSync(exe, ["user", "status"], { encoding: "utf8", timeout: 20_000 });
+  return /"setup_version":3/.test(status.stdout ?? "") && /"exists":true/.test(status.stdout ?? "");
+}
 
 function seedFakeClaude(dir: string): void {
   const bin = join(dir, "node_modules", "claude", "bin");
@@ -197,7 +217,11 @@ test("A 的 AI 窗口用 ffpane_remote 在 B 上跑命令、写文件、读回�
       .toContain("FFPANE_REMOTE_DONE=1");
     const replay = await readReplayForWindow(a, windowId);
     expect(replay).toContain("FFPANE_REMOTE_WS=ok");
-    expect(replay).toContain("FFPANE_REMOTE_SHELL=ok");
+    if (sandboxReady()) {
+      expect(replay).toContain("FFPANE_REMOTE_SHELL=ok");
+    } else {
+      expect(replay).toMatch(/FFPANE_REMOTE_SHELL=bad:[^\n]*沙盒/);
+    }
     expect(replay).toContain("FFPANE_REMOTE_WRITE=ok");
     expect(replay).toContain("FFPANE_REMOTE_READ=ok");
     expect(replay).toContain("FFPANE_REMOTE_ESCAPE=denied");

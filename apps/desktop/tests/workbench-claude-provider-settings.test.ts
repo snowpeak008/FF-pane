@@ -25,6 +25,7 @@ import {
   CLAUDE_KEY_ENV as HOOK_KEY_ENV,
   CLAUDE_KEY_HELPER_EVENT as HOOK_KEY_EVENT,
 } from "../src/mcp/workbench-hook";
+import { writePosixCliShim } from "./fake-cli";
 
 describe("buildClaudeProviderSettings", () => {
   it("清空路由和密钥键，写入来源地址，模型全设成选中的", () => {
@@ -141,6 +142,7 @@ beforeAll(() => {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(fakeBin, "claude");
   const key = Object.keys(process.env).find((item) => item.toUpperCase() === "PATH") ?? "PATH";
   const previous = process.env[key];
   process.env[key] = previous === undefined ? fakeBin : `${fakeBin}${delimiter}${previous}`;

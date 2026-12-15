@@ -9,7 +9,7 @@ import { codexMidTurnHookConfig } from "../src/main/workbench/hook-launch";
 
 describe("codexMidTurnHookConfig", () => {
   it("产出一条 PostToolUse 命令型 hook，命令以 & 开头、事件名对", () => {
-    const config = codexMidTurnHookConfig("C:\\node.exe", "C:\\hook.mjs");
+    const config = codexMidTurnHookConfig("C:\\node.exe", "C:\\hook.mjs", "win32");
     const text = config["hooks.PostToolUse"] ?? "";
     expect(text.startsWith('[{hooks=[{type="command",command="& ')).toBe(true);
     expect(text.endsWith(",timeout=10}]}]")).toBe(true);
@@ -18,10 +18,21 @@ describe("codexMidTurnHookConfig", () => {
   });
 
   it("路径带空格也还是一条命令", () => {
-    const config = codexMidTurnHookConfig("C:\\Program Files\\node.exe", "C:\\a b\\hook.mjs");
+    const config = codexMidTurnHookConfig(
+      "C:\\Program Files\\node.exe",
+      "C:\\a b\\hook.mjs",
+      "win32",
+    );
     const text = config["hooks.PostToolUse"] ?? "";
     expect(text.startsWith('[{hooks=[{type="command",command="& ')).toBe(true);
     expect(text.split("CodexPostToolUse")).toHaveLength(2);
     expect(text).not.toContain("},{");
+  });
+
+  it("Mac、Linux 上用 sh 的单引号，不带 &", () => {
+    const config = codexMidTurnHookConfig("/usr/bin/node", "/tmp/a b/hook.mjs", "linux");
+    const text = config["hooks.PostToolUse"] ?? "";
+    expect(text).toContain("'/usr/bin/node' '/tmp/a b/hook.mjs' CodexPostToolUse");
+    expect(text).not.toContain("& ");
   });
 });

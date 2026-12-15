@@ -178,7 +178,8 @@ export async function listBriefFiles(
   if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
     return { ok: false, error: "briefs 目录经符号链接或 junction 指向了项目之外，已拒绝。" };
   }
-  const checked = await assertRealDirectory(projectRoot, briefsDir);
+  // briefsDir 由真实项目根拼成，按真实根算相对路径（原写法可能是 8.3 短名）。
+  const checked = await assertRealDirectory(root, briefsDir);
   if (!checked.ok) {
     return checked;
   }

@@ -198,17 +198,21 @@ describe("Cursor 项目钩子", () => {
     expect(cursorHookCommand("C:\\node.exe", 'D:\\"a.mjs', "CursorStop")).toBeUndefined();
   });
 
-  it("项目目录是 git 根；不在 git 里就是工作目录；不写 ~/.cursor", () => {
-    const has = new Set([join("D:\\repo", ".git")]);
-    expect(cursorProjectDir("D:\\repo\\sub\\dir", (path) => has.has(path))).toBe("D:\\repo");
-    expect(cursorProjectDir("E:\\plain", () => false)).toBe("E:\\plain");
-    expect(() =>
-      assertNotUserCursorPath(join("C:\\Users\\u", ".cursor", "hooks.json"), "C:\\Users\\u"),
-    ).toThrow();
-    expect(() =>
-      assertNotUserCursorPath(join("D:\\repo", ".cursor", "hooks.json"), "C:\\Users\\u"),
-    ).not.toThrow();
-  });
+  // 路径按 Windows 写；Mac、Linux 上 path 不认 D:\\。
+  it.runIf(process.platform === "win32")(
+    "项目目录是 git 根；不在 git 里就是工作目录；不写 ~/.cursor",
+    () => {
+      const has = new Set([join("D:\\repo", ".git")]);
+      expect(cursorProjectDir("D:\\repo\\sub\\dir", (path) => has.has(path))).toBe("D:\\repo");
+      expect(cursorProjectDir("E:\\plain", () => false)).toBe("E:\\plain");
+      expect(() =>
+        assertNotUserCursorPath(join("C:\\Users\\u", ".cursor", "hooks.json"), "C:\\Users\\u"),
+      ).toThrow();
+      expect(() =>
+        assertNotUserCursorPath(join("D:\\repo", ".cursor", "hooks.json"), "C:\\Users\\u"),
+      ).not.toThrow();
+    },
+  );
 });
 
 describe("Cursor 项目权限（放行工作台 MCP）", () => {

@@ -62,7 +62,8 @@ test("B 开了「远控电脑」，A 打开远程桌面看得到画面；最小�
 
     // ---- 键鼠：A 在画面上点一下、按 A 键，B 记下来（e2e 不注入真鼠标） ----
     const canvas = view.getByTestId("desktop-canvas");
-    await canvas.click({ position: { x: 20, y: 20 } });
+    // 点画布正中：画面按比例缩放，窗口比例和画面不同时四边留黑边（GitHub 的机器屏幕小，左上角正好是黑边，点了不算）
+    await canvas.click();
     await view.keyboard.press("a");
     const inputLog = async (): Promise<string[]> => {
       const result = await b.evaluate(

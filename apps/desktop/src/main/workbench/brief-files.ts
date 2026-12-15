@@ -85,10 +85,14 @@ function withSuffix(fileName: string, n: number): string {
   return `${stem}-${n}${ext}`;
 }
 
+/**
+ * 两边都换成真实路径再比：项目根可能是 8.3 短名（RUNNER~1）、subst 盘符、大小写不同的写法，
+ * realpath 出来的目标是长名，拿原写法比会把项目里的目录误判成「在项目外」。
+ */
 async function assertRealInside(root: string, target: string): Promise<boolean> {
   try {
-    const real = await realpath(target);
-    return isInsideRoot(root, real);
+    const [realRoot, real] = await Promise.all([realpath(root), realpath(target)]);
+    return isInsideRoot(realRoot, real);
   } catch {
     return false;
   }
@@ -296,7 +300,8 @@ export async function resolveBriefPath(
   }
   const realDir = await realpath(dir);
   let cursor = realDir;
-  const rest = relative(realDir, absolute);
+  // absolute 是原写法拼出来的，和原写法的 dir 比；realDir 可能是长名。
+  const rest = relative(dir, absolute);
   if (rest.startsWith("..") || rest.includes(`..${sep}`)) {
     return { ok: false, error: "briefPath 必须位于该项目的 .ffpane/briefs/ 内。" };
   }

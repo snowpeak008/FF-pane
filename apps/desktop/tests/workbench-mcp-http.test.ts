@@ -35,6 +35,7 @@ import type { LaunchCliRoute } from "../src/main/workbench/resolve-config";
 import type { McpToolResult } from "../src/mcp/protocol";
 import { workbenchToolCallTimeoutMs } from "../src/mcp/workbench-server";
 import { WORKBENCH_MCP_TOOLS, workbenchToolsFor } from "../src/mcp/workbench-tools";
+import { writePosixCliShim } from "./fake-cli";
 
 describe("screenMcpHttpRequest", () => {
   const resolve = (token: string): string | null => (token === "good" ? "win-1" : null);
@@ -509,6 +510,7 @@ describe("开窗时的接法", () => {
       ].join("\r\n"),
       "utf8",
     );
+    writePosixCliShim(fakeBin, name);
   };
 
   beforeAll(() => {

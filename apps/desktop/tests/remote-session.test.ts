@@ -4,7 +4,15 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -34,7 +42,8 @@ afterEach(async () => {
 });
 
 function tempDir(prefix = "ffpane-session-"): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  // 换成长名：GitHub 的 Windows 机器上临时目录是 8.3 短名（RUNNER~1），PowerShell 报的当前目录是长名。
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   dirs.push(dir);
   return dir;
 }

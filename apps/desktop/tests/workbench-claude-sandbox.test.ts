@@ -51,6 +51,7 @@ describe("claude-sandbox 纯函数", () => {
     const settings = claudeSandboxSettings({
       outsideDirs: ["D:\\share"],
       extraDomains: ["unity3d.com"],
+      platform: "win32",
     });
     expect(settings).toMatchObject({
       enabled: true,
@@ -76,14 +77,20 @@ describe("claude-sandbox 纯函数", () => {
   });
 
   it("开窗前检查：版本旧、没装都拦，说清怎么办；版本认不出不拦", () => {
-    const old = judgeClaudeSandbox({ version: "2.1.302", installed: true });
+    const old = judgeClaudeSandbox({ version: "2.1.302", installed: true, platform: "win32" });
     expect(old.ok).toBe(false);
     expect(!old.ok && old.reason).toBe("version");
     expect(!old.ok && old.message).toContain("npm i -g @anthropic-ai/claude-code@latest");
-    const missing = judgeClaudeSandbox({ version: "2.1.329", installed: false });
+    const missing = judgeClaudeSandbox({
+      version: "2.1.329",
+      installed: false,
+      platform: "win32",
+    });
     expect(!missing.ok && missing.reason).toBe("not-installed");
     expect(!missing.ok && missing.message).toContain("claude sandbox install");
-    expect(judgeClaudeSandbox({ version: undefined, installed: true }).ok).toBe(true);
+    expect(judgeClaudeSandbox({ version: undefined, installed: true, platform: "win32" }).ok).toBe(
+      true,
+    );
   });
 
   it("认出终端里「沙盒起不来」那句（带颜色码也认）", () => {

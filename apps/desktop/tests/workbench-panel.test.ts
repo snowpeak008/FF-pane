@@ -57,7 +57,8 @@ function member(partial: Partial<BoardMember> & Pick<BoardMember, "id" | "title"
 }
 
 describe("lexicalFfPanePath", () => {
-  const root = "D:/proj";
+  // 按本机的写法给一个绝对路径（Mac、Linux 上 D:/ 开头的不算绝对路径）
+  const root = process.platform === "win32" ? "D:/proj" : "/proj";
 
   it("拒绝穿越、绝对路径和空路径", () => {
     expect(lexicalFfPanePath(root, "../secret").ok).toBe(false);
@@ -72,7 +73,7 @@ describe("lexicalFfPanePath", () => {
     const resolved = lexicalFfPanePath(root, "briefs/task.md");
     expect(resolved.ok).toBe(true);
     if (resolved.ok) {
-      expect(resolved.absolute.replace(/\\/g, "/")).toBe("D:/proj/.ffpane/briefs/task.md");
+      expect(resolved.absolute.replace(/\\/g, "/")).toBe(`${root}/.ffpane/briefs/task.md`);
     }
   });
 });

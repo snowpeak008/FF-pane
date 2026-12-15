@@ -617,6 +617,10 @@ describe("aider fixture 的真机事实（红线证据）", () => {
 // git diff 自补
 // ---------------------------------------------------------------------------
 
+/** 本机认得的绝对路径（Mac、Linux 上 C:/ 开头的不算绝对路径）。 */
+const LOCAL_REPO = process.platform === "win32" ? "C:/repo" : "/repo";
+const LOCAL_OTHER = process.platform === "win32" ? "D:/other/a.ts" : "/other/a.ts";
+
 describe("aider git diff 自补", () => {
   const ok = (stdout: string): AiderGitResult => ({
     exitCode: 0,
@@ -648,7 +652,7 @@ describe("aider git diff 自补", () => {
 
   it("turn 前的 ls-files 基线用来判 add / update", async () => {
     const collector = createAiderDiffCollector({
-      cwd: "C:/repo",
+      cwd: LOCAL_REPO,
       execute: async (args) => {
         if (args[0] === "ls-files") return ok("readme.txt\nsrc/a.ts\n");
         if (args[0] === "rev-parse") return ok("abc\n");
@@ -657,7 +661,7 @@ describe("aider git diff 自补", () => {
     });
     await collector.prime();
     expect(collector.wasTrackedBeforeTurn("readme.txt")).toBe(true);
-    expect(collector.wasTrackedBeforeTurn("C:/repo/src/a.ts")).toBe(true);
+    expect(collector.wasTrackedBeforeTurn(`${LOCAL_REPO}/src/a.ts`)).toBe(true);
     expect(collector.wasTrackedBeforeTurn("brand-new.ts")).toBe(false);
   });
 
@@ -735,9 +739,9 @@ describe("aider git diff 自补", () => {
   });
 
   it("pathspec 归一：绝对路径转相对、反斜杠转正斜杠、仓库外原样", () => {
-    expect(toAiderPathspec("C:/repo", "C:/repo/src/a.ts")).toBe("src/a.ts");
-    expect(toAiderPathspec("C:/repo", "src\\a.ts")).toBe("src/a.ts");
-    expect(toAiderPathspec("C:/repo", "D:/other/a.ts")).toBe("D:/other/a.ts");
+    expect(toAiderPathspec(LOCAL_REPO, `${LOCAL_REPO}/src/a.ts`)).toBe("src/a.ts");
+    expect(toAiderPathspec(LOCAL_REPO, "src\\a.ts")).toBe("src/a.ts");
+    expect(toAiderPathspec(LOCAL_REPO, LOCAL_OTHER)).toBe(LOCAL_OTHER);
   });
 });
 

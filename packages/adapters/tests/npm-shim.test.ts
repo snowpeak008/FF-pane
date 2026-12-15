@@ -27,7 +27,8 @@ function tempDir(): string {
   return dir;
 }
 
-describe("parseNpmCmdShim", () => {
+// npm 的 .cmd 垫片只有 Windows 上有，路径也按 Windows 拼。
+describe.runIf(process.platform === "win32")("parseNpmCmdShim", () => {
   it("解析 claude 形态：dp0 相对 .exe", () => {
     const dir = tempDir();
     const bin = join(dir, "node_modules", "@anthropic-ai", "claude-code", "bin");

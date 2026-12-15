@@ -723,6 +723,9 @@ test("T10.5：只读 Claude 权限参数 + 令牌 env 存在 + 改 yolo 重启",
       "yolo",
     );
 
+    // 界面上还当它在跑时，改权限会由平台重启一次，按钮在这期间是灰的（点了没反应）：等它能点再点。
+    // （GitHub 的机器慢，每次都卡在这；本机快，碰不上。）
+    await expect(page.getByTestId("cli-restart-fresh")).toBeEnabled({ timeout: 20_000 });
     await page.getByTestId("cli-restart-fresh").click({ force: true });
     await page.getByRole("dialog").getByRole("button", { name: "Start" }).click();
     await expect

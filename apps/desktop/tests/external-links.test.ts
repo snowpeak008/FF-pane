@@ -46,9 +46,11 @@ function fakeDeps(files: readonly string[], registry: readonly string[] = []): L
   };
 }
 
+// Antigravity 桌面版的检测（Antigravity.exe、注册表卸载项）只在 Windows 上用，路径也按 Windows 写。
+const onWindows = process.platform === "win32";
 const EXE = "F:\\apps\\Antigravity\\Antigravity.exe";
 
-describe("resolveExePath", () => {
+describe.runIf(onWindows)("resolveExePath", () => {
   it("填目录：拼上主程序名", () => {
     expect(resolveExePath(DEF, "F:\\apps\\Antigravity", fakeDeps([EXE]))).toBe(
       "F:\\apps\\Antigravity\\Antigravity.exe",
@@ -72,7 +74,7 @@ describe("resolveExePath", () => {
   });
 });
 
-describe("detectLink", () => {
+describe.runIf(onWindows)("detectLink", () => {
   it("用户配的路径优先，来源是 configured", async () => {
     const found = await detectLink(DEF, "F:\\apps\\Antigravity", fakeDeps([EXE], ["Z:\\other"]));
     expect(found).toEqual({
@@ -162,7 +164,7 @@ describe("登记表", () => {
   });
 });
 
-describe("parseUninstallDirs", () => {
+describe.runIf(onWindows)("parseUninstallDirs", () => {
   const OUTPUT = [
     "",
     "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\abc-123",

@@ -2,7 +2,7 @@
  * 只监听 `<项目>/.ffpane/canvas/` 新出现的图片，自动写入 board.json。
  */
 
-import { type FSWatcher, watch } from "node:fs";
+import { type FSWatcher, realpathSync, watch } from "node:fs";
 import { join, resolve } from "node:path";
 import { CANVAS_SUBDIR, ingestCanvasDirectoryFile } from "./canvas-files";
 
@@ -50,7 +50,8 @@ export function ensureCanvasWatcher(projectRoot: string, onAdded?: () => void): 
   }
   const dir = join(resolve(projectRoot), ".ffpane", CANVAS_SUBDIR);
   try {
-    const watcher = watch(dir, { persistent: false }, (_event, fileName) => {
+    // 监听真实路径：Windows 上按 8.3 短名（RUNNER~1）监听时，事件给的文件名会错位成「ffpane\canvas\x.png」，新图收不进来。
+    const watcher = watch(realpathSync.native(dir), { persistent: false }, (_event, fileName) => {
       if (typeof fileName !== "string" || fileName.trim() === "") {
         return;
       }

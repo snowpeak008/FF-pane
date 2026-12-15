@@ -15,6 +15,7 @@ import { launchCliWindow } from "../src/main/workbench/launch-cli";
 import { WorkbenchMcpTempRegistry } from "../src/main/workbench/mcp-temp";
 import type { LaunchCliRoute } from "../src/main/workbench/resolve-config";
 import { isConfigToolCallerDenied } from "../src/mcp/config-tool";
+import { writePosixCliShim } from "./fake-cli";
 
 const fakeBin = mkdtempSync(join(tmpdir(), "ffpane-grok-launch-"));
 const projectRoot = mkdtempSync(join(tmpdir(), "ffpane-grok-proj-"));
@@ -39,6 +40,7 @@ beforeAll(() => {
     ].join("\r\n"),
     "utf8",
   );
+  writePosixCliShim(fakeBin, "grok");
   const key = Object.keys(process.env).find((item) => item.toUpperCase() === "PATH") ?? "PATH";
   const previous = process.env[key];
   process.env[key] = previous === undefined ? fakeBin : `${fakeBin}${delimiter}${previous}`;
