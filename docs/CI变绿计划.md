@@ -60,6 +60,8 @@ npx vitest run ... ; npx playwright test ...
 | 7 | 7e384d3 | 通过 | 通过 | 1 条偶发（远程断开，前后六轮都过） | **通过** |
 | 8 | 0a05f29 | 通过 | 通过 | 通过（1 条重跑才过：Grok 配置文件读早了，已改） | 通过 |
 
+| 9 | b68874a | 通过 | 通过（第一次跑到最后机器内存不够被杀，退出码 137；只重跑这一组就过了） | 通过 | 通过 |
+
 第 8 轮起 CI 全绿；同一提交的 Remote POSIX（Mac、Linux 真沙盒）也通过。
 
 第 4 轮带回来的日志：e2e 里每个实例都是 `backend=basic_text`。**Playwright 启动 Electron 时强加 `--password-store=basic`**（`playwright-core/lib/server/electron/loader.js`），平台于是当成明文、拒绝存密钥，远程也起不来。主进程在 ready 前认测试变量 `FF_PANE_E2E_PASSWORD_STORE`（只在 `FF_PANE_E2E=1` 的 Linux 上）把开关改回去，CI 设成 `gnome-libsecret`。
