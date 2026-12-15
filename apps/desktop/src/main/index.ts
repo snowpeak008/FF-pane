@@ -1,7 +1,16 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createConfigStore, resolveGlobalLayout } from "@ff-pane/storage";
-import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  protocol,
+  safeStorage,
+  session,
+  shell,
+} from "electron";
 import { CANVAS_IMAGE_SCHEME } from "../shared/canvas-image-url";
 import { publishEvent, registerInvokeHandlers } from "../shared-ipc/server";
 import { installAppMenu, resolveAppMenuLanguage } from "./app-menu";
@@ -229,11 +238,26 @@ function registerAppHandlers(): void {
   });
 }
 
+/** Linux 上记一行密钥存储的状态：钥匙串没起来时配置存不了密钥、远程起不来，日志里一眼看出原因。 */
+function logLinuxKeyring(): void {
+  if (process.platform !== "linux") {
+    return;
+  }
+  try {
+    console.log(
+      `[secrets] safeStorage available=${safeStorage.isEncryptionAvailable()} backend=${safeStorage.getSelectedStorageBackend()}`,
+    );
+  } catch (error) {
+    console.warn(`[secrets] safeStorage 状态读不出来：${String(error)}`);
+  }
+}
+
 async function bootstrap(): Promise<void> {
   // 八：Mac、Linux 上从程序坞打开时 PATH 不全，先从登录 shell 拿（最多等 5 秒，Windows 不用）
   await importLoginShellEnv(process.platform, (message) => console.warn(`[main] ${message}`));
   if (!isSmokeMode) {
     installMainLogFile(join(resolveGlobalRoot(), "logs"));
+    logLinuxKeyring();
     mainWatchdog = startMainWatchdog({ logDir: diagnosticsLogDir() });
     app.on("before-quit", () => mainWatchdog?.markClosing());
     const freezeAfter = /^after:(\d+)$/.exec(testFreezeMain ?? "");

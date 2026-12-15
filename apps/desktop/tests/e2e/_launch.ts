@@ -17,7 +17,15 @@
  */
 
 import { createSocket as createUdpSocket } from "node:dgram";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -249,6 +257,14 @@ export async function launchApp(options: LaunchOptions = {}): Promise<LaunchedAp
         copyFileSync(dump, join(CRASH_DUMP_DIR, `${Date.now()}-${title}.dmp`));
       }
       console.warn(`[e2e] ${dumps.length} crash dump(s) after "${test.info().title}"`);
+    }
+    // CI 上把应用自己的日志留进这条测试的输出目录（失败时随报告一起上传）：GitHub 的机器上没法进去看
+    if (process.env["CI"] !== undefined) {
+      try {
+        cpSync(join(dataRoot, "logs"), test.info().outputPath("app-logs"), { recursive: true });
+      } catch {
+        // 没有日志就算了
+      }
     }
     if (!retainDataRoot) {
       try {
