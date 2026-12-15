@@ -522,7 +522,8 @@ async function main() {
       process.stdin.on("data", (chunk) => {
         // 去掉括号粘贴的起止标记（ESC[200~ / ESC[201~），不用正则免得带控制字符。
         typed += chunk.toString("utf8").split("\u001b[200~").join("").split("\u001b[201~").join("");
-        const parts = typed.split("\r");
+        // Mac、Linux 的伪终端默认把回车（\r）转成换行（\n）交给程序（真 CLI 会切成原始模式，这个假的没切）
+        const parts = typed.split(/[\r\n]/);
         typed = parts.pop() ?? "";
         for (const part of parts) {
           if (part.trim() !== "") {

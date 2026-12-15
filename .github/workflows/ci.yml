@@ -95,14 +95,12 @@ jobs:
         run: pnpm build
 
       # XDG_CURRENT_DESKTOP=GNOME：Electron 按桌面环境选钥匙串，xvfb 下认不出桌面会退成明文（basic_text），平台拒绝存密钥。
+      # 起钥匙串、解锁、跑 e2e 都在脚本里，要在同一个 dbus 会话里。
       - name: E2E (Linux)
         if: runner.os == 'Linux'
         env:
           XDG_CURRENT_DESKTOP: GNOME
-        run: >-
-          dbus-run-session -- bash -c
-          'echo -n ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-          && xvfb-run -a pnpm --filter @ff-pane/desktop exec playwright test'
+        run: dbus-run-session -- bash apps/desktop/scripts/ci-e2e-linux.sh
 
       - name: E2E (Windows)
         if: runner.os == 'Windows'

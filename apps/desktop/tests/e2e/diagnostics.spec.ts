@@ -216,7 +216,11 @@ test("T11.12 上一份卡死：再起一份时结束它，新的一份接着正�
     expect(mainLog(dataRoot).match(/\[diagnostics\] FF-pane .* started/g)?.length).toBe(2);
   } finally {
     if (second?.pid !== undefined && isAlive(second.pid)) {
-      spawn("taskkill", ["/F", "/T", "/PID", String(second.pid)], { stdio: "ignore" });
+      if (process.platform === "win32") {
+        spawn("taskkill", ["/F", "/T", "/PID", String(second.pid)], { stdio: "ignore" });
+      } else {
+        second.kill("SIGKILL");
+      }
     }
     await launched.cleanup();
   }

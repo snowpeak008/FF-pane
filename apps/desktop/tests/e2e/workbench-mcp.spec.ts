@@ -161,7 +161,9 @@ async function managerOpensWorker(transport: "http" | "stdio"): Promise<void> {
     expect(managerReplay).toContain("汇报:done");
     expect(managerReplay).toContain("前端完成");
 
-    const child = page.getByTestId("workbench-window").filter({ hasText: "前端A" });
+    const child = page
+      .getByTestId("workbench-window")
+      .filter({ has: page.getByTestId("workbench-window-title").filter({ hasText: "前端A" }) });
     await expect(child).toBeVisible();
     await expect(child.locator("[data-opened-by]")).not.toHaveAttribute("data-opened-by", "user");
     await expect(child.locator("[data-permission]")).toHaveAttribute("data-permission", "edit");
@@ -434,7 +436,9 @@ test("重启后子窗口仍被封顶，续接管理者可以再开窗口", async
     await expect
       .poll(async () => readReplayForWindow(page, managerId ?? ""), { timeout: 90_000 })
       .toContain("FFPANE_MCP_READY=1");
-    const child = page.getByTestId("workbench-window").filter({ hasText: "前端A" });
+    const child = page
+      .getByTestId("workbench-window")
+      .filter({ has: page.getByTestId("workbench-window-title").filter({ hasText: "前端A" }) });
     await expect(child).toBeVisible({ timeout: 30_000 });
     await expect(child.locator("[data-report-status]")).toHaveAttribute(
       "data-report-status",
@@ -454,7 +458,9 @@ test("重启后子窗口仍被封顶，续接管理者可以再开窗口", async
     await gotoRoute(restarted, "/projects");
     await restarted.getByRole("button", { name: /^E2E Restart/ }).click();
     await gotoRoute(restarted, "/workbench");
-    const restoredChild = restarted.getByTestId("workbench-window").filter({ hasText: "前端A" });
+    const restoredChild = restarted.getByTestId("workbench-window").filter({
+      has: restarted.getByTestId("workbench-window-title").filter({ hasText: "前端A" }),
+    });
     await expect(restoredChild).toBeVisible();
     await expect(
       (await windowDetails(restarted, restoredChild)).getByTestId("workbench-opened-by"),
@@ -534,7 +540,9 @@ test("隐藏面板：看板、计划预览、记录筛选，侧栏不再有旧�
     await expect(card).toContainText("缺接口");
     await card.click();
     await expect(
-      page.getByTestId("workbench-window").filter({ hasText: "前端板" }),
+      page
+        .getByTestId("workbench-window")
+        .filter({ has: page.getByTestId("workbench-window-title").filter({ hasText: "前端板" }) }),
     ).toHaveAttribute("data-focused", "true");
 
     await expect
@@ -660,7 +668,9 @@ test("管理者写入记忆，子窗口能查到但不能写，记忆页可删�
     await expect
       .poll(async () => readReplayForWindowId(page, managerId ?? ""), { timeout: 90_000 })
       .toContain("FFPANE_MCP_MEMORY_PARENT=ok");
-    const child = page.getByTestId("workbench-window").filter({ hasText: "记忆子" });
+    const child = page
+      .getByTestId("workbench-window")
+      .filter({ has: page.getByTestId("workbench-window-title").filter({ hasText: "记忆子" }) });
     const childId = await child.getAttribute("data-window-id");
     const childReplay = await readReplayForWindowId(page, childId ?? "");
     expect(childReplay).toContain("FFPANE_MCP_MEMORY_SEARCH=hit");

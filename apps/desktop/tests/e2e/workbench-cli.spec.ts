@@ -732,7 +732,8 @@ test("T10.5：只读 Claude 权限参数 + 令牌 env 存在 + 改 yolo 重启",
     );
 
     await expect(page.getByTestId("cli-restart-fresh")).toBeEnabled({ timeout: 20_000 });
-    await page.getByTestId("cli-restart-fresh").click({ force: true });
+    // 直接在按钮上触发点击：force 点的是屏幕坐标，GitHub 的机器屏幕小，那个位置上盖着别的东西，点不到按钮
+    await page.getByTestId("cli-restart-fresh").dispatchEvent("click");
     await page.getByRole("dialog").getByRole("button", { name: "Start" }).click();
     await expect
       .poll(
@@ -1014,6 +1015,8 @@ test("T10.6：Codex notify 的 agent-turn-complete 之后才自动投递", async
 });
 
 test("CLI 第一次解析失败后，补上可执行文件再点仍能启动", async () => {
+  // 测的是 Windows 上 .cmd 垫片解析不了（拒绝退回 cmd.exe）那条路；Mac、Linux 上没有垫片，找不到就是没装，新开窗口时就拦了
+  test.skip(process.platform !== "win32", "只有 Windows 有 .cmd 垫片");
   test.setTimeout(120_000);
   const fakeBinDir = mkdtempSync(join(tmpdir(), "ffpane-e2e-wbcli-retry-"));
   const projectDir = mkdtempSync(join(tmpdir(), "ffpane-e2e-wbcli-retry-proj-"));
@@ -1375,6 +1378,8 @@ async function seedLocalClaudeProfile(page: LaunchedApp["page"]): Promise<void> 
 }
 
 test("T11.20：项目卡片存沙盒域名；可改+跑命令的 Claude 带项目内沙盒；全放开跳过启动确认；没装沙盒开不了", async () => {
+  // 测的是 Claude 的 Windows 沙盒（内部开关、PowerShell 工具、sandboxuser 后端）；Mac、Linux 的沙盒参数由单测管
+  test.skip(process.platform !== "win32", "Claude 的 Windows 沙盒");
   test.setTimeout(180_000);
   const fakeBinDir = mkdtempSync(join(tmpdir(), "ffpane-e2e-sandbox-"));
   const projectDir = mkdtempSync(join(tmpdir(), "ffpane-e2e-sandbox-proj-"));

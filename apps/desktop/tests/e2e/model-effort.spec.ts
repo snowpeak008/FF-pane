@@ -111,7 +111,9 @@ test("管理者改工作者强度：忙时排队，空闲后平台自己续接�
     const managerReplay = await readReplayForWindow(page, managerId);
     expect(managerReplay).toMatch(/排队中|已生效/);
 
-    const child = page.getByTestId("workbench-window").filter({ hasText: "强度工" });
+    const child = page
+      .getByTestId("workbench-window")
+      .filter({ has: page.getByTestId("workbench-window-title").filter({ hasText: "强度工" }) });
     await expect(child).toBeVisible();
     const childId = await child.getAttribute("data-window-id");
     expect(childId).toBeTruthy();
@@ -236,7 +238,9 @@ test("窗口不在当前标签页时，改强度也由平台重启生效，切�
     const { app, page } = launched;
     await createProject(app, page, projectDir, "E2E Hidden");
     const managerId = await openManagerWindow(page, "E2E Hidden");
-    const child = page.getByTestId("workbench-window").filter({ hasText: "强度工" });
+    const child = page
+      .getByTestId("workbench-window")
+      .filter({ has: page.getByTestId("workbench-window-title").filter({ hasText: "强度工" }) });
     await expect(child).toBeVisible({ timeout: 90_000 });
     const childId = (await child.getAttribute("data-window-id")) ?? "";
     expect(childId).not.toBe("");
@@ -246,7 +250,11 @@ test("窗口不在当前标签页时，改强度也由平台重启生效，切�
     await page.getByTestId("workbench-new-tab").click();
     await page.getByTestId("workbench-new-kind-shell").click();
     await page.getByTestId("workbench-new-confirm").click();
-    await expect(page.getByTestId("workbench-window").filter({ hasText: "强度工" })).toHaveCount(0);
+    await expect(
+      page
+        .getByTestId("workbench-window")
+        .filter({ has: page.getByTestId("workbench-window-title").filter({ hasText: "强度工" }) }),
+    ).toHaveCount(0);
     // 切走之后管理者才发出改强度的请求。
     expect(await readLiveReplay(page, managerId)).not.toContain("FFPANE_EFFORT_SENDING=1");
 
@@ -259,7 +267,9 @@ test("窗口不在当前标签页时，改强度也由平台重启生效，切�
 
     // 切回去：界面接上的是新终端，不是退出状态。
     await firstTab.click();
-    const back = page.getByTestId("workbench-window").filter({ hasText: "强度工" });
+    const back = page
+      .getByTestId("workbench-window")
+      .filter({ has: page.getByTestId("workbench-window-title").filter({ hasText: "强度工" }) });
     await expect(back).toBeVisible();
     await expect(back.getByTestId("terminal-cli-stopped")).toHaveCount(0);
     await expect(
