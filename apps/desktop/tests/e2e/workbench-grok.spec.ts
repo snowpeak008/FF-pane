@@ -127,7 +127,12 @@ test("配置有 Grok 这一路时能开窗口，项目配置不含令牌明文",
     await expect(page.getByTestId("workbench-window")).toHaveAttribute("data-window-kind", "grok");
 
     const configPath = join(projectDir, ".grok", "config.toml");
-    expect(existsSync(configPath)).toBe(true);
+    // 窗口先出来、配置后写：等工作台那一段写进去再看（GitHub 的机器慢，直接读偶尔还是用户原来那份）
+    await expect
+      .poll(() => (existsSync(configPath) ? readFileSync(configPath, "utf8") : ""), {
+        timeout: 15_000,
+      })
+      .toContain("[mcp_servers.ffpane-workbench]");
     const body = readFileSync(configPath, "utf8");
     expect(body).toContain("# user-kept");
     expect(body).toContain("[mcp_servers.my-tool]");
