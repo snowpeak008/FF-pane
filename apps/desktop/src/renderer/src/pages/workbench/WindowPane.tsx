@@ -4,6 +4,7 @@
 
 import type { WorkbenchPermissionLevel, WorkbenchRole, WorkbenchWindow } from "@ff-pane/shared";
 import {
+  DEFAULT_ROTATE_AT_TOKENS,
   DEFAULT_WORKBENCH_ROLE,
   DEFAULT_WORKBENCH_WINDOW_PERMISSION,
   isAiWorkbenchKind,
@@ -22,7 +23,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import type { WindowSkillsReport } from "../../../../shared-ipc/contracts";
+import type { WindowSkillsReport, WorkbenchRotateNotice } from "../../../../shared-ipc/contracts";
 import { CliKindIcon } from "../../components/icons/CliKindIcon";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
@@ -274,6 +275,14 @@ export function WindowPane({
     );
   });
 
+  const [rotateNotice, setRotateNotice] = useState<WorkbenchRotateNotice | null>(null);
+  useSubscription("workbench:conversation-rotate", (payload) => {
+    if (payload.windowId !== window.id) {
+      return;
+    }
+    setRotateNotice(payload.notice);
+  });
+
   useSubscription("workbench:role-notice", (payload) => {
     if (payload.windowId !== window.id) {
       return;
@@ -490,6 +499,16 @@ export function WindowPane({
             ) : null}
           </span>
         ) : null}
+        {isCli && rotateNotice !== null ? (
+          <AttentionBadge
+            tone="warning"
+            testId="workbench-rotate-notice"
+            hint={t(...rotateNoticeHint(rotateNotice))}
+            onClick={() => setRotateNotice(null)}
+          >
+            {t(`workbench.window.rotate.badge.${rotateNotice.kind}`)}
+          </AttentionBadge>
+        ) : null}
         {isCli && window.managerGrantPending === true ? (
           <AttentionBadge tone="warning" testId="workbench-manager-grant-pending">
             {t("workbench.role.grantPending")}
@@ -518,6 +537,17 @@ export function WindowPane({
           showCompact={
             isCli && role === "manager" && window.kind !== "cursor" && window.kind !== "gemini"
           }
+          showRotate={
+            isCli &&
+            role !== "none" &&
+            (window.kind === "claude" || window.kind === "deepseek" || window.kind === "codex")
+          }
+          onRotateAt={(tokens) => {
+            patchWindow(window.projectId, window.id, {
+              rotateAtTokens: tokens === DEFAULT_ROTATE_AT_TOKENS ? null : tokens,
+            });
+            void flushWorkbenchLayouts();
+          }}
           onResumeCurrent={() => {
             queueConversationPlan(
               planConversationLaunch({
@@ -910,6 +940,36 @@ export function WindowPane({
       />
     </section>
   );
+}
+
+/** 「约 N 万」。 */
+function wan(tokens: number): string {
+  const value = tokens / 10_000;
+  return value >= 10 ? `${Math.round(value)}` : `${Math.round(value * 10) / 10}`;
+}
+
+/** 换新对话角标的说明（悬浮看全文）。 */
+function rotateNoticeHint(
+  notice: WorkbenchRotateNotice,
+): [key: string, options: Record<string, string | number>] {
+  const size = { wan: wan(notice.tokens), k: Math.round(notice.tokens / 1000) };
+  switch (notice.kind) {
+    case "rotated":
+      return ["workbench.window.rotate.hintRotated", { ...size, path: notice.handoffPagePath }];
+    case "not-written":
+      return ["workbench.window.rotate.hintNotWritten", size];
+    case "stuck":
+      return [
+        "workbench.window.rotate.hintStuck",
+        {
+          ...size,
+          threshold: wan(notice.threshold),
+          thresholdK: Math.round(notice.threshold / 1000),
+        },
+      ];
+    case "failed":
+      return ["workbench.window.rotate.hintFailed", { ...size, error: notice.error }];
+  }
 }
 
 const ROLE_BADGE_CLASS: Record<WorkbenchRole, string> = {

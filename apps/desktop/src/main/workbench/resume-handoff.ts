@@ -103,8 +103,33 @@ export function runCodexUnarchive(threadId: string): Promise<boolean> {
   });
 }
 
-/** takeover（T11.22）：新管理者接任，或待命的管理者复位成现任。 */
-export type ResumeHandoffReason = "restart" | "new-conversation" | "takeover";
+/**
+ * takeover（T11.22）：新管理者接任，或待命的管理者复位成现任。
+ * rotate：对话太长，写完交接页后平台给它开了新对话（docs/对话过长自动换新对话计划.md）。
+ * restart-rotate：软件重启后原对话已经太长，没续接，开了新对话。
+ */
+export type ResumeHandoffReason =
+  | "restart"
+  | "new-conversation"
+  | "takeover"
+  | "rotate"
+  | "restart-rotate";
+
+/** 换新对话前让窗口写的交接页（briefs 里的文件名，不带 .md）。每个窗口一页，覆盖写。 */
+export function rotateHandoffPageName(windowId: string): string {
+  return `交接-${windowId}`;
+}
+
+/** 交接页相对项目根的路径。 */
+export function rotateHandoffPagePath(windowId: string): string {
+  return `.ffpane/briefs/${rotateHandoffPageName(windowId)}.md`;
+}
+
+/** 「约 N 万」：交接文字里说上下文多大。 */
+export function tokensInWan(tokens: number): string {
+  const wan = tokens / 10_000;
+  return wan >= 10 ? `${Math.round(wan)}` : `${Math.round(wan * 10) / 10}`;
+}
 
 export interface ResumePlan {
   readonly resume: boolean;
@@ -163,6 +188,10 @@ export interface ResumeHandoffInput {
   readonly previousManagerTitle?: string;
   /** T11.24：任务账本的未完成清单，只给管理者。 */
   readonly ledgerList?: string;
+  /** rotate / restart-rotate：换之前的上下文大小。 */
+  readonly contextTokens?: number;
+  /** rotate / restart-rotate：交接页（相对项目根），文件在才给。 */
+  readonly handoffPagePath?: string;
 }
 
 const ROLE_TEXT: Readonly<Record<WorkbenchRole, string>> = {
@@ -206,6 +235,23 @@ export function resumeHandoffText(input: ResumeHandoffInput): string {
         ? `原来的现任是「${name(input.previousManagerTitle)}」，已转待命；`
         : "";
     return `[交接] 你现在是现任管理者。${who}。${previous}你不记得之前的事。先读 .ffpane/briefs/管理者-近况.md（文件不在就是旧管理者没写过近况），再看待处理页；${inbox}${digest}；${ledger !== "" ? `${ledger}；` : ""}用 ffpane_list_windows 看本项目全部执行者现在的状态，它们都归你派活，以实时状态为准；${tail}`;
+  }
+  if (input.reason === "rotate" || input.reason === "restart-rotate") {
+    const size =
+      input.contextTokens !== undefined
+        ? `（约 ${tokensInWan(input.contextTokens)} 万 token）`
+        : "";
+    const why =
+      input.reason === "rotate"
+        ? `上一段对话太长${size}，平台给你开了新对话`
+        : `软件重启过；原对话已经太长${size}，为省用量这次开了新对话`;
+    const page =
+      input.handoffPagePath !== undefined
+        ? `先读 ${input.handoffPagePath}（上一段对话写的交接），`
+        : "上一段对话没留下交接页，先读 .ffpane/briefs/ 里你自己写的近况，";
+    const manager =
+      input.role === "manager" ? "管理者再看 .ffpane/briefs/管理者-近况.md 和待处理页；" : "";
+    return `[交接] ${why}，你不记得之前的事。${who}。${page}只读这几页，不要去翻整份旧交接或旧记录；${manager}${inbox}${digest}；${ledger !== "" ? `${ledger}；` : ""}用 ffpane_list_windows 看现在的状态，${tail}`;
   }
   if (input.reason === "new-conversation") {
     return `[交接] 原来的对话找不到了（可能在别处被归档或删除），这是一个新对话，你不记得之前的事。${who}。先用 ffpane_whoami、ffpane_list_windows 弄清现状；${inbox}${digest}；${ledger !== "" ? `${ledger}；` : ""}再读 .ffpane/briefs/ 里你自己写的近况和你的任务说明，${tail}`;

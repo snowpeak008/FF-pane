@@ -25,6 +25,7 @@ export * from "./project-config.js";
 export * from "./provider.js";
 export * from "./provider-templates.js";
 export * from "./report.js";
+export * from "./rotate-at.js";
 export * from "./run.js";
 export * from "./sandbox-commands.js";
 export * from "./sandbox-network.js";

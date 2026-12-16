@@ -21,6 +21,7 @@ import {
   DEFAULT_WORKBENCH_ROLE,
   DEFAULT_WORKBENCH_WINDOW_PERMISSION,
   effectiveCursorDefaultModel,
+  effectiveRotateAtTokens,
   isAiWorkbenchKind,
   isWorkbenchPermissionLevel,
   isWorkbenchRole,
@@ -123,10 +124,23 @@ import {
 import { createWorkbenchConfigDraftActions } from "./config-draft-apply";
 import { isConfigToolAuthorized, shouldAttachConfigTool } from "./config-tool-attach";
 import {
+  type ContextSize,
+  claudeConfigRoot,
+  findClaudeTranscript,
+  readClaudeContextSize,
+  readCodexContextSize,
+} from "./context-size";
+import {
   createWorkbenchControlServer,
   WORKBENCH_TOOL_MAX_REQUEST_BYTES,
   type WorkbenchControlRequestContext,
 } from "./control-channel";
+import {
+  createConversationRotator,
+  type RotateNotice,
+  rotateApplies,
+  rotateThreshold,
+} from "./conversation-rotate";
 import { grokHookSessionMatches } from "./grok-hook-config";
 import { releaseWindowHooks } from "./hook-launch";
 import {
@@ -206,6 +220,7 @@ import {
   planResume as planResumeLaunch,
   type ResumeHandoffReason,
   resumeHandoffText,
+  rotateHandoffPagePath,
 } from "./resume-handoff";
 import {
   composeWindowRolePrompt,
@@ -1297,6 +1312,8 @@ export async function createWorkbenchCliLayer(
       setTimeout(() => {
         if (apiErrors.turnCompleted(windowId)) {
           void noteIdleWithoutReport(windowId).catch(() => undefined);
+          // 对话过长就换新对话（先请它写交接页）。
+          void rotator.onTurnEnd(windowId);
           // 暂停期间攒下的事：醒来后一句话告诉它去看待处理，不逐条打进来。
           if (teamDigest.takeAnnouncement(windowId)) {
             deliverLine(
@@ -1585,6 +1602,8 @@ export async function createWorkbenchCliLayer(
     readonly windows: Readonly<Record<string, WorkbenchWindow>>;
     /** takeover：被换下的上一任现任管理者的标题。 */
     readonly previousManagerTitle?: string;
+    /** rotate / restart-rotate：换之前的上下文大小。 */
+    readonly contextTokens?: number;
   }): Promise<void> => {
     const role = authRegistry.get(input.windowId)?.role ?? input.window.role;
     if (role === undefined || role === "none") {
@@ -1602,6 +1621,9 @@ export async function createWorkbenchCliLayer(
       // T11.24：管理者交接时直接带上未完成清单，别只让它去翻文件。
       const ledgerList =
         role === "manager" ? await ledgerListForManager(input.projectRoot) : undefined;
+      const rotating = input.reason === "rotate" || input.reason === "restart-rotate";
+      const handoffPage = rotateHandoffPagePath(input.windowId);
+      const hasHandoffPage = rotating && existsSync(join(input.projectRoot, handoffPage));
       deliverLine(
         input.windowId,
         resumeHandoffText({
@@ -1615,6 +1637,10 @@ export async function createWorkbenchCliLayer(
             ? { previousManagerTitle: input.previousManagerTitle }
             : {}),
           ...(ledgerList !== undefined ? { ledgerList } : {}),
+          ...(rotating && input.contextTokens !== undefined
+            ? { contextTokens: input.contextTokens }
+            : {}),
+          ...(hasHandoffPage ? { handoffPagePath: handoffPage } : {}),
         }),
       );
     } catch (error) {
@@ -2659,6 +2685,110 @@ export async function createWorkbenchCliLayer(
     };
   };
 
+  /** 读一段对话现在的上下文。只读文件尾部；读不出返回 undefined。 */
+  const measureContext = (input: {
+    readonly kind: string | undefined;
+    readonly sessionId: string | undefined;
+    readonly cwd: string | undefined;
+    readonly projectRoot: string;
+  }): ContextSize | undefined => {
+    const sessionId = input.sessionId?.trim();
+    if (sessionId === undefined || sessionId === "") {
+      return undefined;
+    }
+    try {
+      if (input.kind === "codex") {
+        const file = codexRolloutPathFor(join(resolveCodexHome(), "sessions"), sessionId);
+        return file !== undefined ? readCodexContextSize(file) : undefined;
+      }
+      if (input.kind === "claude" || input.kind === "deepseek") {
+        const cwd = input.cwd?.trim();
+        const file = findClaudeTranscript({
+          configRoot: claudeConfigRoot(),
+          cwd: cwd !== undefined && cwd !== "" ? cwd : input.projectRoot,
+          sessionId,
+        });
+        return file !== undefined ? readClaudeContextSize(file) : undefined;
+      }
+    } catch (error) {
+      console.error(`[wb-rotate] measure failed: ${String(error)}`);
+    }
+    return undefined;
+  };
+  const notifyRotate = (windowId: string, notice: RotateNotice): void => {
+    const browser = options.getWindow();
+    if (browser !== null && !browser.isDestroyed()) {
+      publishEvent(browser.webContents, "workbench:conversation-rotate", { windowId, notice });
+    }
+  };
+  const rotateProjectRoot = async (projectId: string): Promise<string | undefined> =>
+    (await projects.listProjects()).find((item) => item.id === projectId)?.rootPath;
+  const rotator = createConversationRotator({
+    now: () => Date.now(),
+    facts: async (windowId) => {
+      const facts = await modelEffortFacts(windowId);
+      if (facts.stored === undefined) {
+        return undefined;
+      }
+      const terminalId = findLiveTerminalId(windowId);
+      const role = authRegistry.get(windowId)?.role ?? facts.stored.role;
+      return {
+        role,
+        kind: facts.kind,
+        rotateAtTokens: effectiveRotateAtTokens(facts.stored.rotateAtTokens),
+        ready:
+          terminalId !== undefined &&
+          facts.phase === "idle" &&
+          idleQueue.pendingCount(terminalId) === 0 &&
+          !onlineHub.isOnline(windowId) &&
+          !modelEffortRuns.has(windowId) &&
+          !permissionChangePending.has(windowId) &&
+          !policyRestartPending.has(windowId),
+      };
+    },
+    measure: async (windowId) => {
+      const facts = await modelEffortFacts(windowId);
+      if (facts.stored === undefined) {
+        return undefined;
+      }
+      const projectRoot = await rotateProjectRoot(facts.stored.projectId);
+      if (projectRoot === undefined) {
+        return undefined;
+      }
+      return measureContext({
+        kind: facts.kind,
+        sessionId: facts.sessionId,
+        cwd: facts.stored.cwd,
+        projectRoot,
+      });
+    },
+    ask: (windowId, text) => {
+      deliverLine(windowId, text);
+    },
+    rotate: async (windowId, tokens) => {
+      const stored = await findStoredWindow(windowId);
+      if (stored === undefined) {
+        return { ok: false, error: "找不到这个窗口。" };
+      }
+      const projectRoot = stored.projectRoot;
+      const relaunched = await relaunchWindow(windowId, { resume: false });
+      if (!relaunched.ok) {
+        return relaunched;
+      }
+      const windows = (await layouts.readAll())[stored.window.projectId]?.windows ?? {};
+      await sendResumeHandoff({
+        reason: "rotate",
+        windowId,
+        projectRoot,
+        window: windows[windowId] ?? stored.window,
+        windows,
+        contextTokens: tokens,
+      });
+      return { ok: true };
+    },
+    notify: notifyRotate,
+  });
+
   afterIdleHook = (windowId) => {
     void modelEffortFacts(windowId).then((facts) => {
       modelEffort.onPossibleIdle(windowId, facts);
@@ -2708,7 +2838,7 @@ export async function createWorkbenchCliLayer(
         resolved.route,
         dropDisallowedModelOverride(resolved.route, storedWindow),
       );
-      const resumePlan = await planResume({
+      let resumePlan = await planResume({
         kind,
         resume: request.resume === true,
         firstLaunchThisRun: !launchedThisRun.has(request.windowId),
@@ -2718,6 +2848,32 @@ export async function createWorkbenchCliLayer(
         conversations: storedWindow?.conversations,
       });
       launchedThisRun.add(request.windowId);
+      // 软件重启后续接：原对话已经太长就不续接，开新对话补交接（docs/对话过长自动换新对话计划.md §4.3）。
+      let rotatedFromTokens: number | undefined;
+      if (
+        resumePlan.resume &&
+        resumePlan.handoff === "restart" &&
+        resumePlan.nativeSessionId !== undefined &&
+        storedWindow !== undefined
+      ) {
+        const role = isWorkbenchRole(request.role) ? request.role : storedWindow.role;
+        const rotateAtTokens = effectiveRotateAtTokens(storedWindow.rotateAtTokens);
+        if (rotateApplies({ role, kind, rotateAtTokens })) {
+          const size = measureContext({
+            kind,
+            sessionId: resumePlan.nativeSessionId,
+            cwd: request.cwd ?? storedWindow.cwd,
+            projectRoot: request.projectRoot,
+          });
+          if (
+            size !== undefined &&
+            size.tokens >= rotateThreshold(rotateAtTokens, size.windowTokens)
+          ) {
+            rotatedFromTokens = size.tokens;
+            resumePlan = { resume: false, handoff: "restart-rotate" };
+          }
+        }
+      }
       const result = await launchCliWindow(
         {
           windowId: request.windowId,
@@ -2750,6 +2906,14 @@ export async function createWorkbenchCliLayer(
       ) {
         startCodexTail(request.windowId, result.nativeSessionId);
       }
+      if (rotatedFromTokens !== undefined) {
+        rotator.noteRotated(request.windowId);
+        notifyRotate(request.windowId, {
+          kind: "rotated",
+          tokens: rotatedFromTokens,
+          handoffPagePath: rotateHandoffPagePath(request.windowId),
+        });
+      }
       if (resumePlan.handoff !== undefined && storedWindow !== undefined) {
         void sendResumeHandoff({
           reason: resumePlan.handoff,
@@ -2757,6 +2921,7 @@ export async function createWorkbenchCliLayer(
           projectRoot: request.projectRoot,
           window: storedWindow,
           windows: projectLayout?.windows ?? {},
+          ...(rotatedFromTokens !== undefined ? { contextTokens: rotatedFromTokens } : {}),
         });
       }
       return {
@@ -3605,6 +3770,9 @@ export async function createWorkbenchCliLayer(
       );
     },
     modelInfo: (windowId) => describeModel(windowId),
+    onRotateHandoffWritten: (windowId) => {
+      rotator.onHandoffWritten(windowId);
+    },
     restartWindow: async ({ callerId, windowId, fresh }) => {
       const allowed = canManagerRelaunch({
         callerId,

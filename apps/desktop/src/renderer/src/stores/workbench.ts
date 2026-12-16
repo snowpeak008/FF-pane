@@ -121,6 +121,8 @@ export interface WorkbenchStoreActions {
       modelOverride: string;
       effortOverride: string;
       compactPercent: number | null;
+      /** 对话过长换新对话的阈值。null = 删掉（回到默认）。 */
+      rotateAtTokens: number | null;
       routeSnapshot: {
         readonly connectionMode: "local_cli" | "relay";
         readonly providerName?: string;
@@ -668,6 +670,17 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
       }
       if (patch.compactPercent !== undefined) {
         Object.assign(next, { compactPercent: patch.compactPercent });
+      }
+      if (patch.rotateAtTokens === null) {
+        const { rotateAtTokens: _removed, ...rest } = next;
+        void _removed;
+        return {
+          ...current,
+          windows: { ...current.windows, [windowId]: rest },
+        };
+      }
+      if (patch.rotateAtTokens !== undefined) {
+        Object.assign(next, { rotateAtTokens: patch.rotateAtTokens });
       }
       if (patch.routeSnapshot !== undefined) {
         const {

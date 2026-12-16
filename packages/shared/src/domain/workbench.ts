@@ -175,6 +175,11 @@ export interface WorkbenchWindow {
    */
   readonly compactPercent?: number;
   /**
+   * 对话上下文到多少 token 就自动换新对话（先让它写交接页）。0 = 关，缺省 = 20 万。
+   * 只对有团队角色、读得出上下文大小的窗口（Claude、DeepSeek、Codex）起作用。
+   */
+  readonly rotateAtTokens?: number;
+  /**
    * AI 窗口：当前对话编号。
    * Claude 启动时用 `--session-id` 指定；Codex 按本窗口记号从 rollout 认领。
    * 没有编号时续接打开选择器，不用 `--continue` / `--last`。

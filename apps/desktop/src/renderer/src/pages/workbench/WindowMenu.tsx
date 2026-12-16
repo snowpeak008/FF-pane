@@ -6,9 +6,13 @@
 
 import type { WorkbenchPermissionLevel, WorkbenchWindow } from "@ff-pane/shared";
 import {
+  DEFAULT_ROTATE_AT_TOKENS,
+  effectiveRotateAtTokens,
   MAX_MANAGER_COMPACT_PERCENT,
   MIN_MANAGER_COMPACT_PERCENT,
   parseManagerCompactPercent,
+  parseRotateAtTokens,
+  ROTATE_AT_TOKEN_CHOICES,
   shortSessionId,
 } from "@ff-pane/shared";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
@@ -38,6 +42,10 @@ export interface WindowMenuProps {
   readonly online: boolean;
   /** 显示自动压缩（管理者，Cursor 除外）。 */
   readonly showCompact: boolean;
+  /** 显示「对话过长换新对话」（有团队角色的 Claude、DeepSeek、Codex 窗口）。 */
+  readonly showRotate: boolean;
+  /** 选了一档阈值（0 = 关）。选默认那一档时删掉字段。 */
+  readonly onRotateAt: (tokens: number) => void;
   readonly onResumeCurrent: () => void;
   readonly onFresh: () => void;
   readonly onPickHistory: (sessionId: string) => void;
@@ -181,6 +189,9 @@ export function WindowMenu(props: WindowMenuProps): ReactElement {
                   </button>
                 </Tooltip>
               ) : null}
+              {props.showRotate ? (
+                <RotateControl window={window} onChange={props.onRotateAt} />
+              ) : null}
               {props.showCompact ? (
                 <CompactControl
                   window={window}
@@ -209,6 +220,56 @@ export function WindowMenu(props: WindowMenuProps): ReactElement {
 
 function MenuSeparator(): ReactElement {
   return <div className="my-0.5 h-px bg-border" />;
+}
+
+/** 对话过长自动换新对话（docs/对话过长自动换新对话计划.md）：选阈值，0 = 关。 */
+function RotateControl({
+  window,
+  onChange,
+}: {
+  readonly window: WorkbenchWindow;
+  readonly onChange: (tokens: number) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const current = effectiveRotateAtTokens(window.rotateAtTokens);
+  return (
+    <label
+      className="flex items-center gap-1 px-2 py-1 text-xs text-fg"
+      data-testid="workbench-rotate-at"
+      data-rotate-at={current}
+    >
+      <span>{t("workbench.window.rotate.menuLabel")}</span>
+      <Tooltip content={t("workbench.window.rotate.hint")} side="left">
+        <span className="text-fg-muted" role="img" aria-label={t("workbench.window.rotate.label")}>
+          <Info aria-hidden size={12} />
+        </span>
+      </Tooltip>
+      <select
+        className="ml-auto rounded-sm border border-border bg-surface px-1 py-0.5 text-2xs text-fg"
+        value={current}
+        aria-label={t("workbench.window.rotate.label")}
+        onChange={(event) => {
+          const parsed = parseRotateAtTokens(Number(event.target.value));
+          if (parsed !== undefined) {
+            onChange(parsed);
+          }
+        }}
+      >
+        {ROTATE_AT_TOKEN_CHOICES.map((tokens) => (
+          <option key={tokens} value={tokens}>
+            {tokens === 0
+              ? t("workbench.window.rotate.off")
+              : t(
+                  tokens === DEFAULT_ROTATE_AT_TOKENS
+                    ? "workbench.window.rotate.wanDefault"
+                    : "workbench.window.rotate.wan",
+                  { wan: tokens / 10_000, k: tokens / 1000 },
+                )}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 }
 
 /** 管理者的自动压缩：原来单独一行，现在是菜单里的一项。三句说明放在 ⓘ 的提示里。 */

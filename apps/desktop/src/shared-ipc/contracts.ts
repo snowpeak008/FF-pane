@@ -370,6 +370,21 @@ export interface WorkbenchTerminalReplacedEvent {
  * 团队停下了：管理者因限流停下（或不在），也没有在线的监管者。界面在管理者窗口上盖一层半透明提示，
  * 等用户叫醒管理者。paused 为 false 时撤掉。
  */
+/**
+ * 对话过长自动换新对话的结果（docs/对话过长自动换新对话计划.md §6）。界面在窗口标题栏上出一个角标，不弹窗。
+ * rotated：换好了；not-written：请它写交接，20 分钟没写，没换；stuck：换完很快又超，停用了；failed：重启失败。
+ */
+export type WorkbenchRotateNotice =
+  | { readonly kind: "rotated"; readonly tokens: number; readonly handoffPagePath: string }
+  | { readonly kind: "not-written"; readonly tokens: number }
+  | { readonly kind: "stuck"; readonly tokens: number; readonly threshold: number }
+  | { readonly kind: "failed"; readonly tokens: number; readonly error: string };
+
+export interface WorkbenchConversationRotateEvent {
+  readonly windowId: string;
+  readonly notice: WorkbenchRotateNotice;
+}
+
 export interface WorkbenchTeamPausedEvent {
   readonly windowId: string;
   readonly paused: boolean;
@@ -3086,6 +3101,7 @@ export interface IpcEventContracts {
   "workbench:terminal-replaced": { payload: WorkbenchTerminalReplacedEvent };
   "workbench:terminal-relaunching": { payload: WorkbenchTerminalRelaunchingEvent };
   "workbench:team-paused": { payload: WorkbenchTeamPausedEvent };
+  "workbench:conversation-rotate": { payload: WorkbenchConversationRotateEvent };
   "workbench:inbox-notice": { payload: WorkbenchInboxNoticeEvent };
   "workbench:open-panel": { payload: WorkbenchOpenPanelEvent };
   "workbench:canvas-changed": { payload: { readonly projectId: ProjectId } };
@@ -3343,6 +3359,7 @@ export const EVENT_CHANNELS = [
   "workbench:terminal-replaced",
   "workbench:terminal-relaunching",
   "workbench:team-paused",
+  "workbench:conversation-rotate",
   "workbench:inbox-notice",
   "workbench:open-panel",
   "workbench:canvas-changed",

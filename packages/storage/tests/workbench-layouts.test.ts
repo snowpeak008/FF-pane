@@ -231,7 +231,9 @@ describe("workbench layout store", () => {
             tabs: [{ id: "tab-1", title: "Tab", root: { type: "leaf", windowId: "win-1" } }],
             activeTabId: "tab-1",
             windows: {
-              "win-1": { ...window, compactPercent: 70 },
+              "win-1": { ...window, compactPercent: 70, rotateAtTokens: 0 },
+              "win-r150": { ...window, id: "win-r150", rotateAtTokens: 150_000 },
+              "win-r123": { ...window, id: "win-r123", rotateAtTokens: 123_456 },
               "win-low": { ...window, id: "win-low", compactPercent: 40 },
               "win-high": { ...window, id: "win-high", compactPercent: 91 },
               "win-text": { ...window, id: "win-text", compactPercent: "500k" },
@@ -251,6 +253,10 @@ describe("workbench layout store", () => {
     expect(read?.windows["win-high"]?.compactPercent).toBeUndefined();
     expect(read?.windows["win-text"]?.compactPercent).toBeUndefined();
     expect(read?.windows["win-float"]?.compactPercent).toBeUndefined();
+    // 换新对话阈值：0（关）和列表里的几档留下，别的值丢掉（回到默认）。
+    expect(read?.windows["win-1"]?.rotateAtTokens).toBe(0);
+    expect(read?.windows["win-r150"]?.rotateAtTokens).toBe(150_000);
+    expect(read?.windows["win-r123"]?.rotateAtTokens).toBeUndefined();
   });
 
   it("removeProject 删条目", async () => {

@@ -201,6 +201,36 @@ describe("监管者交接", () => {
     expect(readFileSync(join(root, ".ffpane", "briefs", "plan.md"), "utf8")).toBe("\uFEFF第三页\n");
   });
 
+  it("换新对话的交接页：最多 4000 字，不套四行格式，写成后通知主进程", async () => {
+    const root = tempDir();
+    const { deps } = harness(root);
+    const written: string[] = [];
+    const withHook: WorkbenchToolDeps = {
+      ...deps,
+      onRotateHandoffWritten: (id) => {
+        written.push(id);
+      },
+    };
+    const tooLong = await call(withHook, "S", "ffpane_write_status", {
+      name: "交接-S",
+      content: "长".repeat(4001),
+    });
+    expect(tooLong.isError).toBe(true);
+    expect(tooLong.text).toContain("4000");
+    expect(existsSync(join(root, ".ffpane", "briefs", "交接-S.md"))).toBe(false);
+    // 监管者写自己的交接页不要求四行。
+    const okay = await call(withHook, "S", "ffpane_write_status", {
+      name: "交接-S.md",
+      content: "我是监管。手上：盯执行。下一步：等汇报。",
+    });
+    expect(okay.isError).toBe(false);
+    expect(written).toEqual(["S"]);
+    // 写别人的交接页、别的页，不算。
+    await call(withHook, "A", "ffpane_write_status", { name: "交接-S", content: "x" });
+    await call(withHook, "A", "ffpane_write_status", { name: "管理者-近况", content: "x" });
+    expect(written).toEqual(["S"]);
+  });
+
   it("T11.0b：监管者写不合格的近况，当场报错、带模板、不写文件", async () => {
     const root = tempDir();
     const { deps } = harness(root);

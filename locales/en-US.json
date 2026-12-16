@@ -641,6 +641,24 @@
         "percent": "{{percent}}%",
         "menuLabel": "Auto compact"
       },
+      "rotate": {
+        "menuLabel": "New conversation when too long",
+        "label": "Start a new conversation at this context size",
+        "hint": "When the conversation's context reaches this size, the window first writes a handoff page, then gets a new conversation with the handoff sent in, to save usage. The old conversation stays in history. Applies to Claude, DeepSeek and Codex windows with a team role; for Codex it never exceeds 60% of the model's window.",
+        "off": "Off",
+        "wan": "{{k}}K",
+        "wanDefault": "{{k}}K (default)",
+        "badge": {
+          "rotated": "New conversation",
+          "not-written": "Not switched",
+          "stuck": "Switching stopped",
+          "failed": "Switch failed"
+        },
+        "hintRotated": "The previous conversation was about {{k}}K tokens. A new one was started and the handoff sent. Handoff page: {{path}}. The old conversation is still in the menu's history. Click to dismiss.",
+        "hintNotWritten": "Context was about {{k}}K tokens. The window was asked to write its handoff page but did not within 20 minutes, so it was not switched; it won't be asked again for an hour. Click to dismiss.",
+        "hintStuck": "It reached {{thresholdK}}K again less than 20 minutes after switching (now about {{k}}K), most likely because the handoff material is too large. Automatic switching is off for this window until you change the setting in the menu. Click to dismiss.",
+        "hintFailed": "Context was about {{k}}K tokens; starting a new conversation failed: {{error}}. It won't retry for an hour. Click to dismiss."
+      },
       "teamPaused": {
         "title": "The team is paused until you wake the manager",
         "body": "The manager has stopped and no supervisor is online. Reports and status updates are kept in .ffpane/briefs/待处理-<manager id>.md. Send the manager a message in this window; it reads the pending page first.",

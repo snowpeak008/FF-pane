@@ -30,9 +30,16 @@ import {
   REMOTE_VIEW_TOOL_NAME,
   type RemoteToolDeps,
 } from "../remote/remote-tool";
-import { isBriefWriteMode, resolveBriefPath, writeBriefFile, writeStatusFile } from "./brief-files";
+import {
+  isBriefWriteMode,
+  normalizeBriefFileName,
+  resolveBriefPath,
+  writeBriefFile,
+  writeStatusFile,
+} from "./brief-files";
 import type { CanvasRevisionForTool } from "./canvas-files";
 import { type CloseDescendantDeps, closeDescendantWindow } from "./close-descendant";
+import { ROTATE_HANDOFF_MAX_CHARS } from "./conversation-rotate";
 import {
   canAddProjectMemory,
   codePointLength,
@@ -75,6 +82,7 @@ import {
   WORKBENCH_ROLE_LABEL,
 } from "./remind";
 import { assertDoneChecks, checksDigest, parseChecks } from "./report-checks";
+import { rotateHandoffPageName } from "./resume-handoff";
 import {
   appendLedgerEntries,
   readReviewLedger,
@@ -393,6 +401,8 @@ export interface WorkbenchToolDeps {
       }
     | { readonly ok: false; readonly error: string }
   >;
+  /** 窗口写成了自己的交接页（换新对话前平台请它写的那一页）。 */
+  readonly onRotateHandoffWritten?: (windowId: string) => void;
   /** 把要用户拍板的事推到界面上。用户选好后，以消息发回给提问的窗口。 */
   readonly requestDecision: (input: {
     readonly caller: ToolWindowView;
@@ -543,7 +553,7 @@ export async function executeWorkbenchTool(
     case "ffpane_write_brief":
       return writeBrief(caller, args);
     case "ffpane_write_status":
-      return writeStatus(caller, args);
+      return writeStatus(caller, args, deps);
     case "ffpane_open_window":
       return openWindow(callerId, args, deps);
     case "ffpane_send_message":
@@ -769,18 +779,28 @@ async function writeBrief(
 async function writeStatus(
   caller: ToolWindowView,
   args: Readonly<Record<string, unknown>>,
+  deps: WorkbenchToolDeps,
 ): Promise<ToolTextResult> {
   const name = args["name"];
   const content = args["content"];
   if (typeof name !== "string" || typeof content !== "string") {
     return fail("ffpane_write_status 需要 name 和 content。");
   }
+  // 换新对话前写的交接页：新对话一开场要读它，太长就又背回一大段（docs/对话过长自动换新对话计划.md §5）。
+  // 它不是交给管理者的近况，不套监管者的四行格式。
+  const named = normalizeBriefFileName(name);
+  const handoffPage = named.ok && named.fileName === `${rotateHandoffPageName(caller.id)}.md`;
   // 监管者的近况要交给管理者，写的时候就按四行检查，别等汇报时才发现（T11.0b）。
-  if (caller.role === "supervisor") {
+  if (caller.role === "supervisor" && !handoffPage) {
     const parsed = parseStatusPage(content);
     if (!parsed.ok) {
       return fail(`没有写入。${statusPageProblem(parsed.reason)}`);
     }
+  }
+  if (handoffPage && [...content.trim()].length > ROTATE_HANDOFF_MAX_CHARS) {
+    return fail(
+      `没有写入。交接页最多 ${ROTATE_HANDOFF_MAX_CHARS} 字，现在 ${[...content.trim()].length} 字。只写结论：你是谁和目标、手上做到哪、在等谁、定了的事和规矩、下一步；过程和记录写路径，不抄正文。`,
+    );
   }
   const written = await writeStatusFile({
     projectRoot: caller.projectRoot,
@@ -789,6 +809,9 @@ async function writeStatus(
   });
   if (!written.ok) {
     return fail(written.error);
+  }
+  if (handoffPage) {
+    deps.onRotateHandoffWritten?.(caller.id);
   }
   return ok({ relativePath: written.relativePath, absolutePath: written.absolutePath });
 }

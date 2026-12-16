@@ -26,6 +26,7 @@ import {
   isWorkbenchRole,
   isWorkbenchWindowKind,
   parseManagerCompactPercent,
+  parseRotateAtTokens,
   parseWorkbenchOpenedBy,
   validateModelOverride,
   WORKBENCH_CONVERSATION_LIMIT,
@@ -160,6 +161,7 @@ function parseWindow(value: unknown, projectId: ProjectId): WorkbenchWindow | nu
   const effortOverrideRaw =
     typeof raw["effortOverride"] === "string" ? raw["effortOverride"].trim() : undefined;
   const compactPercent = parseManagerCompactPercent(raw["compactPercent"]);
+  const rotateAtTokens = parseRotateAtTokens(raw["rotateAtTokens"]);
   const window: WorkbenchWindow = {
     id: raw["id"],
     projectId: typeof raw["projectId"] === "string" ? (raw["projectId"] as ProjectId) : projectId,
@@ -182,6 +184,7 @@ function parseWindow(value: unknown, projectId: ProjectId): WorkbenchWindow | nu
       ? { effortOverride: effortOverrideRaw }
       : {}),
     ...(compactPercent !== undefined ? { compactPercent } : {}),
+    ...(rotateAtTokens !== undefined ? { rotateAtTokens } : {}),
     ...(typeof raw["nativeSessionId"] === "string" && raw["nativeSessionId"].trim() !== ""
       ? { nativeSessionId: raw["nativeSessionId"] }
       : {}),
