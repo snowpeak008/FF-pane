@@ -175,8 +175,8 @@ export interface WorkbenchWindow {
    */
   readonly compactPercent?: number;
   /**
-   * 对话上下文到多少 token 就自动换新对话（先让它写交接页）。0 = 关，缺省 = 20 万。
-   * 只对有团队角色、读得出上下文大小的窗口（Claude、DeepSeek、Codex）起作用。
+   * 对话上下文到多少 token 就自动换新对话（先让它写交接页）。缺省或 0 = 关。
+   * 只对管理者窗口、读得出上下文大小的（Claude、DeepSeek、Codex）起作用。
    */
   readonly rotateAtTokens?: number;
   /**

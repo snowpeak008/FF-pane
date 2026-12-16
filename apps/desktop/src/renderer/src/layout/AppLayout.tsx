@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from "react";
 import { useUiStore } from "../stores/ui";
 import { MemoryWarningBanner } from "./MemoryWarningBanner";
+import { QuitHandoffOverlay } from "./QuitHandoffOverlay";
 import { SecondaryPanel } from "./SecondaryPanel";
 import { Sidebar } from "./Sidebar";
 
@@ -37,6 +38,7 @@ export function AppLayout({ children }: AppLayoutProps): ReactElement {
         <MemoryWarningBanner />
         {children}
       </main>
+      <QuitHandoffOverlay />
     </div>
   );
 }

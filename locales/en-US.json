@@ -8,6 +8,13 @@
       "main": "The FF-pane background process is using {{mb}} MB of memory. Restart FF-pane when convenient; windows will resume.",
       "renderer": "The interface is using {{mb}} MB of memory. Restart FF-pane when convenient; windows will resume.",
       "dismiss": "Dismiss"
+    },
+    "quitHandoff": {
+      "title": "Waiting for managers to write their handoff",
+      "body": "These managers have \"New conversation when too long\" on and their conversations are long. Once the handoff is written they get a new conversation next time (saves usage). FF-pane closes as soon as they finish, waiting at most {{seconds}} more seconds.",
+      "writing": "\"{{title}}\" is writing its handoff…",
+      "written": "\"{{title}}\" handoff written",
+      "skip": "Don't wait, close now (resume as usual next time)"
     }
   },
   "capability": {
@@ -644,10 +651,9 @@
       "rotate": {
         "menuLabel": "New conversation when too long",
         "label": "Start a new conversation at this context size",
-        "hint": "When the conversation's context reaches this size, the window first writes a handoff page, then gets a new conversation with the handoff sent in, to save usage. The old conversation stays in history. Applies to Claude, DeepSeek and Codex windows with a team role; for Codex it never exceeds 60% of the model's window.",
-        "off": "Off",
+        "hint": "For managers only, off by default. When on and the conversation's context reaches this size, the window first writes a handoff page, then gets a new conversation with the handoff sent in, to save usage. When you close FF-pane, windows over the limit also write their handoff first and get a new conversation next time; if they don't finish, they resume as usual. The old conversation stays in history. For Codex it never exceeds 60% of the model's window.",
+        "off": "Off (default)",
         "wan": "{{k}}K",
-        "wanDefault": "{{k}}K (default)",
         "badge": {
           "rotated": "New conversation",
           "not-written": "Not switched",

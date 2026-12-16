@@ -8,6 +8,9 @@
  * 4. 请了 20 分钟还没写，就不换了，提示用户，1 小时内不再请；
  * 5. 上次换完不到 20 分钟又要换（交接材料太大，换完起步就超），停用这个窗口的自动换，提示用户。
  *
+ * 只给管理者窗口用，默认关（Tony 2026-12-17：执行者干活中途不能被强制重开）。
+ * 关软件时另有一步（§4.3）：超了的先请它写交接，写成了下次打开才开新对话。
+ *
  * 只管状态和时机；量、投递、重启、提示都由调用方注入。
  */
 
@@ -41,15 +44,14 @@ export function rotateThreshold(rotateAtTokens: number, windowTokens?: number): 
   return rotateAtTokens;
 }
 
-/** 这个窗口归不归自动换管：有团队角色、读得出上下文、阈值没关。 */
+/** 这个窗口归不归自动换管：管理者、读得出上下文、阈值开着。 */
 export function rotateApplies(input: {
   readonly role: WorkbenchRole | undefined;
   readonly kind: string | undefined;
   readonly rotateAtTokens: number;
 }): boolean {
   return (
-    input.role !== undefined &&
-    input.role !== "none" &&
+    input.role === "manager" &&
     input.kind !== undefined &&
     MEASURABLE_KINDS.has(input.kind) &&
     input.rotateAtTokens > 0
@@ -59,6 +61,11 @@ export function rotateApplies(input: {
 /** 请窗口写交接的那一句。一行，不带换行。 */
 export function rotateAskText(windowId: string, tokens: number): string {
   return `[换新对话] 这段对话的上下文已经约 ${tokensInWan(tokens)} 万 token，平台马上给你换一段新对话（省用量）。先用 ffpane_write_status 覆盖写「${rotateHandoffPageName(windowId)}」，最多 ${ROTATE_HANDOFF_MAX_CHARS} 字，写这五项：①你是谁、目标是什么 ②手上在做什么、做到哪一步 ③在等谁、谁在等你 ④定了的事、要守的规矩（只写结论，不抄过程和记录）⑤下一步。写完就停下，不要开始新的活。`;
+}
+
+/** 关软件前请它写交接的那一句。一行，不带换行。 */
+export function rotateQuitAskText(windowId: string, tokens: number): string {
+  return `[换新对话] 软件马上要关了。这段对话的上下文已经约 ${tokensInWan(tokens)} 万 token，下次打开时平台会给你开新对话（省用量）。现在先用 ffpane_write_status 覆盖写「${rotateHandoffPageName(windowId)}」，最多 ${ROTATE_HANDOFF_MAX_CHARS} 字，写这五项：①你是谁、目标是什么 ②手上在做什么、做到哪一步 ③在等谁、谁在等你 ④定了的事、要守的规矩（只写结论，不抄过程和记录）⑤下一步。写完就停下，不要开始新的活。`;
 }
 
 export interface RotateFacts {
@@ -113,12 +120,22 @@ export interface ConversationRotator {
   isRotating(windowId: string): boolean;
   /** 设置改了：清掉停用和冷却。 */
   reset(windowId: string): void;
+  /**
+   * 关软件前：请它写交接。已经写好（运行中请过、写了还没换）回 written；否则投一句、回 asked。
+   * 之后用 handoffWritten 查有没有写成。
+   */
+  askForQuit(windowId: string, tokens: number): "written" | "asked";
+  /** 这次请的交接写成了没有。 */
+  handoffWritten(windowId: string): boolean;
+  /** 软件在关：一轮结束时不再量、不再换。 */
+  setClosing(closing: boolean): void;
   forget(windowId: string): void;
 }
 
 export function createConversationRotator(deps: ConversationRotatorDeps): ConversationRotator {
   const states = new Map<string, WindowState>();
   const inFlight = new Set<string>();
+  let closing = false;
   /** 上次看到的阈值设置：用户改了就清掉停用和冷却。 */
   const settingSeen = new Map<string, number>();
   const stateOf = (windowId: string): WindowState => states.get(windowId) ?? { phase: "watch" };
@@ -226,7 +243,7 @@ export function createConversationRotator(deps: ConversationRotatorDeps): Conver
 
   return {
     async onTurnEnd(windowId) {
-      if (inFlight.has(windowId)) {
+      if (closing || inFlight.has(windowId)) {
         return;
       }
       inFlight.add(windowId);
@@ -255,6 +272,30 @@ export function createConversationRotator(deps: ConversationRotatorDeps): Conver
       if (stateOf(windowId).phase === "watch") {
         states.delete(windowId);
       }
+    },
+    askForQuit(windowId, tokens) {
+      const state = stateOf(windowId);
+      if (state.phase === "asked") {
+        // 运行中已经请过：写了就直接用，没写就等它（那一句还在路上，不再发一遍）。
+        return state.written ? "written" : "asked";
+      }
+      deps.ask(windowId, rotateQuitAskText(windowId, tokens));
+      const lastRotatedAt = lastRotatedOf(state);
+      states.set(windowId, {
+        phase: "asked",
+        askedAt: deps.now(),
+        tokens,
+        written: false,
+        ...(lastRotatedAt !== undefined ? { lastRotatedAt } : {}),
+      });
+      return "asked";
+    },
+    handoffWritten(windowId) {
+      const state = stateOf(windowId);
+      return state.phase === "asked" && state.written;
+    },
+    setClosing(value) {
+      closing = value;
     },
     forget(windowId) {
       states.delete(windowId);

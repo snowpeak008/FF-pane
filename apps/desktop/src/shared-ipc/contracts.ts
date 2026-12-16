@@ -380,6 +380,22 @@ export type WorkbenchRotateNotice =
   | { readonly kind: "stuck"; readonly tokens: number; readonly threshold: number }
   | { readonly kind: "failed"; readonly tokens: number; readonly error: string };
 
+/**
+ * 关软件前在等管理者写交接（docs/对话过长自动换新对话计划.md §4.3）。界面盖一层提示，带「不等了」。
+ * done：不等了（写完、超时或用户点了不等），提示撤掉。
+ */
+export type WorkbenchQuitHandoffEvent =
+  | {
+      readonly state: "waiting";
+      readonly windows: readonly {
+        readonly windowId: string;
+        readonly title: string;
+        readonly written: boolean;
+      }[];
+      readonly deadlineAt: number;
+    }
+  | { readonly state: "done" };
+
 export interface WorkbenchConversationRotateEvent {
   readonly windowId: string;
   readonly notice: WorkbenchRotateNotice;
@@ -2420,6 +2436,11 @@ export interface IpcInvokeContracts {
     request: ResetWorkbenchRoleManualRequest;
     response: { readonly ok: true; readonly content: string };
   };
+  /** 关软件前不等管理者写交接了，直接关。 */
+  "workbench:quit-handoff-skip": {
+    request: undefined;
+    response: { readonly ok: true };
+  };
   /** 冷启动后重算标题栏未读与最近汇报（T10.7b）。 */
   "workbench:inbox-badges": {
     request: undefined;
@@ -3102,6 +3123,7 @@ export interface IpcEventContracts {
   "workbench:terminal-relaunching": { payload: WorkbenchTerminalRelaunchingEvent };
   "workbench:team-paused": { payload: WorkbenchTeamPausedEvent };
   "workbench:conversation-rotate": { payload: WorkbenchConversationRotateEvent };
+  "workbench:quit-handoff": { payload: WorkbenchQuitHandoffEvent };
   "workbench:inbox-notice": { payload: WorkbenchInboxNoticeEvent };
   "workbench:open-panel": { payload: WorkbenchOpenPanelEvent };
   "workbench:canvas-changed": { payload: { readonly projectId: ProjectId } };
@@ -3177,6 +3199,7 @@ export const INVOKE_CHANNELS = [
   "workbench:save-role-manual",
   "workbench:reset-role-manual",
   "workbench:inbox-badges",
+  "workbench:quit-handoff-skip",
   "workbench:runtime-status",
   "workbench:list-decisions",
   "workbench:set-online",
@@ -3360,6 +3383,7 @@ export const EVENT_CHANNELS = [
   "workbench:terminal-relaunching",
   "workbench:team-paused",
   "workbench:conversation-rotate",
+  "workbench:quit-handoff",
   "workbench:inbox-notice",
   "workbench:open-panel",
   "workbench:canvas-changed",

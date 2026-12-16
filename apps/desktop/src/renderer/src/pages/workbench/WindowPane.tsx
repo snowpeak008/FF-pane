@@ -539,7 +539,7 @@ export function WindowPane({
           }
           showRotate={
             isCli &&
-            role !== "none" &&
+            role === "manager" &&
             (window.kind === "claude" || window.kind === "deepseek" || window.kind === "codex")
           }
           onRotateAt={(tokens) => {

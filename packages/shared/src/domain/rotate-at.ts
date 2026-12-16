@@ -1,10 +1,10 @@
 /**
  * 对话过长自动换新对话的阈值（docs/对话过长自动换新对话计划.md）。
- * 窗口上记 `rotateAtTokens`：0 = 关，缺省 = 默认值，其余只认列表里的几档。
+ * 只给管理者窗口用，默认关。窗口上记 `rotateAtTokens`：缺省或 0 = 关，其余只认列表里的几档。
  */
 
-/** 缺省阈值：上下文到 20 万 token 就换。 */
-export const DEFAULT_ROTATE_AT_TOKENS = 200_000;
+/** 缺省：关。 */
+export const DEFAULT_ROTATE_AT_TOKENS = 0;
 
 /** 菜单里能选的几档（0 = 关）。 */
 export const ROTATE_AT_TOKEN_CHOICES = [0, 100_000, 150_000, 200_000, 300_000] as const;

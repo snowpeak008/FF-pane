@@ -244,7 +244,7 @@ export function resumeHandoffText(input: ResumeHandoffInput): string {
     const why =
       input.reason === "rotate"
         ? `上一段对话太长${size}，平台给你开了新对话`
-        : `软件重启过；原对话已经太长${size}，为省用量这次开了新对话`;
+        : `软件重启过；原对话已经太长${size}，关之前你写好了交接，这次开了新对话（省用量）`;
     const page =
       input.handoffPagePath !== undefined
         ? `先读 ${input.handoffPagePath}（上一段对话写的交接），`

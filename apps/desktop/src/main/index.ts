@@ -108,6 +108,8 @@ function freezeMainThreadForTest(): void {
 function createMainWindow(options: {
   readonly hidden: boolean;
   readonly flushLayouts?: () => Promise<void>;
+  /** 关窗前先做的事（等管理者写交接，自己有上限）。抛错视同完成。 */
+  readonly beforeClose?: () => Promise<void>;
 }): BrowserWindow {
   const state = loadWindowState();
   const window = new BrowserWindow({
@@ -159,19 +161,28 @@ function createMainWindow(options: {
         allowClose = true;
         window.close();
       };
-      if (flush === undefined) {
-        finish();
+      const flushThenFinish = (): void => {
+        if (flush === undefined) {
+          finish();
+          return;
+        }
+        void Promise.race([
+          flush().then(
+            () => undefined,
+            () => undefined,
+          ),
+          new Promise<void>((resolve) => {
+            setTimeout(resolve, WORKBENCH_LAYOUT_FLUSH_BUDGET_MS);
+          }),
+        ]).then(finish);
+      };
+      // 对话过长自动换新对话：开了的管理者先写好交接再关（docs/对话过长自动换新对话计划.md §4.3）。
+      const before = options.beforeClose;
+      if (before === undefined) {
+        flushThenFinish();
         return;
       }
-      void Promise.race([
-        flush().then(
-          () => undefined,
-          () => undefined,
-        ),
-        new Promise<void>((resolve) => {
-          setTimeout(resolve, WORKBENCH_LAYOUT_FLUSH_BUDGET_MS);
-        }),
-      ]).then(finish);
+      void before().then(flushThenFinish, flushThenFinish);
     });
   }
 
@@ -578,6 +589,7 @@ async function bootstrap(): Promise<void> {
   createMainWindow({
     hidden: false,
     flushLayouts: () => layoutFlush.requestFlush(),
+    beforeClose: () => workbenchCliLayer?.prepareQuitHandoff() ?? Promise.resolve(),
   });
 }
 

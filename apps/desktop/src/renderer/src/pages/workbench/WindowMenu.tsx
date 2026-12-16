@@ -6,7 +6,6 @@
 
 import type { WorkbenchPermissionLevel, WorkbenchWindow } from "@ff-pane/shared";
 import {
-  DEFAULT_ROTATE_AT_TOKENS,
   effectiveRotateAtTokens,
   MAX_MANAGER_COMPACT_PERCENT,
   MIN_MANAGER_COMPACT_PERCENT,
@@ -42,9 +41,9 @@ export interface WindowMenuProps {
   readonly online: boolean;
   /** 显示自动压缩（管理者，Cursor 除外）。 */
   readonly showCompact: boolean;
-  /** 显示「对话过长换新对话」（有团队角色的 Claude、DeepSeek、Codex 窗口）。 */
+  /** 显示「对话过长换新对话」（管理者的 Claude、DeepSeek、Codex 窗口）。 */
   readonly showRotate: boolean;
-  /** 选了一档阈值（0 = 关）。选默认那一档时删掉字段。 */
+  /** 选了一档阈值（0 = 关，也是默认，选它时删掉字段）。 */
   readonly onRotateAt: (tokens: number) => void;
   readonly onResumeCurrent: () => void;
   readonly onFresh: () => void;
@@ -259,12 +258,7 @@ function RotateControl({
           <option key={tokens} value={tokens}>
             {tokens === 0
               ? t("workbench.window.rotate.off")
-              : t(
-                  tokens === DEFAULT_ROTATE_AT_TOKENS
-                    ? "workbench.window.rotate.wanDefault"
-                    : "workbench.window.rotate.wan",
-                  { wan: tokens / 10_000, k: tokens / 1000 },
-                )}
+              : t("workbench.window.rotate.wan", { wan: tokens / 10_000, k: tokens / 1000 })}
           </option>
         ))}
       </select>

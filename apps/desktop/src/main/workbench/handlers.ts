@@ -236,6 +236,7 @@ import {
   resolveWorkbenchRoleResourcesDir,
 } from "./role-resources";
 import { buildRosterClosedLine, buildRosterOpenedLine } from "./roster-notice";
+import { noteRotateOnLaunch, rotateOnLaunchPath, takeRotateOnLaunch } from "./rotate-on-launch";
 import { setWindowRole } from "./set-role";
 import { buildSilentReportReminder, createSilentReportWatch } from "./silent-report-watch";
 import {
@@ -272,6 +273,7 @@ export interface WorkbenchCliLayer {
     | "workbench:save-role-manual"
     | "workbench:reset-role-manual"
     | "workbench:inbox-badges"
+    | "workbench:quit-handoff-skip"
     | "workbench:runtime-status"
     | "workbench:list-decisions"
     | "workbench:set-online"
@@ -300,6 +302,11 @@ export interface WorkbenchCliLayer {
   /** `ffpane-canvas://` 协议：画板的原图和缩略图直接回文件（T11.0d）。 */
   readonly handleCanvasImage: (request: Request) => Promise<Response>;
   /** 终端退出（自然退出或被关闭）：放锁；自然退出时告诉监管者或上级。 */
+  /**
+   * 关软件前：开了自动换新对话、已经超了的管理者先写交接（最多等 3 分钟，用户可以不等）。
+   * docs/对话过长自动换新对话计划.md §4.3。
+   */
+  readonly prepareQuitHandoff: () => Promise<void>;
   readonly noteWindowExit: (
     windowId: string,
     exit: {
@@ -2788,6 +2795,115 @@ export async function createWorkbenchCliLayer(
     },
     notify: notifyRotate,
   });
+  const rotateOnLaunchFile = rotateOnLaunchPath(layout.rootDir);
+  /** 关软件前等管理者写交接的上限。写完马上关；用户也可以点「不等了」。 */
+  const QUIT_HANDOFF_WAIT_MS = 180_000;
+  let skipQuitHandoff: (() => void) | undefined;
+  const publishQuitHandoff = (
+    payload: import("../../shared-ipc/contracts").WorkbenchQuitHandoffEvent,
+  ): void => {
+    const browser = options.getWindow();
+    if (browser !== null && !browser.isDestroyed()) {
+      publishEvent(browser.webContents, "workbench:quit-handoff", payload);
+    }
+  };
+  /**
+   * 关软件前（docs/对话过长自动换新对话计划.md §4.3）：开了自动换新对话、已经超了的管理者，
+   * 先请它写交接，写成的记一条，下次打开续接时开新对话。没有要等的就立刻返回。
+   */
+  const prepareQuitHandoff = async (): Promise<void> => {
+    rotator.setClosing(true);
+    const waiting: {
+      readonly windowId: string;
+      readonly title: string;
+      readonly sessionId: string;
+      readonly tokens: number;
+    }[] = [];
+    for (const projectLayout of Object.values(await layouts.readAll())) {
+      for (const window of Object.values(projectLayout.windows)) {
+        const role = authRegistry.get(window.id)?.role ?? window.role;
+        const rotateAtTokens = effectiveRotateAtTokens(window.rotateAtTokens);
+        if (!rotateApplies({ role, kind: window.kind, rotateAtTokens })) {
+          continue;
+        }
+        if (findLiveTerminalId(window.id) === undefined) {
+          continue;
+        }
+        const facts = await modelEffortFacts(window.id);
+        const projectRoot = await rotateProjectRoot(window.projectId);
+        if (facts.sessionId === undefined || projectRoot === undefined) {
+          continue;
+        }
+        const size = measureContext({
+          kind: window.kind,
+          sessionId: facts.sessionId,
+          cwd: window.cwd,
+          projectRoot,
+        });
+        if (
+          size === undefined ||
+          size.tokens < rotateThreshold(rotateAtTokens, size.windowTokens)
+        ) {
+          continue;
+        }
+        waiting.push({
+          windowId: window.id,
+          title: window.title,
+          sessionId: facts.sessionId,
+          tokens: size.tokens,
+        });
+      }
+    }
+    if (waiting.length === 0) {
+      return;
+    }
+    for (const item of waiting) {
+      rotator.askForQuit(item.windowId, item.tokens);
+    }
+    const deadlineAt = Date.now() + QUIT_HANDOFF_WAIT_MS;
+    const snapshot = () =>
+      waiting.map((item) => ({
+        windowId: item.windowId,
+        title: item.title,
+        written: rotator.handoffWritten(item.windowId),
+      }));
+    let skipped = false;
+    await new Promise<void>((resolve) => {
+      let last = "";
+      const tick = (): void => {
+        const windows = snapshot();
+        const key = JSON.stringify(windows);
+        if (key !== last) {
+          last = key;
+          publishQuitHandoff({ state: "waiting", windows, deadlineAt });
+        }
+        if (skipped || windows.every((item) => item.written) || Date.now() >= deadlineAt) {
+          clearInterval(timer);
+          skipQuitHandoff = undefined;
+          resolve();
+        }
+      };
+      const timer = setInterval(tick, 500);
+      skipQuitHandoff = () => {
+        skipped = true;
+        tick();
+      };
+      tick();
+    });
+    for (const item of waiting) {
+      if (!rotator.handoffWritten(item.windowId)) {
+        continue;
+      }
+      await noteRotateOnLaunch(rotateOnLaunchFile, item.windowId, {
+        sessionId: item.sessionId,
+        tokens: item.tokens,
+        at: Date.now(),
+      }).catch((error: unknown) => {
+        console.error(`[wb-rotate] note rotate-on-launch failed: ${String(error)}`);
+      });
+    }
+    publishQuitHandoff({ state: "done" });
+  };
 
   afterIdleHook = (windowId) => {
     void modelEffortFacts(windowId).then((facts) => {
@@ -2848,7 +2964,8 @@ export async function createWorkbenchCliLayer(
         conversations: storedWindow?.conversations,
       });
       launchedThisRun.add(request.windowId);
-      // 软件重启后续接：原对话已经太长就不续接，开新对话补交接（docs/对话过长自动换新对话计划.md §4.3）。
+      // 软件重启后续接：关之前写好了交接的管理者，开新对话补交接；没写成的照旧续接
+      // （先写好再重开，docs/对话过长自动换新对话计划.md §4.3）。
       let rotatedFromTokens: number | undefined;
       if (
         resumePlan.resume &&
@@ -2859,17 +2976,14 @@ export async function createWorkbenchCliLayer(
         const role = isWorkbenchRole(request.role) ? request.role : storedWindow.role;
         const rotateAtTokens = effectiveRotateAtTokens(storedWindow.rotateAtTokens);
         if (rotateApplies({ role, kind, rotateAtTokens })) {
-          const size = measureContext({
-            kind,
-            sessionId: resumePlan.nativeSessionId,
-            cwd: request.cwd ?? storedWindow.cwd,
-            projectRoot: request.projectRoot,
-          });
-          if (
-            size !== undefined &&
-            size.tokens >= rotateThreshold(rotateAtTokens, size.windowTokens)
-          ) {
-            rotatedFromTokens = size.tokens;
+          const entry = await takeRotateOnLaunch(
+            rotateOnLaunchFile,
+            request.windowId,
+            resumePlan.nativeSessionId,
+            Date.now(),
+          ).catch(() => undefined);
+          if (entry !== undefined) {
+            rotatedFromTokens = entry.tokens;
             resumePlan = { resume: false, handoff: "restart-rotate" };
           }
         }
@@ -3032,6 +3146,10 @@ export async function createWorkbenchCliLayer(
       const manuals = await listRoleManuals(resourcesDir, overridesDir);
       const manual = manuals.find((item) => item.id === request.id);
       return { ok: true as const, content: manual?.defaultContent ?? "" };
+    },
+    "workbench:quit-handoff-skip": () => {
+      skipQuitHandoff?.();
+      return { ok: true as const };
     },
     "workbench:inbox-badges": async () => {
       const all = await layouts.readAll();
@@ -4491,6 +4609,7 @@ export async function createWorkbenchCliLayer(
       cacheDir: join(layout.rootDir, "cache", "canvas-thumbs"),
     }),
     noteWindowExit,
+    prepareQuitHandoff,
     dispose: async () => {
       // 退出时 will-quit 不等异步收尾：技能挂载目录先同步删掉
       skillMounts.releaseAllSync();

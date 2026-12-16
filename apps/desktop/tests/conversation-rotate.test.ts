@@ -28,6 +28,12 @@ import {
   rotateHandoffPagePath,
   tokensInWan,
 } from "../src/main/workbench/resume-handoff";
+import {
+  noteRotateOnLaunch,
+  ROTATE_ON_LAUNCH_MAX_AGE_MS,
+  readRotateOnLaunch,
+  takeRotateOnLaunch,
+} from "../src/main/workbench/rotate-on-launch";
 import type { WorkbenchRotateNotice } from "../src/shared-ipc/contracts";
 
 const roots: string[] = [];
@@ -142,9 +148,13 @@ describe("阈值与适用范围", () => {
     expect(rotateThreshold(0, 258_400)).toBe(0);
   });
 
-  it("只管有团队角色、读得出上下文的窗口", () => {
+  it("只管管理者、读得出上下文的窗口；执行者干活中途不被重开", () => {
     expect(rotateApplies({ role: "manager", kind: "claude", rotateAtTokens: 200_000 })).toBe(true);
-    expect(rotateApplies({ role: "worker", kind: "codex", rotateAtTokens: 200_000 })).toBe(true);
+    expect(rotateApplies({ role: "manager", kind: "codex", rotateAtTokens: 200_000 })).toBe(true);
+    expect(rotateApplies({ role: "worker", kind: "codex", rotateAtTokens: 200_000 })).toBe(false);
+    expect(rotateApplies({ role: "supervisor", kind: "claude", rotateAtTokens: 200_000 })).toBe(
+      false,
+    );
     expect(rotateApplies({ role: "none", kind: "claude", rotateAtTokens: 200_000 })).toBe(false);
     expect(rotateApplies({ role: "manager", kind: "grok", rotateAtTokens: 200_000 })).toBe(false);
     expect(rotateApplies({ role: "manager", kind: "claude", rotateAtTokens: 0 })).toBe(false);
@@ -311,8 +321,13 @@ describe("状态机", () => {
     expect(r.asked).toHaveLength(1);
   });
 
-  it("普通窗口、Grok、关了的不管", async () => {
-    for (const facts of [{ role: "none" as const }, { kind: "grok" }, { rotateAtTokens: 0 }]) {
+  it("普通窗口、执行、Grok、关了的不管", async () => {
+    for (const facts of [
+      { role: "none" as const },
+      { role: "worker" as const },
+      { kind: "grok" },
+      { rotateAtTokens: 0 },
+    ]) {
       const r = rig({ tokens: 900_000, facts });
       await r.rotator.onTurnEnd("w");
       expect(r.asked).toEqual([]);
@@ -326,6 +341,61 @@ describe("状态机", () => {
     r.rotator.onHandoffWritten("w");
     await r.rotator.onTurnEnd("w");
     expect(r.rotated).toEqual([]);
+  });
+});
+
+describe("关软件前", () => {
+  it("请它写交接；写成了查得到；关的时候一轮结束不再换", async () => {
+    const r = rig({ tokens: 390_000 });
+    r.rotator.setClosing(true);
+    expect(r.rotator.askForQuit("w", 390_000)).toBe("asked");
+    expect(r.asked).toHaveLength(1);
+    expect(r.asked[0]).toContain("软件马上要关了");
+    expect(r.asked[0]).toContain("交接-w");
+    expect(r.rotator.handoffWritten("w")).toBe(false);
+    r.rotator.onHandoffWritten("w");
+    expect(r.rotator.handoffWritten("w")).toBe(true);
+    await r.rotator.onTurnEnd("w");
+    expect(r.rotated).toEqual([]);
+  });
+
+  it("运行中已经请过、写好了：不再请，直接算写好", async () => {
+    const r = rig({ tokens: 390_000, facts: { ready: false } });
+    r.setFacts({ ready: true });
+    await r.rotator.onTurnEnd("w");
+    r.rotator.onHandoffWritten("w");
+    r.rotator.setClosing(true);
+    expect(r.rotator.askForQuit("w", 390_000)).toBe("written");
+    expect(r.asked).toHaveLength(1);
+  });
+
+  it("运行中请过、还没写：不再发一遍，等它写", async () => {
+    const r = rig({ tokens: 390_000 });
+    await r.rotator.onTurnEnd("w");
+    expect(r.rotator.askForQuit("w", 390_000)).toBe("asked");
+    expect(r.asked).toHaveLength(1);
+  });
+});
+
+describe("下次打开时用的记录", () => {
+  it("编号对得上才算，取了就删；对不上、过期的不算", async () => {
+    const file = join(tempDir(), "rotate-on-launch.json");
+    const now = 2_000_000_000_000;
+    await noteRotateOnLaunch(file, "w1", { sessionId: "s1", tokens: 390_000, at: now });
+    await noteRotateOnLaunch(file, "w2", { sessionId: "s2", tokens: 210_000, at: now });
+    await noteRotateOnLaunch(file, "w3", { sessionId: "s3", tokens: 210_000, at: now });
+    expect(await takeRotateOnLaunch(file, "w1", "s1", now + 1000)).toEqual({
+      sessionId: "s1",
+      tokens: 390_000,
+      at: now,
+    });
+    expect(await takeRotateOnLaunch(file, "w1", "s1", now + 1000)).toBeUndefined();
+    expect(await takeRotateOnLaunch(file, "w2", "other", now)).toBeUndefined();
+    expect(Object.keys(await readRotateOnLaunch(file))).toEqual(["w3"]);
+    expect(
+      await takeRotateOnLaunch(file, "w3", "s3", now + ROTATE_ON_LAUNCH_MAX_AGE_MS + 1),
+    ).toBeUndefined();
+    expect(await takeRotateOnLaunch(join(tempDir(), "none.json"), "w", "s", now)).toBeUndefined();
   });
 });
 
@@ -362,7 +432,7 @@ describe("交接文字", () => {
     expect(text).toContain("任务账本");
   });
 
-  it("重启时太长：说明为省用量开了新对话；没有交接页就看近况", () => {
+  it("重启时太长：说明关之前写好了交接、开了新对话；没有交接页就看近况", () => {
     const text = resumeHandoffText({
       reason: "restart-rotate",
       title: "执行一",
@@ -371,6 +441,7 @@ describe("交接文字", () => {
       contextTokens: 250_000,
     });
     expect(text).toContain("软件重启过");
+    expect(text).toContain("关之前你写好了交接");
     expect(text).toContain("约 25 万");
     expect(text).toContain("没留下交接页");
     expect(text).not.toContain("管理者-近况");
