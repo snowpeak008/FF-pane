@@ -381,7 +381,7 @@ test("画板分页：每页 10 张、翻页、大图跨页、换每页张数、�
   }
 });
 
-test("画板左边的任务清单：按状态分组、已完成折起来、账本变了跟着变、能收起（2026-12-12）", async () => {
+test("任务清单是独立界面：任务 ID 能复制、按状态分组、已完成折起来、账本变了跟着变、和画板互斥（2026-12-17）", async () => {
   const projectDir = mkdtempSync(join(tmpdir(), "ffpane-e2e-canvas-tasks-"));
   seedCanvas(projectDir);
   const tasksDir = join(projectDir, ".ffpane", "tasks");
@@ -425,29 +425,41 @@ test("画板左边的任务清单：按状态分组、已完成折起来、账�
     await createProject(launched, projectDir, "E2E Canvas Tasks");
     await page.getByRole("button", { name: /^E2E Canvas Tasks/ }).click();
     await gotoRoute(page, "/workbench");
+    // 画板里没有任务清单了。
     await page.getByTestId("open-canvas").click();
-
-    const list = page.getByTestId("canvas-task-list");
-    await expect(list).toBeVisible();
-    await expect(page.getByTestId("canvas-task-open-count")).toHaveText("Open: 4");
-    await expect(page.getByTestId("canvas-task-group-doing")).toHaveAttribute("data-count", "1");
-    await expect(page.getByTestId("canvas-task-group-doing")).toContainText("Worker 1");
-    await expect(page.getByTestId("canvas-task-group-doing")).toContainText("half way");
-    await expect(page.getByTestId("canvas-task-group-stuck")).toContainText("Task t-blocked");
+    await expect(page.getByTestId("canvas-card")).toHaveCount(2);
+    await expect(page.getByTestId("task-board")).toHaveCount(0);
+    // 点「任务」进任务自己的界面，画板跟着关掉。
+    await page.getByTestId("open-tasks").click();
+    const board = page.getByTestId("task-board");
+    await expect(board).toBeVisible();
+    await expect(page.getByTestId("canvas-card")).toHaveCount(0);
+    await expect(page.getByTestId("task-open-count")).toHaveText("Open: 4");
+    await expect(page.getByTestId("task-group-doing")).toHaveAttribute("data-count", "1");
+    await expect(page.getByTestId("task-group-doing")).toContainText("Worker 1");
+    await expect(page.getByTestId("task-group-doing")).toContainText("half way");
+    await expect(page.getByTestId("task-group-stuck")).toContainText("Task t-blocked");
     // 子任务挂在同组的父任务下面。
-    const todoItems = page.getByTestId("canvas-task-group-todo").getByTestId("canvas-task-item");
+    const todoItems = page.getByTestId("task-group-todo").getByTestId("task-item");
     await expect(todoItems.nth(0)).toHaveAttribute("data-task-id", "t-todo");
     await expect(todoItems.nth(1)).toHaveAttribute("data-task-id", "t-todo-sub");
     await expect(todoItems.nth(1)).toHaveAttribute("data-depth", "1");
+    // 每条写出任务 ID，点一下复制。
+    await expect(todoItems.nth(0).getByTestId("task-id")).toHaveText("t-todo");
+    await launched.app.evaluate(({ clipboard }) => clipboard.writeText(""));
+    await page.locator('[data-task-id="t-blocked"]').getByTestId("task-id").click();
+    await expect
+      .poll(() => launched.app.evaluate(({ clipboard }) => clipboard.readText()))
+      .toBe("t-blocked");
     // 没完成又两天没动静的标出来；刚更新的写「刚刚」。
     const blocked = page.locator('[data-task-id="t-blocked"]');
     await expect(blocked).toHaveAttribute("data-stale", "true");
-    await expect(blocked.getByTestId("canvas-task-age")).toHaveText("No update · 3 d ago");
-    await expect(todoItems.nth(0).getByTestId("canvas-task-age")).toHaveText("just now");
+    await expect(blocked.getByTestId("task-age")).toHaveText("No update · 3 d ago");
+    await expect(todoItems.nth(0).getByTestId("task-age")).toHaveText("just now");
     // 点一条展开看完整的执行情况，再点收回。
-    const doingButton = page.locator('[data-task-id="t-doing"] button');
+    const doingButton = page.locator('[data-task-id="t-doing"] button').first();
     await expect(doingButton).toHaveAttribute("aria-expanded", "false");
-    const progress = page.locator('[data-task-id="t-doing"]').getByTestId("canvas-task-progress");
+    const progress = page.locator('[data-task-id="t-doing"]').getByTestId("task-progress");
     const foldedHeight = (await progress.boundingBox())?.height ?? 0;
     await doingButton.click();
     await expect(doingButton).toHaveAttribute("aria-expanded", "true");
@@ -456,15 +468,15 @@ test("画板左边的任务清单：按状态分组、已完成折起来、账�
       .toBeGreaterThan(foldedHeight * 2);
     await doingButton.click();
     await expect(doingButton).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByTestId("canvas-task-group-review")).toHaveCount(0);
+    await expect(page.getByTestId("task-group-review")).toHaveCount(0);
     // 已完成默认折起来，点开才看到。
-    const done = page.getByTestId("canvas-task-group-done");
+    const done = page.getByTestId("task-group-done");
     await expect(done).toHaveAttribute("data-count", "1");
-    await expect(done.getByTestId("canvas-task-item")).toHaveCount(0);
-    await page.getByTestId("canvas-task-group-toggle-done").click();
-    await expect(done.getByTestId("canvas-task-item")).toHaveText(/Task t-done/);
+    await expect(done.getByTestId("task-item")).toHaveCount(0);
+    await page.getByTestId("task-group-toggle-done").click();
+    await expect(done.getByTestId("task-item")).toHaveText(/Task t-done/);
 
-    // 账本变了（执行者交了检查、管理者又排了一条），不用关画板，清单跟着变。
+    // 账本变了（执行者交了检查、管理者又排了一条），不用关清单，跟着变。
     writeActive([
       ledgerTask("t-doing", "submitted", { updatedAt: now + 1000 }),
       ledgerTask("t-todo", "todo"),
@@ -472,47 +484,21 @@ test("画板左边的任务清单：按状态分组、已完成折起来、账�
       ledgerTask("t-blocked", "blocked"),
       ledgerTask("t-new", "todo", { updatedAt: now + 2000 }),
     ]);
-    await expect(page.getByTestId("canvas-task-group-review")).toContainText("Task t-doing");
-    await expect(page.getByTestId("canvas-task-group-doing")).toHaveCount(0);
-    await expect(page.getByTestId("canvas-task-group-todo")).toHaveAttribute("data-count", "3");
+    await expect(page.getByTestId("task-group-review")).toContainText("Task t-doing");
+    await expect(page.getByTestId("task-group-doing")).toHaveCount(0);
+    await expect(page.getByTestId("task-group-todo")).toHaveAttribute("data-count", "3");
     await expect(
-      page.getByTestId("canvas-task-group-todo").getByTestId("canvas-task-item").first(),
+      page.getByTestId("task-group-todo").getByTestId("task-item").first(),
     ).toHaveAttribute("data-task-id", "t-new");
-    await expect(page.getByTestId("canvas-card")).toHaveCount(2);
 
-    // 拖右边的竖条加宽 100 像素，关了再开还是这么宽。
-    const before = (await list.boundingBox())?.width ?? 0;
-    const handle = await page.getByTestId("canvas-task-resize").boundingBox();
-    if (handle === null) {
-      throw new Error("找不到拖宽度的竖条");
-    }
-    const y = handle.y + handle.height / 2;
-    const x = handle.x + handle.width / 2;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(x + 50, y);
-    await page.mouse.move(x + 100, y);
-    await page.mouse.up();
-    await expect
-      .poll(async () => (await list.boundingBox())?.width ?? 0)
-      .toBeCloseTo(before + 100, -1);
+    // Esc 关掉；开画板时任务清单不在。
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(board).toHaveCount(0);
+    await page.getByTestId("open-tasks").click();
+    await expect(board).toBeVisible();
     await page.getByTestId("open-canvas").click();
-    await expect
-      .poll(async () => (await list.boundingBox())?.width ?? 0)
-      .toBeCloseTo(before + 100, -1);
-
-    // 收起来，关了再开还是收着。
-    await page.getByTestId("canvas-task-toggle").click();
-    await expect(list).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await page.getByTestId("open-canvas").click();
+    await expect(board).toHaveCount(0);
     await expect(page.getByTestId("canvas-card")).toHaveCount(2);
-    await expect(page.getByTestId("canvas-task-list")).toHaveCount(0);
-    await page.getByTestId("canvas-task-toggle").click();
-    await expect(page.getByTestId("canvas-task-list")).toBeVisible();
   } finally {
     await launched.cleanup();
     rmSync(projectDir, { recursive: true, force: true });

@@ -487,37 +487,40 @@
       "imageTotal": "Images: {{count}}",
       "pageSize": "Per page",
       "versionCount": "{{count}} versions",
-      "versionN": "Version {{n}}",
-      "tasks": {
-        "toggle": "Tasks",
-        "title": "Tasks",
-        "openCount": "Open: {{count}}",
-        "empty": "The manager hasn't planned any tasks yet.",
-        "loadFailed": "Couldn't read the task ledger.",
-        "recovered": "The ledger file was damaged; showing the latest backup.",
-        "unassigned": "Not assigned yet",
-        "subtaskOf": "Part of: {{title}}",
-        "group": {
-          "doing": "In progress ({{count}})",
-          "review": "To review ({{count}})",
-          "todo": "To do ({{count}})",
-          "stuck": "Stuck ({{count}})",
-          "done": "Finished ({{count}})"
-        },
-        "status": {
-          "rework": "Rework",
-          "failed": "Failed",
-          "cancelled": "Cancelled"
-        },
-        "age": {
-          "now": "just now",
-          "minutes": "{{count}} min ago",
-          "hours": "{{count}} h ago",
-          "days": "{{count}} d ago"
-        },
-        "stale": "No update · {{age}}",
-        "unreadable": "The ledger file is damaged and no backup could be read: the list is empty for now, which doesn't mean there are no tasks."
-      }
+      "versionN": "Version {{n}}"
+    },
+    "taskBoard": {
+      "open": "Task list",
+      "close": "Close task list",
+      "copyId": "Copy task ID",
+      "copied": "Copied {{id}}",
+      "title": "Tasks",
+      "openCount": "Open: {{count}}",
+      "empty": "The manager hasn't planned any tasks yet.",
+      "loadFailed": "Couldn't read the task ledger.",
+      "recovered": "The ledger file was damaged; showing the latest backup.",
+      "unassigned": "Not assigned yet",
+      "subtaskOf": "Part of: {{title}}",
+      "group": {
+        "doing": "In progress ({{count}})",
+        "review": "To review ({{count}})",
+        "todo": "To do ({{count}})",
+        "stuck": "Stuck ({{count}})",
+        "done": "Finished ({{count}})"
+      },
+      "status": {
+        "rework": "Rework",
+        "failed": "Failed",
+        "cancelled": "Cancelled"
+      },
+      "age": {
+        "now": "just now",
+        "minutes": "{{count}} min ago",
+        "hours": "{{count}} h ago",
+        "days": "{{count}} d ago"
+      },
+      "stale": "No update · {{age}}",
+      "unreadable": "The ledger file is damaged and no backup could be read: the list is empty for now, which doesn't mean there are no tasks."
     },
     "drawer": {
       "noProject": "Choose a project before opening the workbench panel.",

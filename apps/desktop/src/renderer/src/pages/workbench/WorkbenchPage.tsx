@@ -4,7 +4,7 @@
  */
 
 import { isAiWorkbenchKind } from "@ff-pane/shared";
-import { Image, SquareTerminal } from "lucide-react";
+import { Image, ListChecks, SquareTerminal } from "lucide-react";
 import { type ReactElement, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -27,6 +27,7 @@ import { useInvokeQuery } from "../../ipc/useInvokeQuery";
 import { PageHeader } from "../../layout/PageHeader";
 import { useWorkbenchStore } from "../../stores/workbench";
 import { useWorkbenchCanvasStore } from "../../stores/workbench-canvas";
+import { openCanvasOnly, useWorkbenchTasksStore } from "../../stores/workbench-tasks";
 import { RemoteRecordsButton } from "../remote/RemoteRecordsButton";
 import { RemoteSessionsBadge } from "../remote/RemoteSessionsBadge";
 import { GridLayout } from "./GridLayout";
@@ -37,6 +38,7 @@ import { WorkbenchCanvasPanel } from "./WorkbenchCanvasPanel";
 import { WorkbenchDecisions } from "./WorkbenchDecisions";
 import { WorkbenchDrawer } from "./WorkbenchDrawer";
 import { WorkbenchResourcesIcon, WorkbenchRuntimeBar } from "./WorkbenchRuntimeBar";
+import { WorkbenchTasksPanel } from "./WorkbenchTasksPanel";
 import { useWindowDrag } from "./window-drag";
 
 export function WorkbenchPage(): ReactElement {
@@ -384,6 +386,19 @@ export function WorkbenchPage(): ReactElement {
             <RemoteRecordsButton projectId={entry.id} />
             <LinkTasksBadge projectId={entry.id} />
             <WorkbenchResourcesIcon />
+            <Tooltip content={t("workbench.taskBoard.open")}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="px-1.5"
+                data-testid="open-tasks"
+                aria-label={t("workbench.taskBoard.open")}
+                onClick={() => useWorkbenchTasksStore.getState().openTasks()}
+              >
+                <ListChecks aria-hidden size={14} />
+              </Button>
+            </Tooltip>
             <Tooltip
               content={
                 canvasPending > 0
@@ -403,7 +418,7 @@ export function WorkbenchPage(): ReactElement {
                     ? t("workbench.canvas.pendingHint", { count: canvasPending })
                     : t("workbench.canvas.open")
                 }
-                onClick={() => useWorkbenchCanvasStore.getState().openCanvas(null)}
+                onClick={() => openCanvasOnly(null)}
               >
                 <Image aria-hidden size={14} />
                 {canvasPending > 0 ? (
@@ -478,6 +493,7 @@ export function WorkbenchPage(): ReactElement {
         )}
         <WorkbenchDrawer projectId={entry.id} />
         <WorkbenchCanvasPanel key={entry.id} projectId={entry.id} />
+        <WorkbenchTasksPanel key={`tasks-${entry.id}`} projectId={entry.id} />
       </div>
       <ConfirmDialog
         open={confirmCloseTabId !== null}

@@ -41,7 +41,6 @@ import { useSubscription } from "../../ipc/useSubscription";
 import { cn } from "../../lib/cn";
 import { useWorkbenchCanvasStore } from "../../stores/workbench-canvas";
 import { CanvasGrid } from "./CanvasGrid";
-import { CanvasTaskList } from "./CanvasTaskList";
 import { CanvasViewer } from "./CanvasViewer";
 
 /** 画板里每个路径最近一次放进来的时间，当图片地址的版本号用（同一路径换了图会重新取）。 */
@@ -76,17 +75,6 @@ const RELOAD_COALESCE_MS = 250;
 
 const EMPTY_NOTES: Readonly<Record<string, CanvasImageNote>> = {};
 
-/** 左边任务清单开没开，记在这台电脑上（默认开着）。 */
-const TASK_LIST_KEY = "ffpane.canvas.taskList";
-
-function readTaskListOpen(): boolean {
-  try {
-    return window.localStorage.getItem(TASK_LIST_KEY) !== "closed";
-  } catch {
-    return true;
-  }
-}
-
 /** 画板上面又开了一个对话框（比如彻底删除的确认）：键盘交给它。 */
 export function overlayDialogOpen(): boolean {
   return (
@@ -118,7 +106,6 @@ export function WorkbenchCanvasPanel({
   const [board, setBoard] = useState<CanvasBoard | null>(null);
   const [trash, setTrash] = useState<readonly WorkbenchCanvasTrashEntryView[]>([]);
   const [showTrash, setShowTrash] = useState(false);
-  const [showTasks, setShowTasks] = useState(readTaskListOpen);
   const [purging, setPurging] = useState<{ readonly trashId?: string } | null>(null);
   /** 最近看过、找到的那张，格子上框出来。 */
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -644,24 +631,6 @@ export function WorkbenchCanvasPanel({
         <Button
           type="button"
           size="sm"
-          variant={showTasks ? "secondary" : "ghost"}
-          data-testid="canvas-task-toggle"
-          aria-pressed={showTasks}
-          onClick={() => {
-            const next = !showTasks;
-            setShowTasks(next);
-            try {
-              window.localStorage.setItem(TASK_LIST_KEY, next ? "open" : "closed");
-            } catch {
-              // 记不住就算了
-            }
-          }}
-        >
-          {t("workbench.canvas.tasks.toggle")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
           variant="secondary"
           data-testid="canvas-trash-toggle"
           onClick={() => setShowTrash((value) => !value)}
@@ -751,7 +720,6 @@ export function WorkbenchCanvasPanel({
         ×
       </button>
       <div className="flex min-h-0 flex-1">
-        {showTasks ? <CanvasTaskList projectId={projectId} /> : null}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {shown.length === 0 ? (
             <p className="px-3 py-4 text-sm text-fg-muted">

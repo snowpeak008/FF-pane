@@ -487,37 +487,40 @@
       "imageTotal": "共 {{count}} 张",
       "pageSize": "每页",
       "versionCount": "{{count}} 版",
-      "versionN": "版本 {{n}}",
-      "tasks": {
-        "toggle": "任务",
-        "title": "任务清单",
-        "openCount": "未完成 {{count}}",
-        "empty": "管理者还没有排任务。",
-        "loadFailed": "读不到任务账本。",
-        "recovered": "账本文件坏了，显示的是最近一份备份。",
-        "unassigned": "还没派出去",
-        "subtaskOf": "属于：{{title}}",
-        "group": {
-          "doing": "进行中（{{count}}）",
-          "review": "待检查（{{count}}）",
-          "todo": "待做（{{count}}）",
-          "stuck": "卡住（{{count}}）",
-          "done": "已完成（{{count}}）"
-        },
-        "status": {
-          "rework": "返工",
-          "failed": "失败",
-          "cancelled": "已取消"
-        },
-        "age": {
-          "now": "刚刚",
-          "minutes": "{{count}} 分钟前",
-          "hours": "{{count}} 小时前",
-          "days": "{{count}} 天前"
-        },
-        "stale": "久没动静 · {{age}}",
-        "unreadable": "账本文件坏了，备份也读不了：这里先显示空的，不代表没有任务。"
-      }
+      "versionN": "版本 {{n}}"
+    },
+    "taskBoard": {
+      "open": "任务清单",
+      "close": "关闭任务清单",
+      "copyId": "复制任务 ID",
+      "copied": "已复制 {{id}}",
+      "title": "任务清单",
+      "openCount": "未完成 {{count}}",
+      "empty": "管理者还没有排任务。",
+      "loadFailed": "读不到任务账本。",
+      "recovered": "账本文件坏了，显示的是最近一份备份。",
+      "unassigned": "还没派出去",
+      "subtaskOf": "属于：{{title}}",
+      "group": {
+        "doing": "进行中（{{count}}）",
+        "review": "待检查（{{count}}）",
+        "todo": "待做（{{count}}）",
+        "stuck": "卡住（{{count}}）",
+        "done": "已完成（{{count}}）"
+      },
+      "status": {
+        "rework": "返工",
+        "failed": "失败",
+        "cancelled": "已取消"
+      },
+      "age": {
+        "now": "刚刚",
+        "minutes": "{{count}} 分钟前",
+        "hours": "{{count}} 小时前",
+        "days": "{{count}} 天前"
+      },
+      "stale": "久没动静 · {{age}}",
+      "unreadable": "账本文件坏了，备份也读不了：这里先显示空的，不代表没有任务。"
     },
     "drawer": {
       "noProject": "先选一个项目，再打开工作台面板。",

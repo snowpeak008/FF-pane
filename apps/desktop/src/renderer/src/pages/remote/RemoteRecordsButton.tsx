@@ -97,8 +97,8 @@ export function RemoteRecordsButton({
   const folder = folders[Math.min(folderIndex, folders.length - 1)];
   const ageText = (age: TaskAge): string =>
     age.unit === "now"
-      ? t("workbench.canvas.tasks.age.now")
-      : t(`workbench.canvas.tasks.age.${age.unit}`, { count: age.count });
+      ? t("workbench.taskBoard.age.now")
+      : t(`workbench.taskBoard.age.${age.unit}`, { count: age.count });
 
   return (
     <>
@@ -167,7 +167,7 @@ export function RemoteRecordsButton({
                             data-testid={`remote-records-group-${group.key}`}
                           >
                             <h4 className="mb-1 font-medium text-fg-muted">
-                              {t(`workbench.canvas.tasks.group.${group.key}`, {
+                              {t(`workbench.taskBoard.group.${group.key}`, {
                                 count: group.items.length,
                               })}
                             </h4>
@@ -180,7 +180,7 @@ export function RemoteRecordsButton({
                                 >
                                   <span className="text-fg">{item.title}</span>
                                   <span className="ml-2 text-fg-muted">
-                                    {item.assignee ?? t("workbench.canvas.tasks.unassigned")} ·{" "}
+                                    {item.assignee ?? t("workbench.taskBoard.unassigned")} ·{" "}
                                     {ageText(taskAgeOf(item.updatedAt, now))}
                                   </span>
                                   {item.progress !== undefined ? (
