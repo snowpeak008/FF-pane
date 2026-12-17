@@ -5,7 +5,11 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cleanSandboxOutsideCommands, sandboxOutsideCommandsNote } from "@ff-pane/shared";
+import {
+  cleanSandboxOutsideCommands,
+  offersRunOutside,
+  sandboxOutsideCommandsNote,
+} from "@ff-pane/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { baseEnvForCreate } from "../src/main/terminal/manager";
 import { formatResetsIn } from "../src/main/workbench/api-error-tracker";
@@ -233,6 +237,14 @@ describe("7A：沙盒外能跑的程序", () => {
     expect(cleaned.invalid).toEqual(["python -m pytest", "a; b", "tools/run.exe"]);
     expect(sandboxOutsideCommandsNote([])).toBeUndefined();
     expect(sandboxOutsideCommandsNote(["MuseScore4"])).toContain("ffpane_run_outside");
+  });
+
+  it("可改可跑和全放开都给沙盒外程序（Codex 全放开仍在沙盒里，2026-12-17 Unity 现场）", () => {
+    expect(offersRunOutside("edit-exec")).toBe(true);
+    expect(offersRunOutside("yolo")).toBe(true);
+    expect(offersRunOutside("edit")).toBe(false);
+    expect(offersRunOutside("read-only")).toBe(false);
+    expect(offersRunOutside(undefined)).toBe(false);
   });
 
   it("只认登记的那一项（不分大小写、斜杠方向）", () => {

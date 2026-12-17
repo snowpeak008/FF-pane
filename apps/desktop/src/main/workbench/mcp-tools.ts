@@ -20,6 +20,7 @@ import {
   type MemoryCategory,
   type MemoryEntry,
   type MemoryEntryId,
+  offersRunOutside,
   type WorkbenchOpenedBy,
   type WorkbenchPermissionLevel,
   type WorkbenchRole,
@@ -1878,7 +1879,7 @@ async function runOutside(
   args: Readonly<Record<string, unknown>>,
   deps: WorkbenchToolDeps,
 ): Promise<ToolTextResult> {
-  if (caller.permission !== "edit-exec" && caller.permission !== "yolo") {
+  if (!offersRunOutside(caller.permission)) {
     return fail("这一档不能跑命令，ffpane_run_outside 也不能用。");
   }
   const runner = deps.outsideRunner;

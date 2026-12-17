@@ -7,6 +7,17 @@
  * 账户跑这些程序（不经 shell），别的命令照旧在沙盒里。
  */
 
+import type { WorkbenchPermissionLevel } from "./workbench-permission.js";
+
+/**
+ * 哪些档能用沙盒外程序（工具清单、角色说明、调用三处共用）。
+ * 全放开也要给：Codex 的全放开仍在 workspace-write 沙盒里（T11.8），命令照样用沙盒账户跑。
+ * 2026-12-17 现场：清单只给了可改可跑，管理者开的 GPT 全放开窗口看不到工具，Unity 授权被拒。
+ */
+export function offersRunOutside(permission: WorkbenchPermissionLevel | undefined): boolean {
+  return permission === "edit-exec" || permission === "yolo";
+}
+
 /** 一条最长多少字。 */
 export const SANDBOX_OUTSIDE_COMMAND_MAX = 260;
 
@@ -62,8 +73,8 @@ export function sandboxOutsideCommandsNote(commands: readonly string[]): string 
   return [
     "## 沙盒外的程序",
     "",
-    `你的命令都在沙盒账户里跑。用户登记了这几个程序可以在沙盒外（以用户本人的账户）跑：${list}。`,
-    "- 只有任务确实需要、沙盒里做不成时才用（比如要用用户账户下装的音源、要本机网络端口的测试）。",
+    `沙盒账户里跑的命令用不了用户账户下的授权和东西。用户登记了这几个程序可以在沙盒外（以用户本人的账户）跑：${list}。`,
+    "- 只有任务确实需要、沙盒里做不成时才用（比如要用用户账户下装的音源、要用户账户授权的 Unity、要本机网络端口的测试）。",
     "- 用 `ffpane_run_outside` 跑：command 写登记的那一项原样，参数放 args 数组，cwd 写项目或项目外可写目录里的目录。不经 shell，不能拼命令。",
     "- 跑得久的先返回 jobId，用 `ffpane_run_outside` 带 jobId 接着等。",
     "- 名单外的事在沙盒里做不了，就做完其余再 `ffpane_report` 说明，别想办法绕出沙盒。",

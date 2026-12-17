@@ -27,6 +27,7 @@ import {
   isWorkbenchRole,
   isWorkbenchRoleManualId,
   locatePath,
+  offersRunOutside,
   type ProjectId,
   type Provider,
   sandboxOutsideCommandsNote,
@@ -1543,7 +1544,7 @@ export async function createWorkbenchCliLayer(
           }
         }
         const runOutside =
-          view.permission === "edit-exec" &&
+          offersRunOutside(view.permission) &&
           (await outsideProgramsOf(view.projectId)).programs.length > 0;
         return workbenchToolsFor({ remote, runOutside });
       },
@@ -2029,9 +2030,9 @@ export async function createWorkbenchCliLayer(
           remoteNote = undefined;
         }
       }
-      // 可改可跑档：用户登记了沙盒外能跑的程序，告诉它有哪些、怎么用（§7A）。
+      // 可改可跑、全放开档：用户登记了沙盒外能跑的程序，告诉它有哪些、怎么用（§7A）。
       let outsideNote: string | undefined;
-      if (projectId !== undefined && permission === "edit-exec") {
+      if (projectId !== undefined && offersRunOutside(permission)) {
         outsideNote = sandboxOutsideCommandsNote((await outsideProgramsOf(projectId)).programs);
       }
       const text = [baseText.trimEnd(), remoteNote, outsideNote]
