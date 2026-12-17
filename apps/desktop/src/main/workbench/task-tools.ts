@@ -6,20 +6,25 @@
 import { findLinkDef } from "../external-links/links";
 import {
   applyTransition,
+  canonicalTaskId,
   findOverlapping,
   isTaskOpen,
   type LedgerTask,
   LINK_ROLE,
   linkWindowId,
-  newTaskId,
+  parseTaskId,
   rollupParentStatus,
+  sameTaskId,
   sortForManager,
+  TASK_TYPE_GUIDE,
   type TaskAllow,
   type TaskParty,
   type TaskStatus,
+  type TaskType,
   type TaskVerdict,
+  taskTypeOf,
 } from "./task-ledger";
-import { readOpenLedger, updateLedger } from "./task-ledger-store";
+import { readOpenLedger, type TaskIdIssuer, updateLedger } from "./task-ledger-store";
 
 export const TASK_ACTIONS = [
   "list",
@@ -138,12 +143,27 @@ function need(value: string | undefined, name: string): string {
   return value;
 }
 
+/** 任务编号参数：新编号不分大小写、可带前导 0（feat-0128 也认）。 */
+function idArg(value: unknown): string | undefined {
+  const raw = text(value, 40);
+  return raw === undefined ? undefined : canonicalTaskId(raw);
+}
+
+/** 类型参数：六种之一，不分大小写。 */
+function typeArg(value: unknown, name: string): TaskType {
+  const type = taskTypeOf(value);
+  if (type === undefined) {
+    throw new TaskError(`${name} 要填任务类型：${TASK_TYPE_GUIDE}。`);
+  }
+  return type;
+}
+
 function partyOf(who: { id: string; title: string; role: string }): TaskParty {
   return { windowId: who.id, title: who.title, role: who.role };
 }
 
 function pick(open: readonly LedgerTask[], id: string): LedgerTask {
-  const found = open.find((task) => task.id === id);
+  const found = open.find((task) => sameTaskId(task.id, id));
   if (found === undefined) {
     throw new TaskError(`账本里没有未完成的任务 ${id}。`);
   }
@@ -184,6 +204,7 @@ function withRollup(tasks: readonly LedgerTask[], now: number): LedgerTask[] {
 }
 
 function blank(
+  id: string,
   caller: TaskToolCaller,
   now: number,
   title: string,
@@ -194,7 +215,7 @@ function blank(
   source: string | undefined,
 ): LedgerTask {
   return {
-    id: newTaskId(),
+    id,
     ...(parentId !== undefined ? { parentId } : {}),
     title,
     detail,
@@ -250,7 +271,7 @@ function allowTask(
   open: readonly LedgerTask[],
   now: number,
 ): Outcome {
-  const task = pick(open, need(text(args["taskId"], 40), "taskId"));
+  const task = pick(open, need(idArg(args["taskId"]), "taskId"));
   const list = (value: unknown, max: number): string[] =>
     Array.isArray(value)
       ? value
@@ -294,11 +315,14 @@ function add(
   args: Args,
   open: readonly LedgerTask[],
   now: number,
+  ids: TaskIdIssuer,
 ): Outcome {
+  const type = typeArg(args["type"], "type");
   const title = need(text(args["title"], 120), "title");
   const detail = text(args["detail"], 2000) ?? "";
   const acceptance = need(text(args["acceptance"], 500), "acceptance（验收标准）");
-  const parentId = text(args["parentId"], 40);
+  const parentArg = idArg(args["parentId"]);
+  const parentId = parentArg === undefined ? undefined : pick(open, parentArg).id;
   if (parentId !== undefined) {
     if (pick(open, parentId).parentId !== undefined) {
       throw new TaskError("只拆一层：子任务下面不能再挂子任务。");
@@ -313,13 +337,14 @@ function add(
     }
   }
   const task = blank(
+    ids.next(type),
     caller,
     now,
     title,
     detail,
     acceptance,
     parentId,
-    text(args["after"], 40),
+    idArg(args["after"]),
     text(args["source"], 60),
   );
   return { tasks: [...open, task], result: { created: task.id, title } };
@@ -330,15 +355,19 @@ function split(
   args: Args,
   open: readonly LedgerTask[],
   now: number,
+  ids: TaskIdIssuer,
 ): Outcome {
-  const parentId = need(text(args["parentId"], 40), "parentId");
-  if (pick(open, parentId).parentId !== undefined) {
+  const parent = pick(open, need(idArg(args["parentId"]), "parentId"));
+  const parentId = parent.id;
+  if (parent.parentId !== undefined) {
     throw new TaskError("只拆一层：子任务下面不能再拆。");
   }
+  // 子任务的类型：每条自己写的 > 这次统一写的 > 父任务的（老编号的父任务没有类型，就必须写）。
+  const fallbackType = taskTypeOf(args["type"]) ?? parseTaskId(parentId)?.type;
   const subs = args["subtasks"];
   if (!Array.isArray(subs) || subs.length < 2 || subs.length > 10) {
     throw new TaskError(
-      "subtasks 要 2 到 10 条，每条写 title、acceptance，可选 detail、after（第几条之后，从 1 数）。",
+      "subtasks 要 2 到 10 条，每条写 title、acceptance，可选 type、detail、after（第几条之后，从 1 数）。",
     );
   }
   const made: LedgerTask[] = [];
@@ -348,8 +377,13 @@ function split(
     const prior = index !== undefined ? made[index - 1] : undefined;
     const title = need(text(sub["title"], 120), "subtasks[].title");
     const acceptance = need(text(sub["acceptance"], 500), "subtasks[].acceptance");
+    const type =
+      sub["type"] !== undefined || fallbackType === undefined
+        ? typeArg(sub["type"], "subtasks[].type")
+        : fallbackType;
     made.push(
       blank(
+        ids.next(type),
         caller,
         now,
         title,
@@ -373,7 +407,7 @@ function assign(
   target: TaskParty | undefined,
   isWindowRunning: ((windowId: string) => boolean) | undefined,
 ): Outcome {
-  const task = pick(open, need(text(args["taskId"], 40), "taskId"));
+  const task = pick(open, need(idArg(args["taskId"]), "taskId"));
   if (target === undefined) {
     throw new TaskError("找不到要派的窗口，windowId 要填本项目里的窗口。");
   }
@@ -406,7 +440,7 @@ function assignToLink(
   now: number,
   linkId: string,
 ): Outcome {
-  const task = pick(open, need(text(args["taskId"], 40), "taskId"));
+  const task = pick(open, need(idArg(args["taskId"]), "taskId"));
   const def = findLinkDef(linkId);
   if (def === undefined) {
     throw new TaskError(`不认识的外链：${linkId}。现在能派的外链：antigravity。`);
@@ -454,7 +488,7 @@ function verdict(
   open: readonly LedgerTask[],
   now: number,
 ): Outcome {
-  const task = pick(open, need(text(args["taskId"], 40), "taskId"));
+  const task = pick(open, need(idArg(args["taskId"]), "taskId"));
   const result = args["result"];
   if (result !== "pass" && result !== "rework") {
     throw new TaskError("result 只能是 pass 或 rework。");
@@ -490,7 +524,7 @@ function close(
   open: readonly LedgerTask[],
   now: number,
 ): Outcome {
-  const task = pick(open, need(text(args["taskId"], 40), "taskId"));
+  const task = pick(open, need(idArg(args["taskId"]), "taskId"));
   const reason = text(args["reason"], 500);
   if (open.some((item) => item.parentId === task.id && isTaskOpen(item.status))) {
     throw new TaskError("它还有没做完的子任务。");
@@ -519,7 +553,7 @@ function cancel(
   open: readonly LedgerTask[],
   now: number,
 ): Outcome {
-  const task = pick(open, need(text(args["taskId"], 40), "taskId"));
+  const task = pick(open, need(idArg(args["taskId"]), "taskId"));
   const reason = need(text(args["reason"], 500), "reason");
   const ids = new Set([task.id]);
   for (const item of open) {
@@ -560,10 +594,10 @@ async function change(
   const outcome: { value: unknown } = { value: {} };
   await updateLedger(
     caller.projectRoot,
-    (open) => {
+    (open, ids) => {
       const handlers: Record<string, () => Outcome> = {
-        add: () => add(caller, args, open, now),
-        split: () => split(caller, args, open, now),
+        add: () => add(caller, args, open, now, ids),
+        split: () => split(caller, args, open, now, ids),
         assign: () =>
           linkId !== undefined
             ? assignToLink(caller, args, open, now, linkId)
@@ -684,7 +718,7 @@ export async function bookAssignment(input: {
     await updateLedger(
       input.projectRoot,
       (open) => {
-        const task = open.find((item) => item.id === input.taskId);
+        const task = open.find((item) => sameTaskId(item.id, input.taskId));
         if (task === undefined) {
           note = `账本里没有任务 ${input.taskId}，这次开窗没有记账。`;
           return { tasks: [...open] };
@@ -754,7 +788,7 @@ export async function bookAssignment(input: {
     await updateLedger(
       input.projectRoot,
       (open) => {
-        const task = open.find((item) => item.id === input.taskId);
+        const task = open.find((item) => sameTaskId(item.id, input.taskId));
         if (task === undefined) {
           note = `账本里没有任务 ${input.taskId}。`;
           return { tasks: [...open] };

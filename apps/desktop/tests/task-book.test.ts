@@ -230,7 +230,11 @@ describe("管理者每轮摘要", () => {
     expect(await summarizeForManager(root)).toBeUndefined();
 
     const manager = who("m1", "manager", root);
-    await executeTasksTool(manager, { action: "add", title: "要活的活", acceptance: "甲" }, deps);
+    await executeTasksTool(
+      manager,
+      { action: "add", type: "FEAT", title: "要活的活", acceptance: "甲" },
+      deps,
+    );
     await seed(root, { id: "tf", status: "failed", title: "失败的活" });
 
     const line = await summarizeForManager(root);

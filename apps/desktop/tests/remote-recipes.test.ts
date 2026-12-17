@@ -161,7 +161,7 @@ describe("管理者在任务里允许（§9.3）", () => {
     const worker = { id: "w1", title: "执行者 1", role: "worker", projectRoot: root };
     const added = await executeTasksTool(
       manager,
-      { action: "add", title: "跑海面测试", acceptance: "测试全过", force: true },
+      { action: "add", type: "FEAT", title: "跑海面测试", acceptance: "测试全过", force: true },
       deps,
     );
     const id = (JSON.parse(added.text) as { created: string }).created;

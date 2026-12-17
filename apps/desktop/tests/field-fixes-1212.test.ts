@@ -302,7 +302,7 @@ describe("第 8 条：负责窗口关了的任务能改派", () => {
   it("原负责窗口还在跑不能改派；关了能改派，记一笔", async () => {
     const root = tempDir();
     const added = JSON.parse(
-      (await call(root, { action: "add", title: "甲", acceptance: "乙" })).text,
+      (await call(root, { action: "add", type: "FEAT", title: "甲", acceptance: "乙" })).text,
     );
     const taskId = added.created as string;
     running.add("w1");
@@ -322,7 +322,7 @@ describe("第 8 条：负责窗口关了的任务能改派", () => {
   it("关掉窗口：它手里执行中的任务退回待做", async () => {
     const root = tempDir();
     const added = JSON.parse(
-      (await call(root, { action: "add", title: "丙", acceptance: "丁" })).text,
+      (await call(root, { action: "add", type: "FEAT", title: "丙", acceptance: "丁" })).text,
     );
     const taskId = added.created as string;
     await call(root, { action: "assign", taskId, windowId: "w3" });

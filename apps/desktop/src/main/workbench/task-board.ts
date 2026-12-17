@@ -12,8 +12,8 @@
 import { type FSWatcher, watch } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { TaskBoardItem } from "../../shared/workbench/task-board";
-import { isTaskStatus, type LedgerTask } from "./task-ledger";
+import type { TaskBoardDetail, TaskBoardItem } from "../../shared/workbench/task-board";
+import { isTaskStatus, type LedgerTask, sameTaskId } from "./task-ledger";
 import { onLedgerWrite, readOpenLedger, tasksDir } from "./task-ledger-store";
 
 /** 已完成那组最多显示几条（默认折起来，只看最近的）。 */
@@ -163,6 +163,66 @@ export async function readTaskBoard(
     recovered: open.recovered,
     ...(open.unreadable === true ? { unreadable: true } : {}),
   };
+}
+
+function toDetail(task: LedgerTask): TaskBoardDetail {
+  return {
+    ...toItem(task),
+    detail: task.detail ?? "",
+    acceptance: task.acceptance ?? "",
+    createdAt: task.createdAt,
+    createdBy: task.createdBy?.title ?? "",
+    ...(task.source !== undefined ? { source: task.source } : {}),
+    ...(task.brief !== undefined ? { brief: task.brief } : {}),
+    ...(task.after !== undefined ? { after: task.after } : {}),
+    ...(task.verdict !== undefined ? { verdict: task.verdict } : {}),
+    events: [...(Array.isArray(task.events) ? task.events : [])].reverse(),
+  };
+}
+
+/**
+ * 点开一条看详情：先找未完成的，再从归档最新的月份往回找（同一条在归档里有多行时取最后一行）。
+ * 找不到返回 undefined。
+ */
+export async function readTaskDetail(
+  projectRoot: string,
+  taskId: string,
+): Promise<TaskBoardDetail | undefined> {
+  const open = await readOpenLedger(projectRoot);
+  const live = open.tasks.find((task) => sameTaskId(task.id, taskId));
+  if (live !== undefined) {
+    return toDetail(live);
+  }
+  const dir = join(tasksDir(projectRoot), "archive");
+  let names: string[];
+  try {
+    names = (await readdir(dir))
+      .filter((name) => /^\d{4}-\d{2}\.jsonl$/.test(name))
+      .sort()
+      .reverse();
+  } catch {
+    return undefined;
+  }
+  for (const name of names) {
+    let text: string;
+    try {
+      text = await readFile(join(dir, name), "utf8");
+    } catch {
+      continue;
+    }
+    const lines = text.split(/\r?\n/);
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const line = lines[index] ?? "";
+      if (line.trim() === "") {
+        continue;
+      }
+      const task = parseArchiveLine(line);
+      if (task !== undefined && sameTaskId(task.id, taskId)) {
+        return toDetail(task);
+      }
+    }
+  }
+  return undefined;
 }
 
 const NOTIFY_DEBOUNCE_MS = 300;

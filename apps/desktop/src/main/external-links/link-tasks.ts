@@ -22,6 +22,7 @@ import {
   isTaskOpen,
   type LedgerTask,
   type LinkReport,
+  sameTaskId,
 } from "../workbench/task-ledger";
 import { onLedgerWrite, readOpenLedger, updateLedger } from "../workbench/task-ledger-store";
 
@@ -287,7 +288,7 @@ export function applyLinkReport(
   report: LinkReport,
   leaseMs = LINK_LEASE_MS,
 ): ApplyReportResult {
-  const task = open.find((item) => item.id === taskId);
+  const task = open.find((item) => sameTaskId(item.id, taskId));
   if (task === undefined) {
     return { ok: false, error: `没有未完成的任务 ${taskId}（可能已被管理者结束或取消）。` };
   }
@@ -353,7 +354,7 @@ export async function reportLinkTask(
 > {
   for (const project of projects) {
     const { tasks } = await readOpenLedger(project.rootPath);
-    if (!tasks.some((task) => task.id === taskId)) {
+    if (!tasks.some((task) => sameTaskId(task.id, taskId))) {
       continue;
     }
     let outcome: ApplyReportResult | undefined;

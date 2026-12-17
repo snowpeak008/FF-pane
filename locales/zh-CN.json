@@ -500,7 +500,7 @@
       "loadFailed": "读不到任务账本。",
       "recovered": "账本文件坏了，显示的是最近一份备份。",
       "unassigned": "还没派出去",
-      "subtaskOf": "属于：{{title}}",
+      "subtaskOf": "属于 {{id}}",
       "group": {
         "doing": "进行中（{{count}}）",
         "review": "待检查（{{count}}）",
@@ -509,8 +509,13 @@
         "done": "已完成（{{count}}）"
       },
       "status": {
+        "todo": "待做",
+        "doing": "进行中",
+        "submitted": "待检查",
         "rework": "返工",
+        "blocked": "卡住",
         "failed": "失败",
+        "done": "已完成",
         "cancelled": "已取消"
       },
       "age": {
@@ -520,7 +525,52 @@
         "days": "{{count}} 天前"
       },
       "stale": "久没动静 · {{age}}",
-      "unreadable": "账本文件坏了，备份也读不了：这里先显示空的，不代表没有任务。"
+      "unreadable": "账本文件坏了，备份也读不了：这里先显示空的，不代表没有任务。",
+      "searchPlaceholder": "搜编号或标题",
+      "typeFilter": "按类型筛",
+      "noMatch": "没有符合筛选的任务。",
+      "column": {
+        "id": "编号",
+        "title": "标题",
+        "status": "状态",
+        "progress": "执行情况",
+        "assignee": "执行人",
+        "updated": "更新"
+      },
+      "type": {
+        "all": "全部类型",
+        "FEAT": "FEAT 功能",
+        "BUG": "BUG 缺陷",
+        "ART": "ART 美术",
+        "PERF": "PERF 性能",
+        "TEST": "TEST 测试",
+        "RES": "RES 调研"
+      },
+      "detail": {
+        "close": "关闭详情",
+        "loading": "正在读…",
+        "notFound": "账本里找不到这条任务。",
+        "createdBy": "创建",
+        "createdAt": "创建于",
+        "source": "来源",
+        "parent": "属于",
+        "after": "前置",
+        "brief": "派活说明",
+        "updated": "更新于",
+        "description": "任务说明",
+        "acceptance": "验收标准",
+        "progress": "执行情况",
+        "verdict": "检查结论",
+        "events": "记录",
+        "noEvents": "还没有记录。",
+        "none": "（没写）",
+        "verdictResult": {
+          "pass": "通过",
+          "rework": "返工",
+          "waived": "免检"
+        },
+        "verdictText": "{{result}}：{{reason}}"
+      }
     },
     "drawer": {
       "noProject": "先选一个项目，再打开工作台面板。",

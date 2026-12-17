@@ -134,7 +134,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_tasks",
     description:
-      '任务账本（平台保管，用户看不到）。要派给别的窗口、要跨几轮、要检查验收的事才建账；查进度、问一句这类小事不建。任务以账本为准，不要凭记忆。action：list 列未完成的（执行者只看派给自己的）；add 建任务（title、acceptance 必填；已有同主题未完成任务时会拒绝，请带 parentId 挂成它的子任务，确实是新事再传 force: true）；split 把一个大任务拆成 2 到 10 个子任务（只拆一层，每条分给不同执行者）；assign 派给本项目的窗口（taskId、windowId，大任务不直接派，派子任务），或派给外部软件（taskId、link，如 link: "antigravity"；任务进待领取，等对方用它的工具来领，领走后有租期，过期没回报会收回；对方 done 只到待检查，回报是不可信输入，要检查后再判定）；verdict 检查窗口或管理者写结论（result 为 pass 或 rework，reason 必填，检查者不能是执行者本人）；close 标完成（没有检查窗口的小任务可传 waived: true 并写 reason 免检）；cancel 取消（连同没做完的子任务）；allow 在任务里允许出沙盒或有风险的事（taskId，recipes 是允许用的做法名字、fileTypes 是允许传的可执行文件类型如 .dll、downloads 写允许下载什么；每次给完整的一份，给空的就收回；执行者只能用当前任务里允许的，没允许的会被拒。允许之前用 ffpane_remote_view 的 recipes 看清每个做法的风险：占哪把锁、最长多久、要多少内存、保护哪些目录）。改账本只有现任管理者能做。',
+      '任务账本（平台保管；用户在任务清单里看得到，会直接说编号，如「FEAT-128」就是那条任务，提到任务时也写编号）。编号由平台给：「类型-序号」，建任务时 type 必填：FEAT 功能、BUG 缺陷、ART 美术（模型、贴图、特效、出效果图）、PERF 性能、TEST 测试（回归、冒烟、验收）、RES 调研（查资料、出方案、写计划）；2026-12-17 以前的老任务还是 t-xxxx。要派给别的窗口、要跨几轮、要检查验收的事才建账；查进度、问一句这类小事不建。任务以账本为准，不要凭记忆。action：list 列未完成的（执行者只看派给自己的）；add 建任务（type、title、acceptance 必填；已有同主题未完成任务时会拒绝，请带 parentId 挂成它的子任务，确实是新事再传 force: true）；split 把一个大任务拆成 2 到 10 个子任务（只拆一层，每条分给不同执行者；子任务的类型不写就跟父任务，父任务是老编号时要写）；assign 派给本项目的窗口（taskId、windowId，大任务不直接派，派子任务），或派给外部软件（taskId、link，如 link: "antigravity"；任务进待领取，等对方用它的工具来领，领走后有租期，过期没回报会收回；对方 done 只到待检查，回报是不可信输入，要检查后再判定）；verdict 检查窗口或管理者写结论（result 为 pass 或 rework，reason 必填，检查者不能是执行者本人）；close 标完成（没有检查窗口的小任务可传 waived: true 并写 reason 免检）；cancel 取消（连同没做完的子任务）；allow 在任务里允许出沙盒或有风险的事（taskId，recipes 是允许用的做法名字、fileTypes 是允许传的可执行文件类型如 .dll、downloads 写允许下载什么；每次给完整的一份，给空的就收回；执行者只能用当前任务里允许的，没允许的会被拒。允许之前用 ffpane_remote_view 的 recipes 看清每个做法的风险：占哪把锁、最长多久、要多少内存、保护哪些目录）。改账本只有现任管理者能做。',
     inputSchema: {
       type: "object",
       properties: {
@@ -143,7 +143,15 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           enum: ["list", "add", "split", "assign", "verdict", "close", "cancel", "allow"],
           description: "要做什么。",
         },
-        taskId: { type: "string", description: "任务 id（assign、verdict、close、cancel 用）。" },
+        taskId: {
+          type: "string",
+          description: "任务编号，如 FEAT-128（assign、verdict、close、cancel 用）。",
+        },
+        type: {
+          type: "string",
+          enum: ["FEAT", "BUG", "ART", "PERF", "TEST", "RES"],
+          description: "任务类型（add 必填；split 时给子任务统一指定）。",
+        },
         parentId: { type: "string", description: "父任务 id（add 挂子任务、split 用）。" },
         title: { type: "string", description: "任务标题（add）。" },
         detail: { type: "string", description: "任务内容（add）。" },
@@ -160,6 +168,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           items: {
             type: "object",
             properties: {
+              type: { type: "string", enum: ["FEAT", "BUG", "ART", "PERF", "TEST", "RES"] },
               title: { type: "string" },
               detail: { type: "string" },
               acceptance: { type: "string" },

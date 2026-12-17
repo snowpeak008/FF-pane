@@ -5,12 +5,16 @@
 import { describe, expect, it } from "vitest";
 import {
   applyTransition,
+  canonicalTaskId,
   canTransition,
   findOverlapping,
   isTaskOpen,
   type LedgerTask,
+  maxTaskSeq,
   overlapScore,
+  parseTaskId,
   rollupParentStatus,
+  sameTaskId,
   sortForManager,
 } from "../src/main/workbench/task-ledger";
 
@@ -171,5 +175,19 @@ describe("重合查找", () => {
     expect(findOverlapping([task({ parentId: "t-0" })], probeTitle, probeDetail)).toEqual([]);
     expect(findOverlapping([task({ status: "done" })], probeTitle, probeDetail)).toEqual([]);
     expect(findOverlapping([task({ status: "failed" })], probeTitle, probeDetail)).toHaveLength(1);
+  });
+});
+
+describe("任务编号的写法（2026-12-17）", () => {
+  it("新编号统一成大写、去掉前导 0；老编号原样；不认识的类型当老编号", () => {
+    expect(canonicalTaskId(" feat-0128 ")).toBe("FEAT-128");
+    expect(canonicalTaskId("Bug-7")).toBe("BUG-7");
+    expect(canonicalTaskId("t-388082ecfa")).toBe("t-388082ecfa");
+    expect(canonicalTaskId("XYZ-1")).toBe("XYZ-1");
+    expect(parseTaskId("FEAT-0")).toBeUndefined();
+    expect(sameTaskId("art-3", "ART-03")).toBe(true);
+    expect(sameTaskId("ART-3", "ART-4")).toBe(false);
+    expect(maxTaskSeq(["FEAT-3", "feat-10", "BUG-40", "t-abc"], "FEAT")).toBe(10);
+    expect(maxTaskSeq([], "RES")).toBe(0);
   });
 });

@@ -10,10 +10,12 @@ import {
   createTaskBoardWatcher,
   readRecentClosed,
   readTaskBoard,
+  readTaskDetail,
 } from "../src/main/workbench/task-board";
 import type { LedgerTask } from "../src/main/workbench/task-ledger";
 import { tasksDir, updateLedger } from "../src/main/workbench/task-ledger-store";
 import {
+  filterTaskBoard,
   groupTaskBoard,
   isTaskStale,
   nestTaskGroup,
@@ -21,6 +23,7 @@ import {
   type TaskBoardItem,
   taskAgeOf,
   taskGroupOf,
+  taskTypeOfId,
 } from "../src/shared/workbench/task-board";
 
 const dirs: string[] = [];
@@ -249,5 +252,58 @@ describe("归档读过就记住", () => {
       `${JSON.stringify(task("b", { status: "cancelled" }))}\n`,
     );
     expect((await readRecentClosed(root, 10)).map((entry) => entry.id)).toEqual(["b", "a"]);
+  });
+});
+
+describe("TAPD 式清单：类型筛选和详情（2026-12-17）", () => {
+  it("从编号看类型；按类型筛、按编号或标题搜（不分大小写）", () => {
+    expect(taskTypeOfId("FEAT-12")).toBe("FEAT");
+    expect(taskTypeOfId("t-388082ecfa")).toBeUndefined();
+    expect(taskTypeOfId("XYZ-1")).toBeUndefined();
+    const list = [
+      { ...item("FEAT-1", "todo"), title: "做营地" },
+      { ...item("BUG-3", "doing"), title: "修存档" },
+      { ...item("t-abc", "todo"), title: "老任务营地" },
+    ];
+    expect(filterTaskBoard(list, "BUG", "").map((one) => one.id)).toEqual(["BUG-3"]);
+    expect(filterTaskBoard(list, undefined, "营地").map((one) => one.id)).toEqual([
+      "FEAT-1",
+      "t-abc",
+    ]);
+    expect(filterTaskBoard(list, undefined, "bug-3").map((one) => one.id)).toEqual(["BUG-3"]);
+    expect(filterTaskBoard(list, "FEAT", "存档")).toEqual([]);
+  });
+
+  it("详情：未完成的从账本读、结束的从归档读（同一条取最后一行）；时间线新的在前；编号不分大小写", async () => {
+    const root = project();
+    writeActive(root, [
+      task("FEAT-2", {
+        detail: "做告示板",
+        acceptance: "能接任务",
+        events: [
+          { at: 1, by: "管理者", to: "todo", note: "建立" },
+          { at: 2, by: "管理者", from: "todo", to: "doing", note: "派给「执行 1」" },
+        ],
+      }),
+    ]);
+    writeArchive(root, "2026-12.jsonl", [
+      JSON.stringify(task("BUG-1", { status: "doing", updatedAt: 5 })),
+      JSON.stringify(
+        task("BUG-1", {
+          status: "done",
+          updatedAt: 9,
+          verdict: { result: "pass", reason: "测过" },
+        }),
+      ),
+    ]);
+    const live = await readTaskDetail(root, "feat-2");
+    expect(live?.detail).toBe("做告示板");
+    expect(live?.acceptance).toBe("能接任务");
+    expect(live?.createdBy).toBe("管理者");
+    expect(live?.events.map((event) => event.to)).toEqual(["doing", "todo"]);
+    const closed = await readTaskDetail(root, "BUG-1");
+    expect(closed?.status).toBe("done");
+    expect(closed?.verdict?.reason).toBe("测过");
+    expect(await readTaskDetail(root, "ART-9")).toBeUndefined();
   });
 });

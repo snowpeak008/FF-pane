@@ -500,7 +500,7 @@
       "loadFailed": "Couldn't read the task ledger.",
       "recovered": "The ledger file was damaged; showing the latest backup.",
       "unassigned": "Not assigned yet",
-      "subtaskOf": "Part of: {{title}}",
+      "subtaskOf": "Part of {{id}}",
       "group": {
         "doing": "In progress ({{count}})",
         "review": "To review ({{count}})",
@@ -509,8 +509,13 @@
         "done": "Finished ({{count}})"
       },
       "status": {
+        "todo": "To do",
+        "doing": "In progress",
+        "submitted": "To review",
         "rework": "Rework",
+        "blocked": "Stuck",
         "failed": "Failed",
+        "done": "Done",
         "cancelled": "Cancelled"
       },
       "age": {
@@ -520,7 +525,52 @@
         "days": "{{count}} d ago"
       },
       "stale": "No update · {{age}}",
-      "unreadable": "The ledger file is damaged and no backup could be read: the list is empty for now, which doesn't mean there are no tasks."
+      "unreadable": "The ledger file is damaged and no backup could be read: the list is empty for now, which doesn't mean there are no tasks.",
+      "searchPlaceholder": "Search ID or title",
+      "typeFilter": "Filter by type",
+      "noMatch": "No tasks match the filter.",
+      "column": {
+        "id": "ID",
+        "title": "Title",
+        "status": "Status",
+        "progress": "Progress",
+        "assignee": "Assignee",
+        "updated": "Updated"
+      },
+      "type": {
+        "all": "All types",
+        "FEAT": "FEAT Feature",
+        "BUG": "BUG Bug",
+        "ART": "ART Art",
+        "PERF": "PERF Performance",
+        "TEST": "TEST Testing",
+        "RES": "RES Research"
+      },
+      "detail": {
+        "close": "Close details",
+        "loading": "Loading…",
+        "notFound": "This task is not in the ledger.",
+        "createdBy": "Created by",
+        "createdAt": "Created",
+        "source": "Source",
+        "parent": "Part of",
+        "after": "After",
+        "brief": "Brief",
+        "updated": "Updated",
+        "description": "Description",
+        "acceptance": "Acceptance",
+        "progress": "Progress",
+        "verdict": "Review verdict",
+        "events": "History",
+        "noEvents": "No history yet.",
+        "none": "(none)",
+        "verdictResult": {
+          "pass": "Passed",
+          "rework": "Rework",
+          "waived": "Waived"
+        },
+        "verdictText": "{{result}}: {{reason}}"
+      }
     },
     "drawer": {
       "noProject": "Choose a project before opening the workbench panel.",

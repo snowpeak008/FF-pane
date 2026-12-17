@@ -64,7 +64,7 @@ async function addTask(root: string, title: string, extra: Record<string, unknow
   clock += 1;
   const result = await executeTasksTool(
     manager(root),
-    { action: "add", title, acceptance: "能跑", force: true, ...extra },
+    { action: "add", type: "FEAT", title, acceptance: "能跑", force: true, ...extra },
     managerDeps(true),
   );
   expect(result.isError).toBeUndefined();

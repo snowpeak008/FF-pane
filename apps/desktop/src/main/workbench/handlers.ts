@@ -244,7 +244,7 @@ import {
   buildSupervisorUnhandledLine,
   createSupervisorHandleWatch,
 } from "./supervisor-handle-watch";
-import { createTaskBoardWatcher, readTaskBoard } from "./task-board";
+import { createTaskBoardWatcher, readTaskBoard, readTaskDetail } from "./task-board";
 import { applyTransition, type TaskAllow } from "./task-ledger";
 import { readOpenLedger, updateLedger } from "./task-ledger-store";
 import { ledgerListForManager, returnTasksOfClosedWindow } from "./task-tools";
@@ -287,6 +287,7 @@ export interface WorkbenchCliLayer {
     | "workbench:get-canvas"
     | "workbench:get-canvas-pending"
     | "workbench:get-task-board"
+    | "workbench:get-task-detail"
     | "workbench:canvas-edit"
     | "workbench:save-canvas-marked"
     | "workbench:remove-canvas-image"
@@ -3339,6 +3340,10 @@ export async function createWorkbenchCliLayer(
       taskBoardWatcher.watch(request.projectId, root);
       return readTaskBoard(root);
     },
+    "workbench:get-task-detail": async (request) => ({
+      detail:
+        (await readTaskDetail(await projectRootOf(request.projectId), request.taskId)) ?? null,
+    }),
     "workbench:get-canvas": async (request) => {
       const root = await projectRootOf(request.projectId);
       watchCanvas(request.projectId, root);

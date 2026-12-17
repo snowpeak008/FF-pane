@@ -59,7 +59,7 @@ import type {
   WorkbenchRoleManualId,
   WorkbenchWindow,
 } from "@ff-pane/shared";
-import type { TaskBoardItem } from "../shared/workbench/task-board";
+import type { TaskBoardDetail, TaskBoardItem } from "../shared/workbench/task-board";
 
 /** 项目级请求基：一律携带项目根路径，主进程据此 resolveProjectLayout。 */
 export interface ProjectScopedRequest {
@@ -2496,7 +2496,7 @@ export interface IpcInvokeContracts {
     request: { readonly projectId: ProjectId };
     response: WorkbenchGetCanvasResponse;
   };
-  /** 画板左边的任务清单（只读）：未完成的加最近结束的，并开始监听账本，变了发 workbench:tasks-changed。 */
+  /** 任务清单（只读）：未完成的加最近结束的，并开始监听账本，变了发 workbench:tasks-changed。 */
   "workbench:get-task-board": {
     request: { readonly projectId: ProjectId };
     response: {
@@ -2504,6 +2504,11 @@ export interface IpcInvokeContracts {
       readonly recovered: boolean;
       readonly unreadable?: boolean;
     };
+  };
+  /** 任务清单里点开一条：任务说明、验收、结论和时间线（只读）。找不到 detail 为 null。 */
+  "workbench:get-task-detail": {
+    request: { readonly projectId: ProjectId; readonly taskId: string };
+    response: { readonly detail: TaskBoardDetail | null };
   };
   /** 画板待检查数（T11.0c）。画板按钮一出来就取一次，之后跟着 workbench:canvas-pending 变。 */
   "workbench:get-canvas-pending": {
@@ -3212,6 +3217,7 @@ export const INVOKE_CHANNELS = [
   "workbench:get-canvas",
   "workbench:get-canvas-pending",
   "workbench:get-task-board",
+  "workbench:get-task-detail",
   "workbench:canvas-edit",
   "workbench:save-canvas-marked",
   "workbench:remove-canvas-image",

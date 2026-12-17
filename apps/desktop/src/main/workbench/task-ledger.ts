@@ -3,8 +3,6 @@
  * 不碰磁盘，存储见 task-ledger-store.ts。账本用户看不到，只给管理者后台用。
  */
 
-import { randomUUID } from "node:crypto";
-
 export const TASK_STATUSES = [
   "todo",
   "doing",
@@ -134,8 +132,64 @@ export function canTransition(from: TaskStatus, to: TaskStatus): boolean {
   return TRANSITIONS[from].includes(to);
 }
 
-export function newTaskId(): string {
-  return `t-${randomUUID().replace(/-/g, "").slice(0, 10)}`;
+/**
+ * 任务类型（Tony 2026-12-17，docs/任务编号与任务清单计划.md）。编号是「类型-序号」，如 FEAT-128，
+ * 每种类型在项目里各自从 1 数。管理者建任务时必须选类型，号由平台给。
+ * 2026-12-17 以前的任务还是随机的 t-xxxx，不改。
+ */
+export const TASK_TYPES = ["FEAT", "BUG", "ART", "PERF", "TEST", "RES"] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+
+/** 写给 AI 看的类型说明（工具说明、报错里用）。 */
+export const TASK_TYPE_GUIDE =
+  "FEAT 功能（新功能、玩法、系统）、BUG 缺陷（修错、修回退）、ART 美术（模型、贴图、特效、出效果图）、PERF 性能（优化、定位）、TEST 测试（回归、冒烟、验收）、RES 调研（查资料、出方案、写计划）";
+
+export function isTaskType(value: unknown): value is TaskType {
+  return typeof value === "string" && (TASK_TYPES as readonly string[]).includes(value);
+}
+
+/** 读类型参数：不分大小写。不是六种之一返回 undefined。 */
+export function taskTypeOf(value: unknown): TaskType | undefined {
+  const upper = typeof value === "string" ? value.trim().toUpperCase() : undefined;
+  return isTaskType(upper) ? upper : undefined;
+}
+
+const TYPED_ID = /^([A-Za-z]+)-0*(\d{1,9})$/;
+
+/** 新编号拆成类型和序号；老的 t-xxxx 和别的写法返回 undefined。 */
+export function parseTaskId(
+  id: string,
+): { readonly type: TaskType; readonly seq: number } | undefined {
+  const match = TYPED_ID.exec(id.trim());
+  const type = taskTypeOf(match?.[1]);
+  const seq = Number(match?.[2]);
+  return type !== undefined && Number.isInteger(seq) && seq > 0 ? { type, seq } : undefined;
+}
+
+export function formatTaskId(type: TaskType, seq: number): string {
+  return `${type}-${seq}`;
+}
+
+/** 规范写法：新编号统一成大写、去掉前导 0（feat-0128 → FEAT-128）；老编号原样（去空白）。 */
+export function canonicalTaskId(raw: string): string {
+  const parsed = parseTaskId(raw);
+  return parsed === undefined ? raw.trim() : formatTaskId(parsed.type, parsed.seq);
+}
+
+export function sameTaskId(a: string, b: string): boolean {
+  return canonicalTaskId(a) === canonicalTaskId(b);
+}
+
+/** 这些编号里某类型的最大序号，没有返回 0。 */
+export function maxTaskSeq(ids: Iterable<string>, type: TaskType): number {
+  let max = 0;
+  for (const id of ids) {
+    const parsed = parseTaskId(id);
+    if (parsed !== undefined && parsed.type === type && parsed.seq > max) {
+      max = parsed.seq;
+    }
+  }
+  return max;
 }
 
 export type TransitionResult =

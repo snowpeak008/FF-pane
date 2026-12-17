@@ -381,7 +381,7 @@ test("画板分页：每页 10 张、翻页、大图跨页、换每页张数、�
   }
 });
 
-test("任务清单是独立界面：任务 ID 能复制、按状态分组、已完成折起来、账本变了跟着变、和画板互斥（2026-12-17）", async () => {
+test("任务清单是独立界面：编号能复制、按状态分组、筛选、点开看详情和记录、账本变了跟着变、和画板互斥（2026-12-17）", async () => {
   const projectDir = mkdtempSync(join(tmpdir(), "ffpane-e2e-canvas-tasks-"));
   seedCanvas(projectDir);
   const tasksDir = join(projectDir, ".ffpane", "tasks");
@@ -407,8 +407,14 @@ test("任务清单是独立界面：任务 ID 能复制、按状态分组、已�
     writeFileSync(join(tasksDir, "active.json"), JSON.stringify({ tasks }, null, 2));
   writeActive([
     ledgerTask("t-doing", "doing", {
+      detail: "Build the camp board",
+      acceptance: "Board accepts quests",
       assignee: { windowId: "w1", title: "Worker 1", role: "executor" },
       progress: `half way ${"detail ".repeat(60)}end-of-progress`,
+      events: [
+        { at: now - 2000, by: "Manager", to: "todo", note: "created" },
+        { at: now - 1000, by: "Manager", from: "todo", to: "doing", note: "assigned to Worker 1" },
+      ],
     }),
     ledgerTask("t-todo", "todo"),
     ledgerTask("t-todo-sub", "todo", { parentId: "t-todo" }),
@@ -447,28 +453,44 @@ test("任务清单是独立界面：任务 ID 能复制、按状态分组、已�
     // 每条写出任务 ID，点一下复制。
     await expect(todoItems.nth(0).getByTestId("task-id")).toHaveText("t-todo");
     await launched.app.evaluate(({ clipboard }) => clipboard.writeText(""));
-    await page.locator('[data-task-id="t-blocked"]').getByTestId("task-id").click();
+    await page
+      .getByTestId("task-item")
+      .and(page.locator('[data-task-id="t-blocked"]'))
+      .getByTestId("task-id")
+      .click();
     await expect
       .poll(() => launched.app.evaluate(({ clipboard }) => clipboard.readText()))
       .toBe("t-blocked");
     // 没完成又两天没动静的标出来；刚更新的写「刚刚」。
-    const blocked = page.locator('[data-task-id="t-blocked"]');
+    const blocked = page.getByTestId("task-item").and(page.locator('[data-task-id="t-blocked"]'));
     await expect(blocked).toHaveAttribute("data-stale", "true");
     await expect(blocked.getByTestId("task-age")).toHaveText("No update · 3 d ago");
     await expect(todoItems.nth(0).getByTestId("task-age")).toHaveText("just now");
-    // 点一条展开看完整的执行情况，再点收回。
-    const doingButton = page.locator('[data-task-id="t-doing"] button').first();
-    await expect(doingButton).toHaveAttribute("aria-expanded", "false");
-    const progress = page.locator('[data-task-id="t-doing"]').getByTestId("task-progress");
-    const foldedHeight = (await progress.boundingBox())?.height ?? 0;
-    await doingButton.click();
-    await expect(doingButton).toHaveAttribute("aria-expanded", "true");
-    await expect
-      .poll(async () => (await progress.boundingBox())?.height ?? 0)
-      .toBeGreaterThan(foldedHeight * 2);
-    await doingButton.click();
-    await expect(doingButton).toHaveAttribute("aria-expanded", "false");
+    // 状态写中文名（这里是英文界面）。
+    await expect(blocked.getByTestId("task-status")).toHaveText("Stuck");
+    // 点一行在右边看详情：任务说明、验收、完整执行情况、记录（新的在前）。Esc 先关详情。
+    const doingRow = page.getByTestId("task-item").and(page.locator('[data-task-id="t-doing"]'));
+    await doingRow.getByTestId("task-title").click();
+    const detail = page.getByTestId("task-detail");
+    await expect(detail).toHaveAttribute("data-task-id", "t-doing");
+    await expect(detail.getByTestId("task-detail-body")).toHaveText("Build the camp board");
+    await expect(detail.getByTestId("task-detail-acceptance")).toHaveText("Board accepts quests");
+    await expect(detail.getByTestId("task-detail-progress")).toContainText("end-of-progress");
+    const events = detail.getByTestId("task-detail-event");
+    await expect(events).toHaveCount(2);
+    await expect(events.nth(0)).toContainText("assigned to Worker 1");
+    await expect(events.nth(0)).toContainText("To do → In progress");
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+    await expect(board).toBeVisible();
     await expect(page.getByTestId("task-group-review")).toHaveCount(0);
+    // 搜编号或标题；按类型筛（老编号没有类型，筛 BUG 就没有）。
+    await page.getByTestId("task-search").fill("T-BLOCKED");
+    await expect(page.getByTestId("task-item")).toHaveCount(1);
+    await page.getByTestId("task-search").fill("");
+    await page.getByTestId("task-type-filter").selectOption("BUG");
+    await expect(page.getByTestId("task-no-match")).toBeVisible();
+    await page.getByTestId("task-type-filter").selectOption("");
     // 已完成默认折起来，点开才看到。
     const done = page.getByTestId("task-group-done");
     await expect(done).toHaveAttribute("data-count", "1");

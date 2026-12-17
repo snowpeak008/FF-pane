@@ -109,7 +109,7 @@ describe("待领取摘要（角标）", () => {
     const manager = { id: "m1", title: "管理者", role: "manager", projectRoot: root };
     const added = await executeTasksTool(
       manager,
-      { action: "add", title: "修存档", acceptance: "能跑", force: true },
+      { action: "add", type: "FEAT", title: "修存档", acceptance: "能跑", force: true },
       deps,
     );
     const id = (JSON.parse(added.text) as { created: string }).created;
@@ -175,7 +175,7 @@ describe("交接工具（handoff_read、handoff_save）和换新建议", () => {
       clock += 1;
       const added = await executeTasksTool(
         manager,
-        { action: "add", title, acceptance: "能跑", force: true },
+        { action: "add", type: "FEAT", title, acceptance: "能跑", force: true },
         deps,
       );
       const id = (JSON.parse(added.text) as { created: string }).created;

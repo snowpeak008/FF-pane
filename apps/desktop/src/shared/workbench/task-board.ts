@@ -1,8 +1,10 @@
 /**
- * 画板左边的任务清单（Tony 2026-12-12，docs/画板分页与任务清单计划.md §3.1、§6）。纯函数，单测直接测。
+ * 任务清单（Tony 2026-12-12 提出，12-17 改成独立界面、TAPD 式；docs/任务编号与任务清单计划.md）。
+ * 纯函数，单测直接测。
  *
- * - 只是显示：管理者排了哪些任务、哪些在处理。不在这里改任务，不和右边的图联动。
+ * - 只是显示：管理者排了哪些任务、哪些在处理。不在这里改任务。
  * - 分组：进行中、待检查、待做、卡住、已完成（已完成默认折起来）。
+ * - 点一条看详情：任务说明、验收、结论和时间线（只在点开时向主进程要这一条）。
  */
 
 /** 账本里的状态（和 main/workbench/task-ledger.ts 的 TASK_STATUSES 一致）。 */
@@ -34,6 +36,59 @@ export interface TaskBoardItem {
     readonly fileTypes?: readonly string[];
     readonly downloads?: string;
   };
+}
+
+/** 任务类型（和 main/workbench/task-ledger.ts 的 TASK_TYPES 一致）。 */
+export const TASK_BOARD_TYPES = ["FEAT", "BUG", "ART", "PERF", "TEST", "RES"] as const;
+export type TaskBoardType = (typeof TASK_BOARD_TYPES)[number];
+
+/** 从编号看类型（FEAT-128 → FEAT）；老编号 t-xxxx 没有类型。 */
+export function taskTypeOfId(id: string): TaskBoardType | undefined {
+  const prefix = /^([A-Z]+)-\d+$/.exec(id)?.[1];
+  return (TASK_BOARD_TYPES as readonly string[]).includes(prefix ?? "")
+    ? (prefix as TaskBoardType)
+    : undefined;
+}
+
+/** 按类型和关键字（编号或标题，不分大小写）筛。type 为 undefined 是全部。 */
+export function filterTaskBoard(
+  items: readonly TaskBoardItem[],
+  type: TaskBoardType | undefined,
+  query: string,
+): readonly TaskBoardItem[] {
+  const needle = query.trim().toLowerCase();
+  return items.filter(
+    (item) =>
+      (type === undefined || taskTypeOfId(item.id) === type) &&
+      (needle === "" ||
+        item.id.toLowerCase().includes(needle) ||
+        item.title.toLowerCase().includes(needle)),
+  );
+}
+
+/** 时间线的一行。 */
+export interface TaskDetailEvent {
+  readonly at: number;
+  readonly by: string;
+  readonly from?: TaskBoardStatus;
+  readonly to: TaskBoardStatus;
+  readonly note: string;
+}
+
+/** 点开一条看的详情。 */
+export interface TaskBoardDetail extends TaskBoardItem {
+  readonly detail: string;
+  readonly acceptance: string;
+  readonly createdAt: number;
+  readonly createdBy: string;
+  readonly source?: string;
+  /** 派活说明的路径。 */
+  readonly brief?: string;
+  /** 前一条任务的编号。 */
+  readonly after?: string;
+  readonly verdict?: { readonly result: "pass" | "rework" | "waived"; readonly reason: string };
+  /** 新的在前。 */
+  readonly events: readonly TaskDetailEvent[];
 }
 
 export type TaskBoardGroupKey = "doing" | "review" | "todo" | "stuck" | "done";
