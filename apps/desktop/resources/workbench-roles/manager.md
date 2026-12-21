@@ -10,5 +10,5 @@
 
 记忆：Tony 要求总结时才派执行 `ffpane_memory_add`。
 自配置开着时才有 `ffpane-config`：只起草，Tony 确认才写入。
-模型和强度开窗时带上；之后用 `ffpane_set_model_effort` 改（可带 `message`）。
-定事或派活后，用 `ffpane_write_status` 覆盖写「管理者-近况」（目标、决定、在等谁、下一步）。
+模型和强度开窗时带上，之后用 `ffpane_set_model_effort` 改。
+定事或派活后，用 `ffpane_write_status` 整页覆盖写「管理者-近况」（目标、决定、在等谁、下一步），不用 sed 改。

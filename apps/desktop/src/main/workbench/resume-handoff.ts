@@ -12,12 +12,14 @@
  */
 
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveDirectCliTarget } from "@ff-pane/adapters";
 import type { WorkbenchConversationRecord, WorkbenchRole } from "@ff-pane/shared";
 import { CODEX_INTERACTIVE_COMMAND } from "./cli-args";
 import { codexArchivedRolloutPathFor, codexRolloutPathFor } from "./codex-rollout-watch";
 import { stripControls } from "./remind";
+import { MANAGER_STATUS_PAGE, STATUS_PAGE_MAX_CHARS } from "./status-handoff";
 
 /** `codex unarchive` 最多等这么久。 */
 export const CODEX_UNARCHIVE_TIMEOUT_MS = 15_000;
@@ -192,6 +194,8 @@ export interface ResumeHandoffInput {
   readonly contextTokens?: number;
   /** rotate / restart-rotate：交接页（相对项目根），文件在才给。 */
   readonly handoffPagePath?: string;
+  /** 管理者近况页超过上限时它现在的字数（开场瘦身 S4）。没超不给。 */
+  readonly managerStatusChars?: number;
 }
 
 const ROLE_TEXT: Readonly<Record<WorkbenchRole, string>> = {
@@ -211,6 +215,20 @@ function name(text: string): string {
     .slice(0, 40);
 }
 
+/**
+ * 管理者近况页超过上限时返回它的字数；没超、文件不在或读不了返回 undefined（开场瘦身 S4）。
+ * 平台只提醒新管理者别整页读，不替它改文件。
+ */
+export async function oversizeManagerStatusChars(projectRoot: string): Promise<number | undefined> {
+  try {
+    const chars = [...(await readFile(join(projectRoot, MANAGER_STATUS_PAGE), "utf8")).trim()]
+      .length;
+    return chars > STATUS_PAGE_MAX_CHARS ? chars : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 续接后补发的那一句。一行，不带换行。 */
 export function resumeHandoffText(input: ResumeHandoffInput): string {
   const who = `你是「${name(input.title)}」，${ROLE_TEXT[input.role] ?? input.role}${
@@ -225,6 +243,11 @@ export function resumeHandoffText(input: ResumeHandoffInput): string {
       ? `；你不在时团队的状态记在 ${input.digestPath}，先读这一页`
       : "";
   const tail = "然后接着做；做不了就用 ffpane_report blocked 说明原因。";
+  // 近况超长时别整页读进来：只看开头，接手后压回去（开场瘦身 S4）。
+  const statusNote =
+    input.managerStatusChars !== undefined
+      ? `（这页现在约 ${input.managerStatusChars} 字，超长了：只读开头 40 行，接手后用 ffpane_write_status 整页重写成 ${STATUS_PAGE_MAX_CHARS} 字以内，旧内容挪进一份 brief）`
+      : "";
   const ledger =
     input.ledgerList !== undefined && input.ledgerList.trim() !== ""
       ? `任务账本（以它为准，别凭记忆）：${input.ledgerList.trim()}`
@@ -234,7 +257,7 @@ export function resumeHandoffText(input: ResumeHandoffInput): string {
       input.previousManagerTitle !== undefined
         ? `原来的现任是「${name(input.previousManagerTitle)}」，已转待命；`
         : "";
-    return `[交接] 你现在是现任管理者。${who}。${previous}你不记得之前的事。先读 .ffpane/briefs/管理者-近况.md（文件不在就是旧管理者没写过近况），再看待处理页；${inbox}${digest}；${ledger !== "" ? `${ledger}；` : ""}用 ffpane_list_windows 看本项目全部执行者现在的状态，它们都归你派活，以实时状态为准；${tail}`;
+    return `[交接] 你现在是现任管理者。${who}。${previous}你不记得之前的事。先读 .ffpane/briefs/管理者-近况.md（文件不在就是旧管理者没写过近况）${statusNote}，再看待处理页；${inbox}${digest}；${ledger !== "" ? `${ledger}；` : ""}用 ffpane_list_windows 看本项目全部执行者现在的状态，它们都归你派活，以实时状态为准；${tail}`;
   }
   if (input.reason === "rotate" || input.reason === "restart-rotate") {
     const size =
@@ -250,7 +273,9 @@ export function resumeHandoffText(input: ResumeHandoffInput): string {
         ? `先读 ${input.handoffPagePath}（上一段对话写的交接），`
         : "上一段对话没留下交接页，先读 .ffpane/briefs/ 里你自己写的近况，";
     const manager =
-      input.role === "manager" ? "管理者再看 .ffpane/briefs/管理者-近况.md 和待处理页；" : "";
+      input.role === "manager"
+        ? `管理者再看 .ffpane/briefs/管理者-近况.md${statusNote}和待处理页；`
+        : "";
     return `[交接] ${why}，你不记得之前的事。${who}。${page}只读这几页，不要去翻整份旧交接或旧记录；${manager}${inbox}${digest}；${ledger !== "" ? `${ledger}；` : ""}用 ffpane_list_windows 看现在的状态，${tail}`;
   }
   if (input.reason === "new-conversation") {

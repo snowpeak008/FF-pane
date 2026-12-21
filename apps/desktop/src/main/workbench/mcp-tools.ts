@@ -92,7 +92,12 @@ import {
   setLedgerStatus,
 } from "./review-ledger";
 import type { SetWindowRoleResult } from "./set-role";
-import { gateSupervisorToManager, parseStatusPage, statusPageProblem } from "./status-handoff";
+import {
+  gateSupervisorToManager,
+  parseStatusPage,
+  STATUS_PAGE_MAX_CHARS,
+  statusPageProblem,
+} from "./status-handoff";
 import { bookAssignment, bookReport, executeTasksTool, summarizeForManager } from "./task-tools";
 import {
   appendThreadRecord,
@@ -801,6 +806,12 @@ async function writeStatus(
   if (handoffPage && [...content.trim()].length > ROTATE_HANDOFF_MAX_CHARS) {
     return fail(
       `没有写入。交接页最多 ${ROTATE_HANDOFF_MAX_CHARS} 字，现在 ${[...content.trim()].length} 字。只写结论：你是谁和目标、手上做到哪、在等谁、定了的事和规矩、下一步；过程和记录写路径，不抄正文。`,
+    );
+  }
+  // 开场瘦身 S4：近况是接手的人第一眼要读的，越写越长就成了每次交接都背的包袱。
+  if (!handoffPage && [...content.trim()].length > STATUS_PAGE_MAX_CHARS) {
+    return fail(
+      `没有写入。近况最多 ${STATUS_PAGE_MAX_CHARS} 字，现在 ${[...content.trim()].length} 字。近况整页覆盖写，只写目标、定了的事、在等谁、下一步；过程、清单和记录用 ffpane_write_brief 另写一份，近况里只写路径。`,
     );
   }
   const written = await writeStatusFile({

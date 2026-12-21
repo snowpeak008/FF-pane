@@ -23,6 +23,7 @@ export function WorkbenchRoleManualsSection(): ReactElement {
   const manuals = queryData(state)?.manuals ?? [];
   const [selected, setSelected] = useState<WorkbenchRoleManualId>("base");
   const current = manuals.find((item) => item.id === selected);
+  const startup = queryData(state)?.startup?.find((item) => item.id === selected);
   const [draft, setDraft] = useState("");
 
   useEffect(() => {
@@ -88,6 +89,21 @@ export function WorkbenchRoleManualsSection(): ReactElement {
               ))}
             </select>
           </SettingRow>
+          {startup !== undefined ? (
+            <p className="text-xs text-fg-muted" data-testid="setting-workbench-role-startup">
+              {t(
+                startup.claudeToolsOff > 0
+                  ? "settings.workbenchRoles.startup"
+                  : "settings.workbenchRoles.startupOpen",
+                {
+                  manual: startup.manualChars,
+                  tools: startup.toolChars,
+                  count: startup.toolCount,
+                  off: startup.claudeToolsOff,
+                },
+              )}
+            </p>
+          ) : null}
           <Textarea
             data-testid="setting-workbench-role-manual-text"
             rows={12}

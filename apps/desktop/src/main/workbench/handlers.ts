@@ -218,6 +218,7 @@ import {
 } from "./resolve-config";
 import { describeShortage, resourceLimitsFromConfig, takeResourceSnapshot } from "./resource-guard";
 import {
+  oversizeManagerStatusChars,
   planResume as planResumeLaunch,
   type ResumeHandoffReason,
   resumeHandoffText,
@@ -240,6 +241,7 @@ import { buildRosterClosedLine, buildRosterOpenedLine } from "./roster-notice";
 import { noteRotateOnLaunch, rotateOnLaunchPath, takeRotateOnLaunch } from "./rotate-on-launch";
 import { setWindowRole } from "./set-role";
 import { buildSilentReportReminder, createSilentReportWatch } from "./silent-report-watch";
+import { roleStartupSizes } from "./startup-size";
 import {
   buildSupervisorUnhandledLine,
   createSupervisorHandleWatch,
@@ -1547,7 +1549,7 @@ export async function createWorkbenchCliLayer(
         const runOutside =
           offersRunOutside(view.permission) &&
           (await outsideProgramsOf(view.projectId)).programs.length > 0;
-        return workbenchToolsFor({ remote, runOutside });
+        return workbenchToolsFor({ remote, runOutside, role: view.role });
       },
       execute: async (windowId, name, args) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1630,6 +1632,8 @@ export async function createWorkbenchCliLayer(
       // T11.24：管理者交接时直接带上未完成清单，别只让它去翻文件。
       const ledgerList =
         role === "manager" ? await ledgerListForManager(input.projectRoot) : undefined;
+      const managerStatusChars =
+        role === "manager" ? await oversizeManagerStatusChars(input.projectRoot) : undefined;
       const rotating = input.reason === "rotate" || input.reason === "restart-rotate";
       const handoffPage = rotateHandoffPagePath(input.windowId);
       const hasHandoffPage = rotating && existsSync(join(input.projectRoot, handoffPage));
@@ -1650,6 +1654,7 @@ export async function createWorkbenchCliLayer(
             ? { contextTokens: input.contextTokens }
             : {}),
           ...(hasHandoffPage ? { handoffPagePath: handoffPage } : {}),
+          ...(managerStatusChars !== undefined ? { managerStatusChars } : {}),
         }),
       );
     } catch (error) {
@@ -3131,7 +3136,7 @@ export async function createWorkbenchCliLayer(
     },
     "workbench:list-role-manuals": async () => {
       const manuals = await listRoleManuals(resourcesDir, overridesDir);
-      return { manuals };
+      return { manuals, startup: roleStartupSizes(manuals) };
     },
     "workbench:save-role-manual": async (request) => {
       if (!isWorkbenchRoleManualId(request.id)) {

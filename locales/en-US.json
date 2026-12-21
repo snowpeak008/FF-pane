@@ -1081,7 +1081,9 @@
       "source": {
         "default": "Using the built-in text",
         "override": "Using your override"
-      }
+      },
+      "startup": "Startup load for this window: manual ~{{manual}} chars, {{count}} collaboration tools ~{{tools}} chars; Claude windows also drop {{off}} unused built-in tools.",
+      "startupOpen": "Startup load for a plain window: shared manual ~{{manual}} chars, {{count}} collaboration tools ~{{tools}} chars; built-in tools stay on."
     },
     "configs": {
       "title": "Configs",

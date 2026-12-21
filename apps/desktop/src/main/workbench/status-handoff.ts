@@ -17,6 +17,17 @@ export const STATUS_TEMPLATE = [
   "要决定：要管理者拍板的一件事，没有就写无",
 ].join("\n");
 
+/**
+ * 近况页（ffpane_write_status 写的，交接页除外）的字数上限（开场瘦身 S4）。
+ * 近况是接手的人第一眼要读的，只写目标、决定、在等谁、下一步；过程和记录写进 brief。
+ * 海上生存的管理者近况曾长到 5 万多字节，接任时读一次就是两三万 token。
+ * 2026-12 两周里 Claude 窗口写的近况最长 658 字，2000 字给 Codex 等留了余地。
+ */
+export const STATUS_PAGE_MAX_CHARS = 2000;
+
+/** 管理者近况页（相对项目根）。交接、接任时让新管理者先读它。 */
+export const MANAGER_STATUS_PAGE = ".ffpane/briefs/管理者-近况.md";
+
 export type StatusConclusion = (typeof CONCLUSIONS)[number];
 
 export type SupervisorReportStatus = "done" | "blocked" | "failed";

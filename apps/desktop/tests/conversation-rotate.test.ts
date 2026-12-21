@@ -24,6 +24,7 @@ import {
   rotateThreshold,
 } from "../src/main/workbench/conversation-rotate";
 import {
+  oversizeManagerStatusChars,
   resumeHandoffText,
   rotateHandoffPagePath,
   tokensInWan,
@@ -430,6 +431,51 @@ describe("交接文字", () => {
     expect(text).toContain("管理者-近况");
     expect(text).toContain("ffpane_read_inbox");
     expect(text).toContain("任务账本");
+  });
+
+  it("管理者近况超长：交接里提醒只读开头、接手后压回去；没超不提（开场瘦身 S4）", () => {
+    const long = resumeHandoffText({
+      reason: "rotate",
+      title: "Claude 1",
+      role: "manager",
+      unread: 0,
+      managerStatusChars: 18_000,
+    });
+    expect(long).not.toContain("\n");
+    expect(long).toContain("约 18000 字，超长了");
+    expect(long).toContain("只读开头 40 行");
+    const takeover = resumeHandoffText({
+      reason: "takeover",
+      title: "Claude 2",
+      role: "manager",
+      unread: 0,
+      managerStatusChars: 18_000,
+    });
+    expect(takeover).toContain(
+      "管理者-近况.md（文件不在就是旧管理者没写过近况）（这页现在约 18000 字",
+    );
+    const short = resumeHandoffText({
+      reason: "rotate",
+      title: "Claude 1",
+      role: "manager",
+      unread: 0,
+    });
+    expect(short).not.toContain("超长了");
+  });
+
+  it("近况超过上限才给字数", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ffpane-status-size-"));
+    try {
+      expect(await oversizeManagerStatusChars(root)).toBeUndefined();
+      mkdirSync(join(root, ".ffpane", "briefs"), { recursive: true });
+      const page = join(root, ".ffpane", "briefs", "管理者-近况.md");
+      writeFileSync(page, "近".repeat(2000));
+      expect(await oversizeManagerStatusChars(root)).toBeUndefined();
+      writeFileSync(page, "近".repeat(2001));
+      expect(await oversizeManagerStatusChars(root)).toBe(2001);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("重启时太长：说明关之前写好了交接、开了新对话；没有交接页就看近况", () => {

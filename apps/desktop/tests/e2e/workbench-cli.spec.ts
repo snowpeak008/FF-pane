@@ -820,7 +820,9 @@ test("T10.6：worker 说明书注入，运行中改管理者，设置覆盖进�
       .toContain("FAKE_CLAUDE_ARGV_JSON=");
     const argv = parseArgvJson(await readReplayForWindow(page, windowId), "FAKE_CLAUDE");
     // T11.1：执行不能开子 agent，靠启动参数拦。
-    expect(argv.slice(0, 2)).toEqual(["--disallowedTools", "Agent,Task"]);
+    // 开场瘦身（2026-12-21）：后面还跟着用不上的内置工具。
+    expect(argv[0]).toBe("--disallowedTools");
+    expect(argv[1]?.startsWith("Agent,Task,AskUserQuestion,")).toBe(true);
     const promptFlag = argv.indexOf("--append-system-prompt-file");
     expect(promptFlag).toBeGreaterThanOrEqual(0);
     const promptPath = argv[promptFlag + 1];

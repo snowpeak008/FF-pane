@@ -4,7 +4,7 @@
  * sidecar 只列出并转发这些工具，不做授权判断。
  */
 
-import { WORKBENCH_ROLES } from "@ff-pane/shared";
+import { WORKBENCH_ROLES, type WorkbenchRole } from "@ff-pane/shared";
 import type { McpToolDefinition } from "./protocol";
 
 export const WORKBENCH_MCP_SERVER_NAME = "ffpane-workbench";
@@ -328,7 +328,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_write_status",
     description:
-      "覆盖写入本窗口所属项目 .ffpane/briefs/ 下的一份近况。同名直接盖掉，不追加，也不另起序号。任何角色、任何权限都可以调用。不要传绝对路径或 .. 。正文上限 256KB。",
+      "覆盖写入本窗口所属项目 .ffpane/briefs/ 下的一份近况。同名直接盖掉，不追加，也不另起序号。任何角色、任何权限都可以调用。不要传绝对路径或 .. 。近况最多 2000 字（换新对话前写的交接页 4000 字），只写目标、定了的事、在等谁、下一步；过程和清单用 ffpane_write_brief。",
     inputSchema: {
       type: "object",
       properties: {
@@ -895,7 +895,85 @@ export interface WorkbenchToolVisibility {
   readonly remote: boolean;
   /** 可改可跑档，且项目卡片登记了沙盒外能跑的程序。 */
   readonly runOutside: boolean;
+  /** 窗口角色。不给按普通窗口算，全部列出。 */
+  readonly role?: WorkbenchRole;
 }
+
+/**
+ * 按角色列工具（docs/开场上下文瘦身计划.md S2）。只管列不列，调用照旧由平台按角色判断。
+ * 依据是平台的拦法：开窗只有管理者（监管者只能开调研小窗）；改权限、改模型、重启、广播、
+ * 请用户拍板、处理评审台账只有管理者；叫醒、看输出、关窗只能对自己名下的窗口；
+ * 调研请求只有执行、检查、规划；交评审只有检查和管理者。
+ * 普通窗口（none）全列：用户可能把它设成管理者。
+ */
+const ROLE_TOOL_NAMES: Readonly<Record<Exclude<WorkbenchRole, "none">, ReadonlySet<string>>> =
+  (() => {
+    const base = [
+      "ffpane_whoami",
+      "ffpane_list_windows",
+      "ffpane_write_brief",
+      "ffpane_write_status",
+      "ffpane_report",
+      "ffpane_read_inbox",
+      "ffpane_send_message",
+      "ffpane_memory_search",
+      "ffpane_tasks",
+      "ffpane_lock",
+    ];
+    // 按情况才给的那几个（远程、沙盒外程序）各角色都留着，由 remote、runOutside 决定。
+    const situational = ["ffpane_remote", "ffpane_remote_view", "ffpane_run_outside"];
+    const canvas = [
+      "ffpane_open_canvas",
+      "ffpane_delete_canvas_file",
+      "ffpane_canvas_review",
+      "ffpane_export_canvas_image",
+    ];
+    const watch = [
+      "ffpane_open_window",
+      "ffpane_close_window",
+      "ffpane_nudge",
+      "ffpane_read_output",
+      "ffpane_wait_events",
+    ];
+    const member = [
+      ...base,
+      ...situational,
+      ...canvas,
+      "ffpane_memory_add",
+      "ffpane_request_research",
+    ];
+    const set = (names: readonly string[]) => new Set(names);
+    return {
+      manager: set(WORKBENCH_MCP_TOOL_NAMES.filter((name) => name !== "ffpane_request_research")),
+      planner: set(member),
+      worker: set(member),
+      reviewer: set([...member, "ffpane_submit_review"]),
+      supervisor: set([...base, ...situational, ...watch]),
+      researcher: set([...base, ...situational]),
+    };
+  })();
+
+/**
+ * 非管理者看到的任务账本说明（S2）：只讲 list 和 verdict，建、拆、派、允许这些只有现任管理者能做，
+ * 完整说明（约三千字）只给管理者和普通窗口。
+ */
+const MEMBER_TASKS_TOOL: McpToolDefinition = {
+  name: "ffpane_tasks",
+  description:
+    "任务账本（平台保管，以它为准，不要凭记忆）。编号形如 FEAT-128、BUG-9，老任务是 t-xxxx；提到任务时写编号。action：list 列未完成的（执行者只看派给自己的）；verdict 检查窗口写结论（taskId、result 为 pass 或 rework、reason 必填，不能检查自己做的）。做完用 ffpane_report 汇报并带上 taskId。建任务、拆分、派活、允许出沙盒只有现任管理者能做，要用就写进近况或汇报里交给管理者。",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["list", "verdict"], description: "要做什么。" },
+      taskId: { type: "string", description: "任务编号（verdict 用）。" },
+      result: { type: "string", enum: ["pass", "rework"], description: "结论（verdict）。" },
+      reason: { type: "string", description: "理由（verdict）。" },
+    },
+    required: ["action"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+};
 
 /**
  * 按窗口挑工具（2026-12-12 省 token）：工具说明每次请求都要发给模型，
@@ -904,7 +982,12 @@ export interface WorkbenchToolVisibility {
 export function workbenchToolsFor(
   visibility: WorkbenchToolVisibility,
 ): readonly McpToolDefinition[] {
+  const role = visibility.role ?? "none";
+  const allowed = role === "none" ? undefined : ROLE_TOOL_NAMES[role];
   return WORKBENCH_MCP_TOOLS.filter((tool) => {
+    if (allowed !== undefined && !allowed.has(tool.name)) {
+      return false;
+    }
     if ((REMOTE_ONLY_TOOL_NAMES as readonly string[]).includes(tool.name)) {
       return visibility.remote;
     }
@@ -912,5 +995,9 @@ export function workbenchToolsFor(
       return visibility.runOutside;
     }
     return true;
-  });
+  }).map((tool) =>
+    tool.name === "ffpane_tasks" && role !== "none" && role !== "manager"
+      ? MEMBER_TASKS_TOOL
+      : tool,
+  );
 }

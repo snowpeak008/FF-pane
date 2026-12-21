@@ -1081,7 +1081,9 @@
       "source": {
         "default": "正在使用内置原文",
         "override": "正在使用你的覆盖副本"
-      }
+      },
+      "startup": "这种窗口开场自带：说明书约 {{manual}} 字，协作工具 {{count}} 个、说明约 {{tools}} 字；Claude 窗口另外关掉了 {{off}} 个用不上的内置工具。",
+      "startupOpen": "普通窗口开场自带：共同说明约 {{manual}} 字，协作工具 {{count}} 个、说明约 {{tools}} 字；内置工具不关。"
     },
     "configs": {
       "title": "配置",

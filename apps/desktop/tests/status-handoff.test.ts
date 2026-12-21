@@ -231,6 +231,29 @@ describe("监管者交接", () => {
     expect(written).toEqual(["S"]);
   });
 
+  it("开场瘦身 S4：近况最多 2000 字，超了不写，交接页仍按 4000", async () => {
+    const root = tempDir();
+    const { deps } = harness(root);
+    const tooLong = await call(deps, "A", "ffpane_write_status", {
+      name: "管理者-近况",
+      content: "长".repeat(2001),
+    });
+    expect(tooLong.isError).toBe(true);
+    expect(tooLong.text).toContain("2000");
+    expect(tooLong.text).toContain("ffpane_write_brief");
+    expect(existsSync(join(root, ".ffpane", "briefs", "管理者-近况.md"))).toBe(false);
+    const fits = await call(deps, "A", "ffpane_write_status", {
+      name: "管理者-近况",
+      content: "长".repeat(2000),
+    });
+    expect(fits.isError).toBe(false);
+    const handoff = await call(deps, "S", "ffpane_write_status", {
+      name: "交接-S",
+      content: "长".repeat(3000),
+    });
+    expect(handoff.isError).toBe(false);
+  });
+
   it("T11.0b：监管者写不合格的近况，当场报错、带模板、不写文件", async () => {
     const root = tempDir();
     const { deps } = harness(root);

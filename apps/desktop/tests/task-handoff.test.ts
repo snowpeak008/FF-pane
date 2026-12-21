@@ -93,17 +93,15 @@ describe("管理者摘要", () => {
 });
 
 describe("交接清单", () => {
-  it("只列未完成，带状态和负责人，最多 20 条", async () => {
+  it("只给条数和各状态几条，不贴任务名（开场瘦身 S3）", async () => {
     const root = project();
     const many: LedgerTask[] = Array.from({ length: 25 }, (_, index) =>
-      task(`t${index}`, "todo", `活 ${index}`),
+      task(`t${index}`, index < 20 ? "todo" : "submitted", `活 ${index}`),
     );
     await updateLedger(root, () => ({ tasks: many }));
     const list = (await ledgerListForManager(root)) ?? "";
-    expect(list).toContain("未完成 25 条");
-    expect(list).toContain("t0 [todo] 活 0");
-    expect(list).toContain("还有 5 条");
-    expect(list.split("；").length).toBeLessThan(26);
+    expect(list).toBe("未完成 25 条（todo 20、submitted 5），用 ffpane_tasks action=list 看");
+    expect(list).not.toContain("活 0");
   });
 
   it("交接消息里带上清单", () => {

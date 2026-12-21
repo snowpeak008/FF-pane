@@ -468,8 +468,21 @@ export interface WorkbenchRoleManualView {
   readonly path: string;
 }
 
+/**
+ * 每种窗口开场自带多少说明（开场瘦身 S5，估算）：说明书（共同说明加角色说明）和协作工具说明的字数，
+ * 以及 Claude 窗口关掉了几个用不上的内置工具。没算模型自身的系统提示和内置工具。
+ */
+export interface WorkbenchRoleStartupSize {
+  readonly id: WorkbenchRoleManualId;
+  readonly manualChars: number;
+  readonly toolChars: number;
+  readonly toolCount: number;
+  readonly claudeToolsOff: number;
+}
+
 export interface ListWorkbenchRoleManualsResponse {
   readonly manuals: readonly WorkbenchRoleManualView[];
+  readonly startup?: readonly WorkbenchRoleStartupSize[];
 }
 
 export interface SaveWorkbenchRoleManualRequest {

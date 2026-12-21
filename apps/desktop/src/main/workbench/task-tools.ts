@@ -854,20 +854,25 @@ export async function summarizeForManager(projectRoot: string): Promise<string |
   }
 }
 
-/** 交接消息里带的未完成清单：只列标题、状态、负责人，最多 20 行，超出指向账本.md。 */
+/**
+ * 交接消息里带的账本概况：只给条数和各状态几条，不贴任务名（开场瘦身 S3）。
+ * 以前列 20 条全名，一次交接要多一千多字；新管理者本来就要用 ffpane_tasks 看账。
+ */
 export async function ledgerListForManager(projectRoot: string): Promise<string | undefined> {
   try {
     const { tasks } = await readOpenLedger(projectRoot);
-    const open = sortForManager(tasks.filter((task) => isTaskOpen(task.status)));
+    const open = tasks.filter((task) => isTaskOpen(task.status));
     if (open.length === 0) {
       return undefined;
     }
-    const lines = open.slice(0, 20).map((task) => {
-      const who = task.assignee !== undefined ? ` @${task.assignee.title}` : "";
-      return `${task.id} [${task.status}] ${task.title}${who}`;
-    });
-    const more = open.length > 20 ? `；还有 ${open.length - 20} 条，看 .ffpane/tasks/账本.md` : "";
-    return `未完成 ${open.length} 条：${lines.join("；")}${more}`;
+    const counts = new Map<string, number>();
+    for (const task of open) {
+      counts.set(task.status, (counts.get(task.status) ?? 0) + 1);
+    }
+    const parts = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([status, count]) => `${status} ${count}`);
+    return `未完成 ${open.length} 条（${parts.join("、")}），用 ffpane_tasks action=list 看`;
   } catch {
     return undefined;
   }

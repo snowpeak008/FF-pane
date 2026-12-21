@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createWindowTokenRegistry } from "@ff-pane/core";
+import type { WorkbenchRole } from "@ff-pane/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { PtyManager } from "../src/main/terminal/manager";
 import { createWorkbenchAuthRegistry } from "../src/main/workbench/auth-registry";
@@ -365,6 +366,71 @@ describe("按窗口给工具（省 token）", () => {
     expect(names(workbenchToolsFor({ remote: true, runOutside: true }))).toEqual(
       names(WORKBENCH_MCP_TOOLS),
     );
+  });
+
+  it("按角色列（开场瘦身 S2）：管理专用的只给管理者，普通窗口全给", () => {
+    const of = (role: WorkbenchRole) =>
+      names(workbenchToolsFor({ remote: true, runOutside: true, role }));
+    expect(of("none")).toEqual(names(WORKBENCH_MCP_TOOLS));
+    expect(of("manager")).toEqual(
+      names(WORKBENCH_MCP_TOOLS).filter((name) => name !== "ffpane_request_research"),
+    );
+    const managerOnly = [
+      "ffpane_set_permission",
+      "ffpane_set_model_effort",
+      "ffpane_restart_window",
+      "ffpane_broadcast",
+      "ffpane_request_decision",
+      "ffpane_resolve_review",
+      "ffpane_set_role",
+      "ffpane_open_panel",
+    ];
+    for (const role of ["planner", "worker", "reviewer", "supervisor", "researcher"] as const) {
+      const listed = of(role);
+      for (const name of managerOnly) {
+        expect(listed, `${role} ${name}`).not.toContain(name);
+      }
+      for (const name of [
+        "ffpane_report",
+        "ffpane_tasks",
+        "ffpane_write_status",
+        "ffpane_remote",
+      ]) {
+        expect(listed, `${role} ${name}`).toContain(name);
+      }
+    }
+    expect(of("worker")).toContain("ffpane_request_research");
+    expect(of("worker")).toContain("ffpane_open_canvas");
+    expect(of("worker")).not.toContain("ffpane_open_window");
+    expect(of("worker")).not.toContain("ffpane_submit_review");
+    expect(of("reviewer")).toContain("ffpane_submit_review");
+    // 监管者盯窗口：开调研小窗、叫醒、看输出、在线等
+    for (const name of [
+      "ffpane_open_window",
+      "ffpane_nudge",
+      "ffpane_read_output",
+      "ffpane_wait_events",
+    ]) {
+      expect(of("supervisor")).toContain(name);
+    }
+    expect(of("researcher")).not.toContain("ffpane_open_window");
+    expect(of("researcher")).not.toContain("ffpane_memory_add");
+  });
+
+  it("非管理者拿到短的账本说明，只有 list 和 verdict", () => {
+    const tasksOf = (role: WorkbenchRole) =>
+      workbenchToolsFor({ remote: false, runOutside: false, role }).find(
+        (tool) => tool.name === "ffpane_tasks",
+      );
+    const full = tasksOf("manager");
+    const short = tasksOf("worker");
+    expect(full).toEqual(WORKBENCH_MCP_TOOLS.find((tool) => tool.name === "ffpane_tasks"));
+    expect(tasksOf("none")).toEqual(full);
+    expect(JSON.stringify(short).length).toBeLessThan(JSON.stringify(full).length / 3);
+    const schema = short?.inputSchema as { properties: { action: { enum: string[] } } } | undefined;
+    const action = schema?.properties.action.enum;
+    expect(action).toEqual(["list", "verdict"]);
+    expect(short?.annotations).toEqual({ readOnlyHint: true });
   });
 
   it("tools/list 按令牌认出的窗口给清单；出错时给全部；调用不受清单限制", async () => {

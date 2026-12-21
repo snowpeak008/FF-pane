@@ -10,9 +10,25 @@ import {
 } from "../src/main/workbench/cli-args";
 import {
   CLAUDE_SUBAGENT_TOOLS,
+  CLAUDE_UNUSED_IN_WORKBENCH_TOOLS,
   subagentPolicyChanged,
   subagentPolicyFor,
 } from "../src/main/workbench/role-tool-policy";
+
+const KEPT_TOOLS = [
+  "Bash",
+  "PowerShell",
+  "Read",
+  "Edit",
+  "Write",
+  "Grep",
+  "Glob",
+  "Skill",
+  "WebFetch",
+  "WebSearch",
+  "Monitor",
+  "TaskStop",
+] as const;
 
 describe("角色 × 子 agent", () => {
   it("普通窗口不限，其余角色一律禁", () => {
@@ -24,7 +40,15 @@ describe("角色 × 子 agent", () => {
         expect(policy.codexConfigOverrides).toEqual({});
       } else {
         expect(policy.restricted, role).toBe(true);
-        expect(policy.claudeDisallowedTools).toEqual(["Agent", "Task"]);
+        expect(policy.claudeDisallowedTools).toEqual([
+          "Agent",
+          "Task",
+          ...CLAUDE_UNUSED_IN_WORKBENCH_TOOLS,
+        ]);
+        // 管理者也关（2026-12-21）；干活用的文件、命令、检索、技能工具不关
+        for (const kept of KEPT_TOOLS) {
+          expect(policy.claudeDisallowedTools, kept).not.toContain(kept);
+        }
         expect(policy.codexConfigOverrides).toEqual({
           "features.multi_agent": "false",
           "features.multi_agent_v2": "false",
