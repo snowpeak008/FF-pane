@@ -44,7 +44,6 @@ import {
   createWorkbenchLayoutStore,
   initGlobalLayout,
   listHabits,
-  resolveGlobalLayout,
   resolveProjectLayout,
 } from "@ff-pane/storage";
 import { app, type BrowserWindow, shell } from "electron";
@@ -63,6 +62,7 @@ import type { InvokeHandlers } from "../../shared-ipc/server";
 import { publishEvent } from "../../shared-ipc/server";
 import { resolveGlobalRoot } from "../data-root";
 import { readLinkTasksAllowed } from "../external-links/links-main";
+import type { KnowledgeAgentApi } from "../knowledge/agent";
 import { createMemoryIndexService, type MemoryIndexService } from "../memory-index";
 import { type RemoteToolDeps, remoteRoleNote } from "../remote/remote-tool";
 import { createSafeStorageBackend, createSecretStore, resolveSecretsFile } from "../secrets";
@@ -380,6 +380,8 @@ export interface WorkbenchCliLayerOptions {
    * 但已打开的另一份连接不会立刻看到新条目。
    */
   readonly memoryIndex?: MemoryIndexService;
+  /** 知识库（ffpane_knowledge，docs/知识库整理计划.md）。知识库层没起来时没有。 */
+  readonly knowledge?: KnowledgeAgentApi;
   /** 远程主机（第三期）：远程工作区的工具和角色说明。没有就不提供。 */
   readonly remote?: RemoteToolDeps;
 }
@@ -1968,15 +1970,6 @@ export async function createWorkbenchCliLayer(
       }
     },
     releaseSkillMounts: (windowId: string) => skillMounts.release(windowId),
-    isKnowledgeToolEnabled: async (projectRoot: string) => {
-      try {
-        const projectLayout = resolveProjectLayout(projectRoot);
-        const settings = await createProjectSettingsStore(projectLayout.projectFile).readSettings();
-        return settings.knowledgeToolEnabled === true;
-      } catch {
-        return false;
-      }
-    },
     isConfigToolEnabled: async (projectRoot: string) => {
       try {
         const settings = await createProjectSettingsStore(
@@ -1987,11 +1980,6 @@ export async function createWorkbenchCliLayer(
         return false;
       }
     },
-    getKnowledgeToolSettings: async () => {
-      const globalConfig = await config.readConfig();
-      return globalConfig.knowledgeTool;
-    },
-    indexDbFile: resolveGlobalLayout(resolveGlobalRoot()).indexDbFile,
     moduleDir: join(mainModuleDir()),
     mcpRegistry,
     tokenRegistry,
@@ -4307,6 +4295,7 @@ export async function createWorkbenchCliLayer(
     addProjectMemory: async (projectRoot, entry) => {
       await addCallerProjectMemory(memoryIndex, projectRoot, entry);
     },
+    ...(options.knowledge !== undefined ? { knowledge: options.knowledge } : {}),
     locks,
     notifyLockGranted,
     windowState: (windowId) => {

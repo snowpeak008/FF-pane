@@ -63,6 +63,7 @@ import type {
 import { type InvokeHandlers, publishEvent } from "../../shared-ipc/server";
 import { resolveGlobalRoot } from "../data-root";
 import { createSafeStorageBackend, createSecretStore, resolveSecretsFile } from "../secrets";
+import { createKnowledgeAgent, type KnowledgeAgentApi } from "./agent";
 import { resolveKnowledgeEmbedder } from "./embedder";
 import { entriesToMarkdown, type KnowledgeExportItem } from "./export";
 import {
@@ -76,6 +77,8 @@ import {
 } from "./ingest";
 import { collectImportFiles } from "./scan";
 
+export * from "./agent";
+export * from "./curate";
 export * from "./embedder";
 export * from "./export";
 export * from "./ingest";
@@ -99,10 +102,16 @@ export type KnowledgeWindowGetter = () => BrowserWindow | null;
 /** 检索时上下文扩展的块数（前后各取一块，§8.3.4）。 */
 const CONTEXT_RADIUS = 1;
 
-/** 装配知识库 handlers。在 app.whenReady 之后、注册窗口之前调用一次。 */
-export async function createKnowledgeHandlers(
+/** 知识库层：界面用的 handlers，加上窗口里的 AI 用的接口（ffpane_knowledge）。 */
+export interface KnowledgeLayer {
+  readonly handlers: Pick<InvokeHandlers, KnowledgeChannel>;
+  readonly agent: KnowledgeAgentApi;
+}
+
+/** 装配知识库层。在 app.whenReady 之后、注册窗口之前调用一次。 */
+export async function createKnowledgeLayer(
   getWindow: KnowledgeWindowGetter,
-): Promise<Pick<InvokeHandlers, KnowledgeChannel>> {
+): Promise<KnowledgeLayer> {
   const layout = await initGlobalLayout(resolveGlobalRoot());
   const db: Database.Database = openIndexDb({ filePath: layout.indexDbFile });
   const providers = createProviderStore(layout.providersFile);
@@ -289,7 +298,37 @@ export async function createKnowledgeHandlers(
     });
   }
 
-  return {
+  const agent = createKnowledgeAgent({
+    db,
+    notesDir: layout.knowledgeNotesDir,
+    getVectorIndex: () => vectorIndex,
+    resolveEmbedding,
+    newEntryId: () => `ke-${randomUUID()}` as KnowledgeEntryId,
+    now: () => Date.now(),
+    indexNote: async (input) => {
+      const importId = `agent-${randomUUID()}`;
+      const controller = new AbortController();
+      inFlight.set(importId, controller);
+      try {
+        const { embedder } = await resolveEmbedding();
+        await runNoteIngest(ingestDeps(controller.signal, embedder), {
+          importId,
+          entryId: input.entryId,
+          filePath: input.filePath,
+          bytes: new TextEncoder().encode(input.markdown),
+          title: input.title,
+          origin: { kind: "manual" },
+          tags: input.tags,
+          // 标签按这次给的整份替换（已被取代、换了类别都要能反映出来），导入时间沿用原来的
+          ...(input.existing !== undefined ? { existing: { ...input.existing, tags: [] } } : {}),
+        });
+      } finally {
+        inFlight.delete(importId);
+      }
+    },
+  });
+
+  const handlers: Pick<InvokeHandlers, KnowledgeChannel> = {
     "knowledge:list": async () => {
       const stats = getKnowledgeStats(db, vectorIndex);
       const { status } = await resolveEmbedding();
@@ -510,4 +549,5 @@ export async function createKnowledgeHandlers(
       return { cancelled: false, path: picked.filePath, entries: items.length } as const;
     },
   };
+  return { handlers, agent };
 }

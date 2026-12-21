@@ -38,7 +38,7 @@ import {
 import { LINKS_PLUGIN_DEF } from "./external-links/links-plugin";
 import { LINKS_ENDPOINT_FILE_NAME } from "./external-links/links-protocol";
 import { createGeminiAccountHandlers } from "./gemini-account";
-import { createKnowledgeHandlers } from "./knowledge";
+import { createKnowledgeLayer, type KnowledgeAgentApi } from "./knowledge";
 import type { MemoryIndexService } from "./memory-index";
 import { createRemoteHandlers, startRemoteService } from "./remote/remote-main";
 import type { RemoteService } from "./remote/remote-service";
@@ -464,9 +464,11 @@ async function bootstrap(): Promise<void> {
 
   // 知识库层接线（T6.5）：索引库连接 + sqlite-vec 装载 + 导入编排。
   // 独立 try：装配失败（索引库损坏等）只让知识库页不可用，不牵连数据层与会话层。
+  let knowledgeAgent: KnowledgeAgentApi | undefined;
   try {
-    const knowledgeHandlers = await createKnowledgeHandlers(() => mainWindow);
-    registerInvokeHandlers(ipcMain, knowledgeHandlers);
+    const knowledge = await createKnowledgeLayer(() => mainWindow);
+    registerInvokeHandlers(ipcMain, knowledge.handlers);
+    knowledgeAgent = knowledge.agent;
   } catch (thrown) {
     const message = thrown instanceof Error ? thrown.message : String(thrown);
     console.error(`[main] knowledge layer init failed: ${message}`);
@@ -544,6 +546,7 @@ async function bootstrap(): Promise<void> {
         return view.state === "installed" && view.enabled;
       },
       ...(sharedMemoryIndex !== undefined ? { memoryIndex: sharedMemoryIndex } : {}),
+      ...(knowledgeAgent !== undefined ? { knowledge: knowledgeAgent } : {}),
     });
     registerInvokeHandlers(ipcMain, workbenchCliLayer.handlers);
     // 远程开发时 B 的主人留言送到这个项目的管理者那里（docs/远程多平台与联机方式计划.md §6.4）

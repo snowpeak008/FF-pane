@@ -79,9 +79,8 @@ function KnowledgeView({
       </TabsContent>
 
       <TabsContent value="sources" className="flex min-h-0 flex-1 flex-col gap-3 pt-3">
-        {/* Agent 只读检索工具开关（T6.6）：项目级、默认关，放在来源标签下 ——
-            它回答的是"这批资料要不要让 Agent 自己查"，与来源管理是同一件事的两面。 */}
-        <AgentToolPanel />
+        {/* 窗口里的 AI 怎么查、怎么整理这里的资料（ffpane_knowledge）。 */}
+        <AgentToolPanel embedding={overview.embedding} />
         <SourcesPanel overview={overview} importer={importer} onChanged={refetch} />
       </TabsContent>
     </Tabs>

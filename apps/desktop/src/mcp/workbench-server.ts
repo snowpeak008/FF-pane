@@ -40,6 +40,11 @@ export function workbenchToolCallTimeoutMs(
   if (name === "ffpane_wait_events") {
     return (clampWaitSeconds(args["timeoutSec"]) + 20) * 1000;
   }
+  // 写知识库要现做嵌入（本地 Ollama 第一次要先加载模型），20 秒常常不够；
+  // 超时了 AI 以为没写成会再写一遍，所以给足。
+  if (name === "ffpane_knowledge") {
+    return RELAUNCH_CALL_TIMEOUT_MS;
+  }
   return RELAUNCH_TOOLS.has(name) ? RELAUNCH_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS;
 }
 

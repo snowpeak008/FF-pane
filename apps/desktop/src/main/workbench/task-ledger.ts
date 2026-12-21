@@ -88,6 +88,8 @@ export interface TaskAllow {
   readonly fileTypes?: readonly string[];
   /** 允许下载什么（写给执行者和 B 的主人看的说明，平台不拦）。 */
   readonly downloads?: string;
+  /** 允许写知识库（ffpane_knowledge 的 add、update、retire；docs/知识库整理计划.md §3.4）。 */
+  readonly knowledge?: true;
 }
 
 export interface TaskLease {

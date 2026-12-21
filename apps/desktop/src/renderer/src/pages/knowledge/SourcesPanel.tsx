@@ -1,4 +1,8 @@
-import type { KnowledgeEntryId } from "@ff-pane/shared";
+import {
+  KNOWLEDGE_CURATED_TAG as CURATED_TAG,
+  type KnowledgeEntryId,
+  KNOWLEDGE_SUPERSEDED_TAG as SUPERSEDED_TAG,
+} from "@ff-pane/shared";
 import { type ReactElement, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -22,6 +26,7 @@ import {
 } from "../../components/ui/Table";
 import { Tooltip } from "../../components/ui/Tooltip";
 import { invokeQuery } from "../../ipc";
+import { cn } from "../../lib/cn";
 import { formatAbsoluteTime, formatRelativeTime } from "../../lib/time";
 import { ImportProgressBar } from "./ImportProgressBar";
 import { KnowledgeNoteDialog } from "./KnowledgeNoteDialog";
@@ -327,6 +332,8 @@ function EntryRow({
   const { t, i18n } = useTranslation();
   const state = entryIndexState(view, vectorEnabled);
   const sourcePath = sourcePathOf(view.entry);
+  const curated = (view.entry.tags ?? []).includes(CURATED_TAG);
+  const superseded = (view.entry.tags ?? []).includes(SUPERSEDED_TAG);
   return (
     <TableRow selected={selected}>
       <TableCell>
@@ -339,8 +346,20 @@ function EntryRow({
       </TableCell>
       <TableCell truncate>
         <Tooltip content={sourcePath ?? view.entry.title} wrapTrigger>
-          <span className="truncate">{view.entry.title}</span>
+          <span className={cn("truncate", superseded ? "text-fg-subtle line-through" : undefined)}>
+            {view.entry.title}
+          </span>
         </Tooltip>
+        {/* AI 整理的条目：类别、范围、项目、任务、是否已被取代（docs/知识库整理计划.md §3.4） */}
+        {curated ? (
+          <span className="ml-2 inline-flex gap-1" data-testid="knowledge-entry-tags">
+            {(view.entry.tags ?? []).map((tag) => (
+              <Badge key={tag} tone={tag === SUPERSEDED_TAG ? "warning" : "neutral"}>
+                {tag}
+              </Badge>
+            ))}
+          </span>
+        ) : null}
       </TableCell>
       <TableCell>{t(`knowledge.format.${view.entry.format}`)}</TableCell>
       <TableCell align="right" mono>

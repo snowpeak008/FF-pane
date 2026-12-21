@@ -629,7 +629,7 @@ test("T10.5：只读 Claude 权限参数 + 令牌 env 存在 + 改 yolo 重启",
     await createProject(app, page, projectDir, "E2E WB Perm");
     await page.getByRole("button", { name: /^E2E WB Perm/ }).click();
 
-    await page.evaluate(async (dir: string) => {
+    await page.evaluate(async () => {
       const invoke = (channel: string, req?: unknown) =>
         // biome-ignore lint/suspicious/noExplicitAny: E2E
         (window as any).ffpane.invoke(channel, req);
@@ -659,11 +659,7 @@ test("T10.5：只读 Claude 权限参数 + 令牌 env 存在 + 改 yolo 重启",
           model: "sonnet",
         },
       });
-      await invoke("projects:update-settings", {
-        projectRoot: dir,
-        patch: { knowledgeToolEnabled: true },
-      });
-    }, projectDir);
+    });
 
     await gotoRoute(page, "/workbench");
     await page.getByTestId("workbench-new-tab").click();
@@ -696,7 +692,7 @@ test("T10.5：只读 Claude 权限参数 + 令牌 env 存在 + 改 yolo 重启",
     expect(text).toMatch(/FAKE_CLAUDE_ENV_FF_PANE_WINDOW_TOKEN=present/);
     expect(JSON.stringify(argv)).not.toMatch(/[a-f0-9]{64}/i);
 
-    // 挂了知识库 MCP 时：临时 --mcp-config 不得含令牌明文（仅 ${FF_PANE_WINDOW_TOKEN}）
+    // 临时 --mcp-config（工作台 MCP）不得含令牌明文（仅 ${FF_PANE_WINDOW_TOKEN}）
     const mcpIdx = argv.indexOf("--mcp-config");
     expect(mcpIdx).toBeGreaterThanOrEqual(0);
     const mcpPath = argv[mcpIdx + 1];

@@ -4,4 +4,4 @@
 
 检查画板上的图：先读图片文件看清楚，再用 `ffpane_canvas_review` 记通过或不通过和理由。自己放进画板的图不能自己查。
 
-对照规则时用 `ffpane_memory_search`。写入被拒绝时，用 `ffpane_report` 请上级添加。
+对照规则时用 `ffpane_memory_search`；对照做法用 `ffpane_knowledge`，用了已被取代的做法要指出来。写入被拒绝时，用 `ffpane_report` 请上级添加。

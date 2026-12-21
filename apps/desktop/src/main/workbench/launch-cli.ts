@@ -46,7 +46,6 @@ import {
   ENV_CONFIG_PROVIDERS,
 } from "../session/config-tool";
 import { resolveRuntimeConfigOverrides, resolveRuntimeEnv } from "../session/env";
-import { createKnowledgeAuditPath, resolveKnowledgeMcpServer } from "../session/knowledge-tool";
 import type { PtyManager } from "../terminal/manager";
 import type { TerminalRecord } from "../terminal/types";
 import { AGY_COMMAND, agyProcessEnv, agyProxyEnv, resolveAgyTarget } from "./agy-cli";
@@ -235,7 +234,6 @@ export interface LaunchCliWindowDeps {
   >;
   readonly revealSecret: (ref: string) => Promise<string | undefined>;
   readonly getMaxWorkbenchWindows: () => number | Promise<number>;
-  readonly isKnowledgeToolEnabled: (projectRoot: string) => Promise<boolean>;
   /** 项目自配置开关。缺省当关。文件是否写入自配置工具只看这个开关。 */
   readonly isConfigToolEnabled?: (projectRoot: string) => Promise<boolean>;
   /** Tony 在项目卡片里填的项目外可写目录（T11.8）。缺省没有。 */
@@ -279,16 +277,6 @@ export interface LaunchCliWindowDeps {
   }>;
   /** 开窗失败时拆掉刚准备的技能挂载。 */
   readonly releaseSkillMounts?: (windowId: string) => Promise<void>;
-  readonly getKnowledgeToolSettings: () => Promise<
-    | {
-        readonly command?: string;
-        readonly args?: readonly string[];
-        readonly env?: Readonly<Record<string, string>>;
-        readonly serverName?: string;
-      }
-    | undefined
-  >;
-  readonly indexDbFile: string;
   readonly moduleDir: string;
   readonly mcpRegistry: WorkbenchMcpTempRegistry;
   readonly clampMax: (value: unknown) => number;
@@ -454,28 +442,6 @@ function configToolForFile(input: {
     }
   }
   return { servers, env };
-}
-
-async function resolveKnowledgeServers(
-  deps: LaunchCliWindowDeps,
-  projectRoot: string,
-): Promise<Readonly<Record<string, McpStdioServerSpec>>> {
-  if (!(await deps.isKnowledgeToolEnabled(projectRoot))) {
-    return {};
-  }
-  try {
-    const auditPath = await createKnowledgeAuditPath();
-    const settings = await deps.getKnowledgeToolSettings();
-    const { serverName, spec } = resolveKnowledgeMcpServer({
-      moduleDir: deps.moduleDir,
-      indexDbFile: deps.indexDbFile,
-      auditPath,
-      ...(settings !== undefined ? { settings } : {}),
-    });
-    return { [serverName]: spec };
-  } catch {
-    return {};
-  }
 }
 
 const cliLaunchGate = createWindowLaunchGate();
@@ -717,7 +683,6 @@ ${manualMount.index}`;
       ? deps.workbenchMcpUrl
       : undefined;
   const mcpServers: Record<string, McpStdioServerSpec> = {
-    ...(await resolveKnowledgeServers(deps, input.projectRoot)),
     ...(deps.resolveConfigTool !== undefined
       ? await deps.resolveConfigTool({
           windowId: input.windowId,
@@ -1389,7 +1354,7 @@ ${manualMount.index}`;
   };
 }
 
-/** 主进程模块目录（knowledge-mcp.js 与 main 同目录）。 */
+/** 主进程模块目录（工作台、自配置的 MCP 小进程脚本与 main 同目录）。 */
 export function resolveMainModuleDir(importMetaUrl = import.meta.url): string {
   return dirname(fileURLToPath(importMetaUrl));
 }

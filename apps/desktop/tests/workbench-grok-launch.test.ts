@@ -102,10 +102,7 @@ describe("launchCliWindow Grok", () => {
         getProvider: async () => undefined,
         revealSecret: async () => secret,
         getMaxWorkbenchWindows: async () => 8,
-        isKnowledgeToolEnabled: async () => true,
         isConfigToolEnabled: async () => true,
-        getKnowledgeToolSettings: async () => undefined,
-        indexDbFile: join(projectRoot, "index.db"),
         moduleDir: fakeBin,
         mcpRegistry: new WorkbenchMcpTempRegistry(),
         clampMax: (value: unknown) => (typeof value === "number" ? value : 8),
@@ -136,7 +133,8 @@ describe("launchCliWindow Grok", () => {
     expect(body).toContain("# user");
     expect(body).toContain("[mcp_servers.my-tool]");
     expect(body).toContain("[mcp_servers.ffpane-workbench]");
-    expect(body).toContain("[mcp_servers.ffpane-knowledge]");
+    // 知识库检索小进程 2026-12-21 去掉了，并进 ffpane-workbench 的 ffpane_knowledge。
+    expect(body).not.toContain("[mcp_servers.ffpane-knowledge]");
     expect(body).toContain("[mcp_servers.ffpane-config]");
     expect(body).toContain(`${"$"}{FF_PANE_WINDOW_TOKEN}`);
     expect(body).not.toContain(issued);
@@ -175,10 +173,7 @@ describe("launchCliWindow Grok", () => {
         getProvider: async () => undefined,
         revealSecret: async () => "hook-secret",
         getMaxWorkbenchWindows: async () => 8,
-        isKnowledgeToolEnabled: async () => false,
         isConfigToolEnabled: async () => false,
-        getKnowledgeToolSettings: async () => undefined,
-        indexDbFile: join(projectRoot, "index.db"),
         moduleDir: fakeBin,
         mcpRegistry: new WorkbenchMcpTempRegistry(),
         clampMax: (value: unknown) => (typeof value === "number" ? value : 8),
@@ -223,10 +218,7 @@ describe("launchCliWindow Grok", () => {
         getProvider: async () => undefined,
         revealSecret: async () => "hook-secret",
         getMaxWorkbenchWindows: async () => 8,
-        isKnowledgeToolEnabled: async () => false,
         isConfigToolEnabled: async () => false,
-        getKnowledgeToolSettings: async () => undefined,
-        indexDbFile: join(projectRoot, "index.db"),
         moduleDir: fakeBin,
         mcpRegistry: new WorkbenchMcpTempRegistry(),
         clampMax: (value: unknown) => (typeof value === "number" ? value : 8),

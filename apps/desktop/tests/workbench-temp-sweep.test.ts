@@ -6,8 +6,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { KNOWLEDGE_AUDIT_DIR_PREFIX } from "../src/main/session/knowledge-tool";
-import { cleanupStaleWorkbenchMcpDirs } from "../src/main/workbench/mcp-temp";
+import {
+  cleanupStaleWorkbenchMcpDirs,
+  KNOWLEDGE_AUDIT_DIR_PREFIX,
+} from "../src/main/workbench/mcp-temp";
 
 const roots: string[] = [];
 afterEach(() => {

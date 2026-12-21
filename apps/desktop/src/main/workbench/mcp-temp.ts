@@ -12,7 +12,9 @@ import {
   CLAUDE_MCP_FILE_NAME,
   type McpStdioServerSpec,
 } from "@ff-pane/adapters";
-import { KNOWLEDGE_AUDIT_DIR_PREFIX } from "../session/knowledge-tool";
+
+/** 旧版 knowledge-mcp 的审计临时目录前缀（2026-12-21 去掉了这个小进程，旧目录照样清）。 */
+export const KNOWLEDGE_AUDIT_DIR_PREFIX = "ff-pane-knowledge-audit-";
 
 /** 可识别前缀；完整目录名另含随机 hex，避免固定短名可枚举。 */
 export const WORKBENCH_MCP_DIR_PREFIX = "ff-pane-wb-mcp-";

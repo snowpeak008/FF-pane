@@ -287,10 +287,12 @@ function allowTask(
     throw new TaskError("fileTypes 写扩展名，比如 .dll、.exe");
   }
   const downloads = text(args["downloads"], 300);
+  const knowledge = args["knowledge"] === true;
   const allow: TaskAllow = {
     ...(recipes.length > 0 ? { recipes } : {}),
     ...(fileTypes.length > 0 ? { fileTypes } : {}),
     ...(downloads !== undefined ? { downloads } : {}),
+    ...(knowledge ? { knowledge: true as const } : {}),
   };
   const empty = Object.keys(allow).length === 0;
   const note = empty
@@ -299,6 +301,7 @@ function allowTask(
         ...(recipes.length > 0 ? [`做法 ${recipes.join("、")}`] : []),
         ...(fileTypes.length > 0 ? [`传 ${fileTypes.join(" ")}`] : []),
         ...(downloads !== undefined ? [`下载 ${downloads}`] : []),
+        ...(knowledge ? ["写知识库"] : []),
       ].join("；")}`;
   const { allow: _old, ...rest } = task;
   const next: LedgerTask = {

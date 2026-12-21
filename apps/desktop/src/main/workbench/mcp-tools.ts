@@ -25,6 +25,7 @@ import {
   type WorkbenchPermissionLevel,
   type WorkbenchRole,
 } from "@ff-pane/shared";
+import type { KnowledgeAgentApi } from "../knowledge/agent";
 import {
   executeRemoteTool,
   REMOTE_TOOL_NAME,
@@ -41,6 +42,7 @@ import {
 import type { CanvasRevisionForTool } from "./canvas-files";
 import { type CloseDescendantDeps, closeDescendantWindow } from "./close-descendant";
 import { ROTATE_HANDOFF_MAX_CHARS } from "./conversation-rotate";
+import { executeKnowledgeTool } from "./knowledge-tool";
 import {
   canAddProjectMemory,
   codePointLength,
@@ -378,6 +380,8 @@ export interface WorkbenchToolDeps {
     limit: number,
   ) => Promise<readonly MemoryEntry[]>;
   readonly addProjectMemory: (projectRoot: string, entry: MemoryEntry) => Promise<void>;
+  /** 知识库（ffpane_knowledge）。知识库层没起来时没有。 */
+  readonly knowledge?: KnowledgeAgentApi;
   /** 在线监管：挂着等本窗口的事件，最长 timeoutMs。 */
   readonly waitEvents: (windowId: string, timeoutMs: number) => Promise<WaitOutcome>;
   /** 不等：取走已经排着的事件，并让它马上离线，此后的提醒走终端。 */
@@ -608,6 +612,10 @@ export async function executeWorkbenchTool(
       return restartWindow(caller, args, tree, deps);
     case "ffpane_tasks":
       return executeTasksTool(caller, args, deps);
+    case "ffpane_knowledge": {
+      const result = await executeKnowledgeTool(caller, args, deps.knowledge);
+      return result.ok ? ok(result.value) : fail(result.error);
+    }
     case "ffpane_submit_review":
       return submitReview(caller, args);
     case "ffpane_resolve_review":

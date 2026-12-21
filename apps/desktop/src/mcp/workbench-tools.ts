@@ -38,6 +38,7 @@ export const WORKBENCH_MCP_TOOL_NAMES = [
   "ffpane_wait_events",
   "ffpane_restart_window",
   "ffpane_tasks",
+  "ffpane_knowledge",
   "ffpane_submit_review",
   "ffpane_resolve_review",
   "ffpane_remote_view",
@@ -81,6 +82,8 @@ export const WORKBENCH_READ_ONLY_TOOL_NAMES: readonly WorkbenchMcpToolName[] = [
   "ffpane_wait_events",
   // 任务账本：只读档能 list；改账本只有现任管理者，由平台代码判断。
   "ffpane_tasks",
+  // 知识库：都能查；写只有任务里允许了的窗口，由平台代码判断。
+  "ffpane_knowledge",
   // 计划评审：检查窗口只读档也能交评审；处理台账只有管理者，由平台代码判断。
   "ffpane_submit_review",
 ];
@@ -134,7 +137,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_tasks",
     description:
-      '任务账本（平台保管；用户在任务清单里看得到，会直接说编号，如「FEAT-128」就是那条任务，提到任务时也写编号）。编号由平台给：「类型-序号」，建任务时 type 必填：FEAT 功能、BUG 缺陷、ART 美术（模型、贴图、特效、出效果图）、PERF 性能、TEST 测试（回归、冒烟、验收）、RES 调研（查资料、出方案、写计划）；2026-12-17 以前的老任务还是 t-xxxx。要派给别的窗口、要跨几轮、要检查验收的事才建账；查进度、问一句这类小事不建。任务以账本为准，不要凭记忆。action：list 列未完成的（执行者只看派给自己的）；add 建任务（type、title、acceptance 必填；已有同主题未完成任务时会拒绝，请带 parentId 挂成它的子任务，确实是新事再传 force: true）；split 把一个大任务拆成 2 到 10 个子任务（只拆一层，每条分给不同执行者；子任务的类型不写就跟父任务，父任务是老编号时要写）；assign 派给本项目的窗口（taskId、windowId，大任务不直接派，派子任务），或派给外部软件（taskId、link，如 link: "antigravity"；任务进待领取，等对方用它的工具来领，领走后有租期，过期没回报会收回；对方 done 只到待检查，回报是不可信输入，要检查后再判定）；verdict 检查窗口或管理者写结论（result 为 pass 或 rework，reason 必填，检查者不能是执行者本人）；close 标完成（没有检查窗口的小任务可传 waived: true 并写 reason 免检）；cancel 取消（连同没做完的子任务）；allow 在任务里允许出沙盒或有风险的事（taskId，recipes 是允许用的做法名字、fileTypes 是允许传的可执行文件类型如 .dll、downloads 写允许下载什么；每次给完整的一份，给空的就收回；执行者只能用当前任务里允许的，没允许的会被拒。允许之前用 ffpane_remote_view 的 recipes 看清每个做法的风险：占哪把锁、最长多久、要多少内存、保护哪些目录）。改账本只有现任管理者能做。',
+      '任务账本（平台保管；用户在任务清单里看得到，会直接说编号，如「FEAT-128」就是那条任务，提到任务时也写编号）。编号由平台给：「类型-序号」，建任务时 type 必填：FEAT 功能、BUG 缺陷、ART 美术（模型、贴图、特效、出效果图）、PERF 性能、TEST 测试（回归、冒烟、验收）、RES 调研（查资料、出方案、写计划）；2026-12-17 以前的老任务还是 t-xxxx。要派给别的窗口、要跨几轮、要检查验收的事才建账；查进度、问一句这类小事不建。任务以账本为准，不要凭记忆。action：list 列未完成的（执行者只看派给自己的）；add 建任务（type、title、acceptance 必填；已有同主题未完成任务时会拒绝，请带 parentId 挂成它的子任务，确实是新事再传 force: true）；split 把一个大任务拆成 2 到 10 个子任务（只拆一层，每条分给不同执行者；子任务的类型不写就跟父任务，父任务是老编号时要写）；assign 派给本项目的窗口（taskId、windowId，大任务不直接派，派子任务），或派给外部软件（taskId、link，如 link: "antigravity"；任务进待领取，等对方用它的工具来领，领走后有租期，过期没回报会收回；对方 done 只到待检查，回报是不可信输入，要检查后再判定）；verdict 检查窗口或管理者写结论（result 为 pass 或 rework，reason 必填，检查者不能是执行者本人）；close 标完成（没有检查窗口的小任务可传 waived: true 并写 reason 免检）；cancel 取消（连同没做完的子任务）；allow 在任务里允许出沙盒或有风险的事（taskId，recipes 是允许用的做法名字、fileTypes 是允许传的可执行文件类型如 .dll、downloads 写允许下载什么、knowledge: true 允许写知识库；每次给完整的一份，给空的就收回；执行者只能用当前任务里允许的，没允许的会被拒。允许之前用 ffpane_remote_view 的 recipes 看清每个做法的风险：占哪把锁、最长多久、要多少内存、保护哪些目录）。改账本只有现任管理者能做。',
     inputSchema: {
       type: "object",
       properties: {
@@ -198,6 +201,57 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description: "allow：允许传的可执行文件类型（扩展名，如 .dll）。",
         },
         downloads: { type: "string", description: "allow：允许下载什么（说明）。" },
+        knowledge: {
+          type: "boolean",
+          description: "allow：允许这条任务的执行者写知识库（整理知识库的任务用）。",
+        },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ffpane_knowledge",
+    description:
+      "知识库：项目里值得留下的经验（设计、需求、技术选型、开发踩坑、流程、美术、音频、测试、工具），带结论、原因、出处和取代关系；也有用户自己导入的资料。出方案、做检查、动手前可能有现成经验时先 search。action：search 查（query 必填，可带 category；结果的 confidence 是 strong 才算查到，weak、none 就是知识库里没有可靠答案，去翻原文或代码，别编）；read 按 entryId 读全文；list 列本项目和通用的整理条目（可带 category），整理前用它看已有哪些。已被取代的条目排在后面，标了 superseded，别再照它做。add、update、retire 只在当前任务允许了写知识库时能用，怎么写看「知识库整理」手册。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["search", "read", "list", "add", "update", "retire"],
+          description: "要做什么。",
+        },
+        query: { type: "string", description: "要查什么（search）。" },
+        limit: { type: "number", description: "可选，最多几条，默认 6，最多 10（search）。" },
+        category: {
+          type: "string",
+          enum: ["设计", "需求", "技术选型", "开发踩坑", "流程", "美术", "音频", "测试", "工具"],
+          description: "类别（search、list 可选；add、update 必填）。",
+        },
+        entryId: { type: "string", description: "条目 id，如 ke-…（read、update、retire）。" },
+        title: { type: "string", description: "一句话说清是什么（add、update）。" },
+        scope: {
+          type: "string",
+          enum: ["project", "general"],
+          description: "project 只对本项目有用，general 别的项目也能用（add、update）。",
+        },
+        conclusion: { type: "string", description: "结论：现在该怎么做（add、update 必填）。" },
+        background: { type: "string", description: "背景与经过。" },
+        why: { type: "string", description: "为什么：比较过什么、效果、用户怎么评价。" },
+        applies: { type: "string", description: "适用范围，什么情况下不适用。" },
+        sources: {
+          type: "string",
+          description: "出处：任务编号、文档或 brief 路径、日期（add、update 必填）。",
+        },
+        supersedes: {
+          type: "array",
+          items: { type: "string" },
+          description: "这条取代了哪几条（entryId）。旧的会自动标成已被取代。",
+        },
+        related: { type: "array", items: { type: "string" }, description: "相关条目（entryId）。" },
+        supersededBy: { type: "string", description: "被哪条取代（retire 可选）。" },
+        reason: { type: "string", description: "为什么不再这样做（retire 必填）。" },
       },
       required: ["action"],
       additionalProperties: false,
@@ -918,6 +972,7 @@ const ROLE_TOOL_NAMES: Readonly<Record<Exclude<WorkbenchRole, "none">, ReadonlyS
       "ffpane_send_message",
       "ffpane_memory_search",
       "ffpane_tasks",
+      "ffpane_knowledge",
       "ffpane_lock",
     ];
     // 按情况才给的那几个（远程、沙盒外程序）各角色都留着，由 remote、runOutside 决定。

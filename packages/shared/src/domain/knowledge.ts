@@ -119,3 +119,10 @@ export interface KnowledgeHit {
   /** 上下文扩展：命中块之后的相邻块。 */
   readonly after: readonly KnowledgeChunk[];
 }
+
+/**
+ * AI 整理的知识条目用的标签（docs/知识库整理计划.md §3.4）。
+ * 来源仍记 manual，靠这两个标签认出「AI 整理」和「已被取代」；主进程写、界面显示用同一份。
+ */
+export const KNOWLEDGE_CURATED_TAG = "AI整理";
+export const KNOWLEDGE_SUPERSEDED_TAG = "已被取代";

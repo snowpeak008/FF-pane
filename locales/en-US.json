@@ -1267,22 +1267,6 @@
         "dark": "Dark"
       }
     },
-    "knowledgeTool": {
-      "title": "Knowledge search tool (MCP)",
-      "subtitle": "How the agent-facing read-only search tool is launched. Leave blank to use the built-in server — most setups never need to change this.",
-      "transportNote": "The transport is always stdio (a process pipe): no port is opened and no network traffic is produced, so it is unaffected by VPNs, system proxies and firewalls, and it does not disturb your other MCP servers.",
-      "serverName": "Server name",
-      "serverNameHint": "MCP server name registered with the agent. Blank uses {{name}}. A server you already have under the same name would collide.",
-      "command": "Executable",
-      "commandHint": "Blank uses the built-in server. Setting it takes over launching entirely, so provide the arguments too.",
-      "args": "Arguments",
-      "argsHint": "Space separated. Editable only when an executable is set.",
-      "env": "Environment variables",
-      "envHint": "One KEY=VALUE per line. The index and audit paths are injected automatically; set them here only to override. Do not put secrets here.",
-      "builtIn": "(built-in server)",
-      "saved": "Saved",
-      "error": "Could not save"
-    },
     "configTool": {
       "title": "Workbench self-configuration tool",
       "subtitle": "When on, this is registered with manager windows in this project. Nothing is written until you confirm it in the dialog.",
@@ -1618,11 +1602,10 @@
     "insert": "Insert",
     "inserted": "Citation inserted",
     "agentTool": {
-      "label": "Let the agent search the knowledge base",
-      "hint": "Applies to the current project \"{{project}}\" only. Off by default.",
-      "needProject": "Select a project on the Projects page first, then decide whether to enable it there.",
-      "enabledNote": "Agents in this project get a read-only search tool. Every query and every hit is recorded in the execution log. Agents cannot write to, modify, or delete the knowledge base.",
-      "saveError": "Could not save the setting"
+      "label": "AI windows can search this too",
+      "tierHybrid": "Every workbench window can search it with ffpane_knowledge, by keyword and meaning ({{model}} from {{provider}}).",
+      "tierKeyword": "Every workbench window can search it with ffpane_knowledge, by keyword only. Give a model source an embedding model in Settings → Model sources (e.g. bge-m3 on local Ollama) to search by meaning.",
+      "curateHint": "To capture project experience, tell the manager \"organize the knowledge base\": it opens a task that allows knowledge writes and assigns a worker. AI-written entries carry the \"AI整理\" tag and can be deleted any time."
     },
     "newEntry": "New entry",
     "newTitle": "New knowledge entry",
