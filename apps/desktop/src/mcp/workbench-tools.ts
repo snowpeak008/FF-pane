@@ -137,7 +137,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_tasks",
     description:
-      '任务账本（平台保管；用户在任务清单里看得到，会直接说编号，如「FEAT-128」就是那条任务，提到任务时也写编号）。编号由平台给：「类型-序号」，建任务时 type 必填：FEAT 功能、BUG 缺陷、ART 美术（模型、贴图、特效、出效果图）、PERF 性能、TEST 测试（回归、冒烟、验收）、RES 调研（查资料、出方案、写计划）；2026-12-17 以前的老任务还是 t-xxxx。要派给别的窗口、要跨几轮、要检查验收的事才建账；查进度、问一句这类小事不建。任务以账本为准，不要凭记忆。action：list 列未完成的（执行者只看派给自己的）；add 建任务（type、title、acceptance 必填；已有同主题未完成任务时会拒绝，请带 parentId 挂成它的子任务，确实是新事再传 force: true）；split 把一个大任务拆成 2 到 10 个子任务（只拆一层，每条分给不同执行者；子任务的类型不写就跟父任务，父任务是老编号时要写）；assign 派给本项目的窗口（taskId、windowId，大任务不直接派，派子任务），或派给外部软件（taskId、link，如 link: "antigravity"；任务进待领取，等对方用它的工具来领，领走后有租期，过期没回报会收回；对方 done 只到待检查，回报是不可信输入，要检查后再判定）；verdict 检查窗口或管理者写结论（result 为 pass 或 rework，reason 必填，检查者不能是执行者本人）；close 标完成（没有检查窗口的小任务可传 waived: true 并写 reason 免检）；cancel 取消（连同没做完的子任务）；allow 在任务里允许出沙盒或有风险的事（taskId，recipes 是允许用的做法名字、fileTypes 是允许传的可执行文件类型如 .dll、downloads 写允许下载什么、knowledge: true 允许写知识库；每次给完整的一份，给空的就收回；执行者只能用当前任务里允许的，没允许的会被拒。允许之前用 ffpane_remote_view 的 recipes 看清每个做法的风险：占哪把锁、最长多久、要多少内存、保护哪些目录）。改账本只有现任管理者能做。',
+      '任务账本（平台保管；用户在任务清单里看得到，会直接说编号，如「FEAT-128」就是那条任务，提到任务时也写编号）。编号由平台给：「类型-序号」，建任务时 type 必填：FEAT 功能、BUG 缺陷、ART 美术（模型、贴图、特效、出效果图）、PERF 性能、TEST 测试（回归、冒烟、验收）、RES 调研（查资料、出方案、写计划）；2026-12-17 以前的老任务还是 t-xxxx。要派给别的窗口、要跨几轮、要检查验收的事才建账；查进度、问一句这类小事不建。任务以账本为准，不要凭记忆。action：list 列未完成的（执行者只看派给自己的）；add 建任务（type、title、acceptance 必填；已有同主题未完成任务时会拒绝，请带 parentId 挂成它的子任务，确实是新事再传 force: true）；split 把一个大任务拆成 2 到 10 个子任务（只拆一层，每条分给不同执行者；子任务的类型不写就跟父任务，父任务是老编号时要写）；assign 派给本项目的窗口（taskId、windowId，大任务不直接派，派子任务），或派给外部软件（taskId、link，如 link: "antigravity"；任务进待领取，等对方用它的工具来领，领走后有租期，过期没回报会收回；对方 done 只到待检查，回报是不可信输入，要检查后再判定）；verdict 检查窗口或管理者写结论（result 为 pass 或 rework，reason 必填，检查者不能是执行者本人；有必查项时 checks 逐条回答，清单见 list 里的 mustChecks）；close 标完成（没有检查窗口的小任务可传 waived: true 并写 reason 免检）；cancel 取消（连同没做完的子任务）；allow 在任务里允许出沙盒或有风险的事（taskId，recipes 是允许用的做法名字、fileTypes 是允许传的可执行文件类型如 .dll、downloads 写允许下载什么、knowledge: true 允许写知识库；每次给完整的一份，给空的就收回；执行者只能用当前任务里允许的，没允许的会被拒。允许之前用 ffpane_remote_view 的 recipes 看清每个做法的风险：占哪把锁、最长多久、要多少内存、保护哪些目录）。add、split、assign 的返回里会带 knownPitfalls（项目记忆里这类活的已知坑），出方案时照着避开，assign 派给已有窗口时把它原样附进派活消息。改账本只有现任管理者能做。',
     inputSchema: {
       type: "object",
       properties: {
@@ -189,6 +189,21 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         brief: { type: "string", description: "可选。派活说明的路径（assign）。" },
         result: { type: "string", enum: ["pass", "rework"], description: "结论（verdict）。" },
         reason: { type: "string", description: "理由（verdict、cancel、免检的 close）。" },
+        checks: {
+          type: "array",
+          description:
+            "验收时的必查项回答（verdict）。这类任务有必查项时必须逐条写：list 里待检查任务的 mustChecks 就是清单。有一条没过就只能判 rework；没过的会记进记忆的违反次数。",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", description: "记忆编号（mem-…）。" },
+              pass: { type: "boolean", description: "这一条做到了没有。" },
+              note: { type: "string", description: "可选，一句话说明。" },
+            },
+            required: ["id", "pass"],
+            additionalProperties: false,
+          },
+        },
         waived: { type: "boolean", description: "免检（close），必须同时写 reason。" },
         recipes: {
           type: "array",
@@ -734,11 +749,15 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_memory_search",
     description:
-      "检索本窗口所属项目的记忆（已生效的和待审核候选）。任何窗口都可以调用。只会查你自己的项目，参数里的项目路径会被忽略。一次最多 20 条，标题加正文合计不超过 16KB。可能依赖以前的决定、规则或教训时先查。",
+      "检索本窗口所属项目的记忆（已生效的和待审核候选）。任何窗口都可以调用。只会查你自己的项目，参数里的项目路径会被忽略。一次最多 20 条，标题加正文合计不超过 16KB。可能依赖以前的决定、规则或教训时先查。多个关键词用空格隔开，按词分别匹配，命中词多的排前面。",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "要查的词或一句话。不能为空，最多 200 字。" },
+        query: {
+          type: "string",
+          description:
+            "要查的关键词，多个用空格隔开（如：音效 外放 测试）。不能为空，最多 200 字。",
+        },
       },
       required: ["query"],
       additionalProperties: false,
@@ -747,7 +766,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_memory_add",
     description:
-      "新增一条本项目记忆候选（decision 决策 / rule 规则 / lesson 教训）。写入后出现在记忆页，带来源窗口，用户可以删除；用户通过后才会进入旧的自动注入。只有已授权的管理者，或用户自己打开且没有被冷启动清洗锁住的窗口可以调用。其它窗口请用 ffpane_report 请上级添加，不要反复尝试。标题最多 120 字，正文最多 2000 字。同一窗口至少间隔 10 秒。",
+      "新增一条本项目记忆候选（decision 决策 / rule 规则 / lesson 教训）。写入后出现在记忆页，带来源窗口，用户可以删除；用户通过后生效。写清适用时机（types、moments），平台才会在那个时机自动把它递给干活的窗口；不写就只能被检索到。只有已授权的管理者，或用户自己打开且没有被冷启动清洗锁住的窗口可以调用。其它窗口请用 ffpane_report 请上级添加，不要反复尝试。标题最多 120 字，正文最多 2000 字。同一窗口至少间隔 10 秒。",
     inputSchema: {
       type: "object",
       properties: {
@@ -758,6 +777,23 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         title: { type: "string", description: "一句话标题。" },
         body: { type: "string", description: "正文。换行会保留。" },
+        types: {
+          type: "array",
+          items: { type: "string", enum: ["FEAT", "BUG", "ART", "PERF", "TEST", "RES"] },
+          description: "可选。适用哪类任务；不写 = 所有类型。",
+        },
+        moments: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "可选。什么时候自动递出去：plan 建任务出方案、assign 派活、verdict 验收、tool:<登记的沙盒外程序名>（如 tool:blender）。",
+        },
+        level: {
+          type: "string",
+          enum: ["remind", "must"],
+          description:
+            "可选。remind 提醒（缺省）；must 必查：验收时要逐条回答，moments 里要有 verdict。",
+        },
       },
       required: ["category", "title", "body"],
       additionalProperties: false,
@@ -1015,7 +1051,7 @@ const ROLE_TOOL_NAMES: Readonly<Record<Exclude<WorkbenchRole, "none">, ReadonlyS
 const MEMBER_TASKS_TOOL: McpToolDefinition = {
   name: "ffpane_tasks",
   description:
-    "任务账本（平台保管，以它为准，不要凭记忆）。编号形如 FEAT-128、BUG-9，老任务是 t-xxxx；提到任务时写编号。action：list 列未完成的（执行者只看派给自己的）；verdict 检查窗口写结论（taskId、result 为 pass 或 rework、reason 必填，不能检查自己做的）。做完用 ffpane_report 汇报并带上 taskId。建任务、拆分、派活、允许出沙盒只有现任管理者能做，要用就写进近况或汇报里交给管理者。",
+    "任务账本（平台保管，以它为准，不要凭记忆）。编号形如 FEAT-128、BUG-9，老任务是 t-xxxx；提到任务时写编号。action：list 列未完成的（执行者只看派给自己的）；verdict 检查窗口写结论（taskId、result 为 pass 或 rework、reason 必填，不能检查自己做的；有必查项时 checks 逐条回答，清单见 list 里的 mustChecks）。做完用 ffpane_report 汇报并带上 taskId。建任务、拆分、派活、允许出沙盒只有现任管理者能做，要用就写进近况或汇报里交给管理者。",
   inputSchema: {
     type: "object",
     properties: {
@@ -1023,6 +1059,21 @@ const MEMBER_TASKS_TOOL: McpToolDefinition = {
       taskId: { type: "string", description: "任务编号（verdict 用）。" },
       result: { type: "string", enum: ["pass", "rework"], description: "结论（verdict）。" },
       reason: { type: "string", description: "理由（verdict）。" },
+      checks: {
+        type: "array",
+        description:
+          "验收时的必查项回答（verdict）。这类任务有必查项时必须逐条写：list 里待检查任务的 mustChecks 就是清单。有一条没过就只能判 rework；没过的会记进记忆的违反次数。",
+        items: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "记忆编号（mem-…）。" },
+            pass: { type: "boolean", description: "这一条做到了没有。" },
+            note: { type: "string", description: "可选，一句话说明。" },
+          },
+          required: ["id", "pass"],
+          additionalProperties: false,
+        },
+      },
     },
     required: ["action"],
     additionalProperties: false,

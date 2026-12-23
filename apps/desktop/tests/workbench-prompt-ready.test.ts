@@ -12,6 +12,7 @@ import {
 } from "../src/main/workbench/idle-deliver";
 import {
   createPromptWatch,
+  inputShowsAll,
   inputStillHolds,
   readPromptScreen,
   sameModelName,
@@ -158,6 +159,29 @@ describe("读屏幕：是不是停在空闲的输入提示符上", () => {
       model: "gpt-6.1-sol",
       effort: "max",
     });
+  });
+
+  it("看这段字是不是已经整段显示在 Codex 输入框里（折行也算，只到一半不算）", () => {
+    const text =
+      "括号粘贴提交测试：这是一段比较长的中文提醒，大约和平台的提醒一样长，用来看紧跟的回车会不会被当成换行吞掉。请调用收件箱查看新消息。END";
+    // codex-cli 0.179.0 真机屏幕（2026-12-23），120 列折成两行。
+    const full = [
+      "  >_ OpenAI Codex (v0.179.0)",
+      RULE,
+      "› 括号粘贴提交测试：这是一段比较长的中文提醒，大约和平台的提醒一样长，用来看紧跟的回车会不会被当成换行吞掉。请调用收件  ",
+      "  箱查看新消息。END",
+      RULE,
+      "  probe-model default · D:\\work",
+    ].join("\n");
+    expect(inputShowsAll(full, "codex", text)).toBe(true);
+    const half = full.replace("  箱查看新消息。END", "  箱查");
+    expect(inputShowsAll(half, "codex", text)).toBe(false);
+    expect(inputShowsAll(CODEX_IDLE, "codex", text)).toBe(false);
+    expect(inputShowsAll("no box here", "codex", text)).toBeUndefined();
+    const pasted = full
+      .replace(/› .*\n {2}箱查看新消息。END/, "› [Pasted Content 1203 chars]")
+      .replace("›  ", "› ");
+    expect(inputShowsAll(pasted, "codex", text)).toBe(true);
   });
 
   it("看输入框里是不是还留着没提交的文字", () => {

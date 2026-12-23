@@ -6,7 +6,15 @@
  * 用它兜底，搜索框不因嵌入端点抖动而坏掉。
  */
 
-import { MEMORY_CATEGORIES, type MemoryCategory, type MemoryEntry } from "@ff-pane/shared";
+import {
+  MEMORY_CATEGORIES,
+  MEMORY_FIXED_MOMENTS,
+  type MemoryCategory,
+  type MemoryEntry,
+  type MemoryLevel,
+  type MemoryMoment,
+  type MemoryWhen,
+} from "@ff-pane/shared";
 
 /** 分组展示的类别顺序（§8.1 四类）。 */
 export const MEMORY_CATEGORY_ORDER: readonly MemoryCategory[] = MEMORY_CATEGORIES;
@@ -66,4 +74,80 @@ export function applyMemorySearch(
     }
   }
   return matched;
+}
+
+// ---------- 适用时机（记忆按时机送达，2026-12-23） ----------
+
+/** 任务类型，和任务编号的前缀一致（main/workbench/task-ledger.ts 的 TASK_TYPES）。 */
+export const MEMORY_TASK_TYPES = ["FEAT", "BUG", "ART", "PERF", "TEST", "RES"] as const;
+
+export type FixedMemoryMoment = (typeof MEMORY_FIXED_MOMENTS)[number];
+
+/** 编辑框里的样子：程序名用逗号隔开写在一个输入框里。 */
+export interface MemoryWhenForm {
+  readonly types: readonly string[];
+  readonly moments: readonly FixedMemoryMoment[];
+  readonly tools: string;
+  readonly level: MemoryLevel;
+}
+
+export function whenFormOf(entry: MemoryEntry): MemoryWhenForm {
+  const moments = entry.when?.moments ?? [];
+  return {
+    types: entry.when?.types ?? [],
+    moments: moments.filter((moment): moment is FixedMemoryMoment =>
+      (MEMORY_FIXED_MOMENTS as readonly string[]).includes(moment),
+    ),
+    tools: moments
+      .filter((moment) => moment.startsWith("tool:"))
+      .map((moment) => moment.slice(5))
+      .join(", "),
+    level: entry.level ?? "remind",
+  };
+}
+
+/** 程序名规整：只取文件名，去扩展名，小写（同主进程 programMomentName）。 */
+export function normalizeToolName(raw: string): string {
+  const base = raw.trim().split(/[\\/]/).pop() ?? "";
+  return base
+    .replace(/\.(exe|cmd|bat|ps1|sh)$/i, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s:]+/g, "-");
+}
+
+/** 把编辑框写回条目。必查要带验收时机。 */
+export function applyWhenForm(
+  entry: MemoryEntry,
+  form: MemoryWhenForm,
+): { readonly ok: true; readonly entry: MemoryEntry } | { readonly ok: false } {
+  if (form.level === "must" && !form.moments.includes("verdict")) {
+    return { ok: false };
+  }
+  const tools = [
+    ...new Set(
+      form.tools
+        .split(/[,\uFF0C\u3001\s]+/)
+        .map(normalizeToolName)
+        .filter((name) => name !== ""),
+    ),
+  ].map((name) => `tool:${name}` as MemoryMoment);
+  const moments: MemoryMoment[] = [...form.moments, ...tools];
+  const types = MEMORY_TASK_TYPES.filter((type) => form.types.includes(type));
+  const { when: _when, level: _level, ...rest } = entry;
+  const when: MemoryWhen | undefined =
+    types.length === 0 && moments.length === 0
+      ? undefined
+      : {
+          ...(types.length > 0 ? { types } : {}),
+          ...(moments.length > 0 ? { moments } : {}),
+        };
+  return {
+    ok: true,
+    entry: {
+      ...rest,
+      ...(when !== undefined ? { when } : {}),
+      ...(form.level === "must" ? { level: "must" as const } : {}),
+    },
+  };
 }

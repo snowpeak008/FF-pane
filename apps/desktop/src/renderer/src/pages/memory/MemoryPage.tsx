@@ -66,7 +66,17 @@ function MemoryView({
   readonly projectId: ProjectId;
 }): ReactElement {
   const { t } = useTranslation();
-  const { state, refetch } = useInvokeQuery("memory:list", { projectRoot });
+  const { state, refetch: refetchList } = useInvokeQuery("memory:list", { projectRoot });
+  // 记忆按时机送达：违反次数与最近递出时间（「重犯」「很久没用到」提示）。读不到就不显示提示。
+  const { state: usageState, refetch: refetchUsage } = useInvokeQuery("memory:usage", {
+    projectRoot,
+  });
+  const refetch = useCallback(() => {
+    refetchList();
+    refetchUsage();
+  }, [refetchList, refetchUsage]);
+  const usage = usageState.status === "success" ? usageState.data : {};
+  const now = Date.now();
   const [search, setSearch] = useState("");
   const searchIds = useMemorySearch(projectRoot, search);
   const [editing, setEditing] = useState<MemoryEntry | null>(null);
@@ -204,10 +214,22 @@ function MemoryView({
                     <MemoryEntryCard
                       key={entry.id}
                       entry={entry}
+                      usage={usage[entry.id]}
+                      now={now}
                       actions={
-                        <Button variant="ghost" size="sm" onClick={() => distill(entry)}>
-                          {t("habit.distill")}
-                        </Button>
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid="memory-entry-set-when"
+                            onClick={() => setEditing(entry)}
+                          >
+                            {t("memory.setWhen")}
+                          </Button>
+                          <Button variant="ghost" size="sm" onClick={() => distill(entry)}>
+                            {t("habit.distill")}
+                          </Button>
+                        </>
                       }
                     />
                   ))}

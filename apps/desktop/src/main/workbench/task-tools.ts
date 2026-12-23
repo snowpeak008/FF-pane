@@ -4,6 +4,7 @@
  */
 
 import { findLinkDef } from "../external-links/links";
+import { type MemoryServe, readCheckAnswers, renderMustChecklist } from "./memory-serve";
 import {
   applyTransition,
   canonicalTaskId,
@@ -55,6 +56,11 @@ export interface TaskToolDeps {
   readonly linkTasksAllowed?: (linkId: string) => Promise<boolean>;
   /** 窗口的终端还在跑。改派执行中的任务时用：原负责窗口还在跑就不改派。没接上时当作没在跑。 */
   readonly isWindowRunning?: (windowId: string) => boolean;
+  /**
+   * 记忆按时机送达：建任务、派活时附上这类活的已知坑，验收时要逐条回答必查项。
+   * 没接上时照旧，不附也不查。
+   */
+  readonly memoryServe?: MemoryServe;
 }
 
 /**
@@ -570,16 +576,86 @@ function cancel(
   return { tasks, result: { cancelled: [...ids] } };
 }
 
-async function list(caller: TaskToolCaller): Promise<unknown> {
+/** 任务编号里的类型（老编号 t-xxxx 没有类型）。 */
+function typesOfTask(id: string): string[] {
+  const type = parseTaskId(id)?.type;
+  return type === undefined ? [] : [type];
+}
+
+async function list(caller: TaskToolCaller, deps: TaskToolDeps): Promise<unknown> {
   const { tasks, recovered } = await readOpenLedger(caller.projectRoot);
   const open = tasks.filter((task) => isTaskOpen(task.status));
   const mine =
     caller.role === "worker" ? open.filter((task) => task.assignee?.windowId === caller.id) : open;
+  // 检查的人一眼看到待检查任务的必查清单，写结论时逐条回答。
+  const showChecks = caller.role === "reviewer" || caller.role === "manager";
+  const views: Record<string, unknown>[] = [];
+  for (const task of sortForManager(mine)) {
+    const base = view(task);
+    if (showChecks && task.status === "submitted" && deps.memoryServe !== undefined) {
+      const required = await deps.memoryServe.mustChecks(caller.projectRoot, typesOfTask(task.id));
+      if (required.length > 0) {
+        views.push({ ...base, mustChecks: renderMustChecklist(required) });
+        continue;
+      }
+    }
+    views.push(base);
+  }
   return {
     count: mine.length,
-    tasks: sortForManager(mine).map(view),
+    tasks: views,
     ...(recovered ? { note: "账本文件坏了，已用最近一份备份恢复，先核对一遍。" } : {}),
   };
+}
+
+/**
+ * 建任务、拆任务时附上「出方案」的已知坑；派给窗口时附上「派活」的已知坑，让管理者转给执行窗口。
+ * 带 taskId 开窗派活时由平台直接附进开窗消息（mcp-tools 的 openWindow），不在这里。
+ */
+async function servePitfalls(
+  action: TaskAction,
+  caller: TaskToolCaller,
+  args: Args,
+  result: unknown,
+  deps: TaskToolDeps,
+  linkId: string | undefined,
+): Promise<Record<string, string> | undefined> {
+  const serve = deps.memoryServe;
+  if (serve === undefined) {
+    return undefined;
+  }
+  const record = (result ?? {}) as Record<string, unknown>;
+  if (action === "add" || action === "split") {
+    const created =
+      action === "add"
+        ? [record["created"]]
+        : Array.isArray(record["created"])
+          ? (record["created"] as { id?: unknown }[]).map((item) => item.id)
+          : [];
+    const types = [
+      ...new Set(created.flatMap((id) => (typeof id === "string" ? typesOfTask(id) : []))),
+    ];
+    const text = await serve
+      .serve(caller.projectRoot, { moment: "plan", types })
+      .catch(() => undefined);
+    return text === undefined ? undefined : { knownPitfalls: text };
+  }
+  if (action === "assign" && linkId === undefined) {
+    const taskId = idArg(args["taskId"]);
+    if (taskId === undefined) {
+      return undefined;
+    }
+    const text = await serve
+      .serve(caller.projectRoot, { moment: "assign", types: typesOfTask(taskId) })
+      .catch(() => undefined);
+    return text === undefined
+      ? undefined
+      : {
+          knownPitfalls: text,
+          pitfallsNote: "给执行窗口发派活消息时，把 knownPitfalls 原样附在后面。",
+        };
+  }
+  return undefined;
 }
 
 async function change(
@@ -594,6 +670,24 @@ async function change(
     action === "assign" && windowId !== undefined ? await deps.describe(windowId) : undefined;
   const target = found !== undefined ? partyOf(found) : undefined;
   const now = deps.now();
+  // 验收：这类任务有必查项时，checks 要逐条回答；没过的记一次违反（记忆按时机送达 §3.2）。
+  let failedChecks: string[] = [];
+  let checkCount = 0;
+  if (action === "verdict" && deps.memoryServe !== undefined) {
+    const taskId = idArg(args["taskId"]);
+    const result = args["result"];
+    if (taskId !== undefined && (result === "pass" || result === "rework")) {
+      const required = await deps.memoryServe.mustChecks(caller.projectRoot, typesOfTask(taskId));
+      if (required.length > 0) {
+        const answers = readCheckAnswers(required, args["checks"], result);
+        if (!answers.ok) {
+          throw new TaskError(answers.error);
+        }
+        checkCount = answers.answers.length;
+        failedChecks = answers.answers.filter((answer) => !answer.pass).map((answer) => answer.id);
+      }
+    }
+  }
   const outcome: { value: unknown } = { value: {} };
   await updateLedger(
     caller.projectRoot,
@@ -616,6 +710,19 @@ async function change(
     },
     deps.now,
   );
+  if (action === "verdict" && failedChecks.length > 0 && deps.memoryServe !== undefined) {
+    await deps.memoryServe.noteViolations(caller.projectRoot, failedChecks).catch(() => undefined);
+  }
+  if (checkCount > 0) {
+    outcome.value = {
+      ...(outcome.value as Record<string, unknown>),
+      checks: { answered: checkCount, failed: failedChecks },
+    };
+  }
+  const pitfalls = await servePitfalls(action, caller, args, outcome.value, deps, linkId);
+  if (pitfalls !== undefined) {
+    outcome.value = { ...(outcome.value as Record<string, unknown>), ...pitfalls };
+  }
   if (linkId !== undefined && deps.linkTasksAllowed !== undefined) {
     const def = findLinkDef(linkId);
     if (def !== undefined && !(await deps.linkTasksAllowed(def.id))) {
@@ -649,7 +756,9 @@ export async function executeTasksTool(
     return fail("这个角色用不到任务账本。");
   }
   try {
-    return ok(named === "list" ? await list(caller) : await change(named, caller, args, deps));
+    return ok(
+      named === "list" ? await list(caller, deps) : await change(named, caller, args, deps),
+    );
   } catch (error) {
     if (error instanceof TaskError) {
       return fail(error.message);

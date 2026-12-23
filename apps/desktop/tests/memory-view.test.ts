@@ -2,9 +2,12 @@ import type { MemoryEntry } from "@ff-pane/shared";
 import { describe, expect, it } from "vitest";
 import {
   applyMemorySearch,
+  applyWhenForm,
   groupByCategory,
   MEMORY_CATEGORY_ORDER,
   matchesMemorySearch,
+  normalizeToolName,
+  whenFormOf,
 } from "../src/renderer/src/pages/memory/memory-view";
 
 function entry(overrides: Partial<Record<keyof MemoryEntry, unknown>>): MemoryEntry {
@@ -80,5 +83,51 @@ describe("groupByCategory", () => {
   });
   it("类别顺序为四类", () => {
     expect(MEMORY_CATEGORY_ORDER).toEqual(["decision", "rule", "lesson", "state"]);
+  });
+});
+
+describe("适用时机编辑（记忆按时机送达）", () => {
+  it("读出编辑框：固定时机、程序名、强度分开", () => {
+    const form = whenFormOf(
+      entry({
+        when: { types: ["TEST"], moments: ["assign", "tool:blender", "verdict"] },
+        level: "must",
+      }),
+    );
+    expect(form).toEqual({
+      types: ["TEST"],
+      moments: ["assign", "verdict"],
+      tools: "blender",
+      level: "must",
+    });
+    expect(whenFormOf(entry({}))).toEqual({ types: [], moments: [], tools: "", level: "remind" });
+  });
+
+  it("写回：程序名规整、去重；全空就去掉时机；提醒不写 level", () => {
+    const applied = applyWhenForm(entry({ when: { moments: ["plan"] }, level: "must" }), {
+      types: ["BUG", "FEAT"],
+      moments: ["assign"],
+      tools: "D:\\Tools\\Blender.exe，blender、 Unity",
+      level: "remind",
+    });
+    expect(applied.ok && applied.entry.when).toEqual({
+      types: ["FEAT", "BUG"],
+      moments: ["assign", "tool:blender", "tool:unity"],
+    });
+    expect(applied.ok && "level" in applied.entry).toBe(false);
+    const cleared = applyWhenForm(entry({ when: { moments: ["plan"] } }), {
+      types: [],
+      moments: [],
+      tools: " ",
+      level: "remind",
+    });
+    expect(cleared.ok && "when" in cleared.entry).toBe(false);
+    expect(normalizeToolName("C:/Program Files/Unity/Unity.exe")).toBe("unity");
+  });
+
+  it("必查要带验收时机", () => {
+    expect(
+      applyWhenForm(entry({}), { types: [], moments: ["assign"], tools: "", level: "must" }).ok,
+    ).toBe(false);
   });
 });

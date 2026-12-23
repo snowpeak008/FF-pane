@@ -15,11 +15,16 @@ import {
   walkAncestors,
 } from "@ff-pane/core";
 import {
+  isMemoryLevel,
+  isMemoryMoment,
   isWorkbenchPermissionLevel,
   isWorkbenchRole,
   type MemoryCategory,
   type MemoryEntry,
   type MemoryEntryId,
+  type MemoryLevel,
+  type MemoryMoment,
+  type MemoryWhen,
   offersRunOutside,
   type WorkbenchOpenedBy,
   type WorkbenchPermissionLevel,
@@ -59,6 +64,7 @@ import {
   sanitizeMemoryTitle,
   sanitizeSourceWindowTitle,
 } from "./memory-policy";
+import type { MemoryServe } from "./memory-serve";
 import { MID_TURN_DIGEST_INTRO, planMidTurnInbox } from "./mid-turn-inbox";
 import { parseModelEffortArgs } from "./model-effort";
 import { isLockName, type LockGrant, type NamedLocks } from "./named-locks";
@@ -100,6 +106,7 @@ import {
   STATUS_PAGE_MAX_CHARS,
   statusPageProblem,
 } from "./status-handoff";
+import { parseTaskId, TASK_TYPES, taskTypeOf } from "./task-ledger";
 import { bookAssignment, bookReport, executeTasksTool, summarizeForManager } from "./task-tools";
 import {
   appendThreadRecord,
@@ -272,6 +279,8 @@ export function remindDeliveryText(delivery: RemindDelivery): string {
 
 export interface WorkbenchToolDeps {
   readonly now: () => number;
+  /** 记忆按时机送达：建任务、派活、验收、跑沙盒外程序时附上已知坑。没接上时不附。 */
+  readonly memoryServe?: MemoryServe;
   readonly snapshot: () => Readonly<Record<string, WorkbenchAuthNode>>;
   readonly isManagerGranted: (windowId: string) => boolean;
   /** 窗口的终端还在跑（改派执行中的任务时看原负责窗口）。 */
@@ -880,6 +889,26 @@ async function openWindow(
     model = parsed.model;
     reasoningEffort = parsed.reasoningEffort;
   }
+  // 记忆按时机送达：带 taskId 开窗派活时，把这类活的已知坑附在开窗消息后面，执行窗口一定看得到。
+  const taskIdArg = typeof args["taskId"] === "string" ? args["taskId"].trim() : "";
+  let message = typeof args["message"] === "string" ? args["message"] : undefined;
+  if (taskIdArg !== "" && deps.memoryServe !== undefined) {
+    const opener = await deps.describe(callerId);
+    const type = parseTaskId(taskIdArg)?.type;
+    const pitfalls =
+      opener === undefined
+        ? undefined
+        : await deps.memoryServe
+            .serve(opener.projectRoot, {
+              moment: "assign",
+              types: type === undefined ? [] : [type],
+            })
+            .catch(() => undefined);
+    if (pitfalls !== undefined) {
+      message =
+        message === undefined || message.trim() === "" ? pitfalls : `${message}\n\n${pitfalls}`;
+    }
+  }
   const opened = await deps.openChild(callerId, {
     cli,
     role,
@@ -888,7 +917,7 @@ async function openWindow(
     ...(model !== undefined ? { model } : {}),
     ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(typeof args["briefPath"] === "string" ? { briefPath: args["briefPath"] } : {}),
-    ...(typeof args["message"] === "string" ? { message: args["message"] } : {}),
+    ...(message !== undefined ? { message } : {}),
     ...(typeof args["supervisorWindowId"] === "string"
       ? { supervisorWindowId: args["supervisorWindowId"] }
       : {}),
@@ -1968,7 +1997,28 @@ async function runOutside(
   if (!started.ok) {
     return fail(started.error);
   }
-  return finish(started.jobId);
+  const finished = await finish(started.jobId);
+  // 记忆按时机送达：这个程序的已知坑附在第一次返回里（tool:<登记名>）。
+  const pitfalls =
+    deps.memoryServe === undefined || finished.isError === true
+      ? undefined
+      : await deps.memoryServe
+          .serve(caller.projectRoot, { moment: `tool:${programMomentName(program)}` })
+          .catch(() => undefined);
+  if (pitfalls === undefined) {
+    return finished;
+  }
+  return { ...finished, text: `${finished.text}\n\n${pitfalls}` };
+}
+
+/** 登记的程序写成时机名：只取文件名，去掉扩展名，小写（D:\Tools\Blender.exe → blender）。 */
+export function programMomentName(program: string): string {
+  const base = program.split(/[\\/]/).pop() ?? program;
+  return base
+    .replace(/\.(exe|cmd|bat|ps1|sh)$/i, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s:]+/g, "-");
 }
 
 async function readOutput(
@@ -2350,6 +2400,68 @@ async function searchMemory(
   return ok({ hits: packed.hits, truncated: packed.truncated });
 }
 
+/** ffpane_memory_add 的适用时机：types（任务类型）、moments（时机）、level（remind / must）。 */
+export function readMemoryWhenArgs(
+  args: Readonly<Record<string, unknown>>,
+):
+  | { readonly ok: true; readonly when?: MemoryWhen; readonly level?: MemoryLevel }
+  | { readonly ok: false; readonly error: string } {
+  const list = (value: unknown): string[] | undefined | false => {
+    if (value === undefined) {
+      return undefined;
+    }
+    if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+      return false;
+    }
+    return [
+      ...new Set((value as string[]).map((item) => item.trim()).filter((item) => item !== "")),
+    ];
+  };
+  const typesRaw = list(args["types"]);
+  if (typesRaw === false) {
+    return { ok: false, error: 'types 要是任务类型数组，如 ["TEST", "BUG"]。' };
+  }
+  const types = typesRaw?.map((type) => taskTypeOf(type));
+  if (types?.some((type) => type === undefined) === true) {
+    return { ok: false, error: `types 只能是：${TASK_TYPES.join("、")}。` };
+  }
+  // 程序名先规整（D:\Tools\Blender.exe → blender），再核对写法。
+  const momentsList = list(args["moments"]);
+  const momentsRaw =
+    momentsList === false || momentsList === undefined
+      ? momentsList
+      : momentsList.map((moment) =>
+          moment.startsWith("tool:") ? `tool:${programMomentName(moment.slice(5))}` : moment,
+        );
+  if (momentsRaw === false || momentsRaw?.some((moment) => !isMemoryMoment(moment)) === true) {
+    return {
+      ok: false,
+      error:
+        "moments 只能是 plan（出方案）、assign（派活）、verdict（验收）或 tool:<登记的程序名>。",
+    };
+  }
+  const level = args["level"];
+  if (level !== undefined && !isMemoryLevel(level)) {
+    return { ok: false, error: "level 只能是 remind（提醒）或 must（必查，验收时逐条回答）。" };
+  }
+  if (level === "must" && momentsRaw?.includes("verdict") !== true) {
+    return { ok: false, error: "must（必查）要在验收时回答，moments 里要有 verdict。" };
+  }
+  const moments = momentsRaw as MemoryMoment[] | undefined;
+  const when: MemoryWhen | undefined =
+    (types === undefined || types.length === 0) && (moments === undefined || moments.length === 0)
+      ? undefined
+      : {
+          ...(types !== undefined && types.length > 0 ? { types: types as string[] } : {}),
+          ...(moments !== undefined && moments.length > 0 ? { moments } : {}),
+        };
+  return {
+    ok: true,
+    ...(when !== undefined ? { when } : {}),
+    ...(level !== undefined ? { level } : {}),
+  };
+}
+
 async function addMemory(
   caller: ToolWindowView,
   args: Readonly<Record<string, unknown>>,
@@ -2387,6 +2499,10 @@ async function addMemory(
   if (codePointLength(body) > MEMORY_ADD_BODY_MAX_CHARS) {
     return fail(`正文超过 ${MEMORY_ADD_BODY_MAX_CHARS} 字。`);
   }
+  const when = readMemoryWhenArgs(args);
+  if (!when.ok) {
+    return fail(when.error);
+  }
   const now = deps.now();
   if (!reserveMemoryAdd(caller.id, now)) {
     return fail(`添加记忆过于频繁，请至少间隔 ${MEMORY_ADD_MIN_INTERVAL_MS / 1000} 秒。`);
@@ -2406,6 +2522,8 @@ async function addMemory(
     },
     createdAt: now,
     updatedAt: now,
+    ...(when.when !== undefined ? { when: when.when } : {}),
+    ...(when.level !== undefined ? { level: when.level } : {}),
   };
   try {
     await deps.addProjectMemory(caller.projectRoot, entry);

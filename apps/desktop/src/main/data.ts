@@ -93,6 +93,7 @@ import { listAgyModels } from "./workbench/agy-cli";
 import { migrateClaudeMemories, readClaudeMemoryFiles } from "./workbench/claude-memory-migrate";
 import { validateWorkbenchConfigDraft } from "./workbench/config-draft-validate";
 import { listCursorModels } from "./workbench/cursor-cli";
+import { readMemoryUsage } from "./workbench/memory-serve";
 import { keepModelEffortOverrides } from "./workbench/model-effort";
 import { claudeProjectDataDir } from "./workbench/write-roots";
 
@@ -148,6 +149,7 @@ type DataChannel =
   | "memory:reject"
   | "memory:update"
   | "memory:search"
+  | "memory:usage"
   | "habits:list"
   | "habits:create"
   | "habits:update"
@@ -810,6 +812,9 @@ export async function createDataHandlers(
 
     // T8.7 记忆混合检索：FTS/LIKE + 向量 → RRF 融合；未配嵌入来源退化纯关键词
     "memory:search": (request) => memoryIndex.search(request),
+
+    // 记忆按时机送达：违反次数与最近递出时间（.workbench/memory/usage.json）
+    "memory:usage": (request) => readMemoryUsage(request.projectRoot),
 
     // ── 习惯（共享记忆，§8.2）：全局作用域，绑定 GlobalLayout（无 projectRoot）──
 

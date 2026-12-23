@@ -120,6 +120,7 @@ import { switchCodexModelInWindow } from "./codex-model-switch";
 import {
   type CodexRolloutTail,
   codexRolloutPathFor,
+  codexThreadHasRollout,
   tailCodexRollout,
 } from "./codex-rollout-watch";
 import { createWorkbenchConfigDraftActions } from "./config-draft-apply";
@@ -171,6 +172,7 @@ import {
   type WindowModelInfo,
   type WorkbenchToolDeps,
 } from "./mcp-tools";
+import { createMemoryServe } from "./memory-serve";
 import {
   canManagerRelaunch,
   canSetModelEffort,
@@ -202,6 +204,7 @@ import {
   inputHasText,
   PROMPT_WATCH_QUIET_MS,
   type PromptRuntime,
+  inputShowsAll as readInputShowsAll,
   inputStillHolds as readInputStillHolds,
 } from "./prompt-ready";
 import {
@@ -468,6 +471,8 @@ export async function createWorkbenchCliLayer(
   const codexClaimer = new CodexSessionClaimer();
   const tokenRegistry = createWindowTokenRegistry();
   const authRegistry = options.authRegistry ?? createWorkbenchAuthRegistry();
+  /** 记忆按时机送达（docs/记忆按时机送达计划.md）。 */
+  const memoryServe = createMemoryServe();
   const ownsMemoryIndex = options.memoryIndex === undefined;
   const memoryIndex =
     options.memoryIndex ??
@@ -1188,6 +1193,14 @@ export async function createWorkbenchCliLayer(
       const screen = await renderTail(terminalId);
       return screen === undefined ? undefined : readInputStillHolds(screen, runtime, text);
     },
+    inputShowsAll: async (terminalId, text) => {
+      const runtime = promptRuntimeOf(options.manager.get(terminalId)?.metadata);
+      if (runtime === undefined) {
+        return undefined;
+      }
+      const screen = await renderTail(terminalId);
+      return screen === undefined ? undefined : readInputShowsAll(screen, runtime, text);
+    },
     readDraft: (terminalId) => readDraft(terminalId),
     now: () => Date.now(),
     schedule: (delayMs, fn) => {
@@ -1265,8 +1278,12 @@ export async function createWorkbenchCliLayer(
       const metadata = options.manager.get(terminalId)?.metadata;
       const kind = metadata?.["kind"];
       if (kind === "codex") {
-        // Codex 的 notify 只装在这个进程上、凭本窗口令牌回报，报来的编号就是本窗口的会话。
+        // Codex 的 notify 只装在这个进程上、凭本窗口令牌回报。但 0.179 起它在后台起标题的临时对话
+        // 也报，编号不是本窗口的对话：没有 rollout 的编号整条不认，不记编号、也不当成一轮结束。
         if (meta?.sessionId !== undefined) {
+          if (!codexThreadHasRollout(resolveCodexHome(), meta.sessionId)) {
+            return;
+          }
           noteCodexThread(windowId, meta.sessionId);
         }
       } else if (
@@ -2010,6 +2027,15 @@ export async function createWorkbenchCliLayer(
       } catch {
         habits = [];
       }
+      // 记忆按时机送达：开场只放一份目录（每条一行），正文到时机由平台附上或自己查。
+      let memoryCatalog: string | undefined;
+      if (projectId !== undefined) {
+        try {
+          memoryCatalog = await memoryServe.catalog(await projectRootOf(projectId));
+        } catch {
+          memoryCatalog = undefined;
+        }
+      }
       const baseText = composeLaunchRolePrompt({
         rolePrompt: roleText,
         ...(outputLanguage !== undefined ? { outputLanguage } : {}),
@@ -2029,7 +2055,7 @@ export async function createWorkbenchCliLayer(
       if (projectId !== undefined && offersRunOutside(permission)) {
         outsideNote = sandboxOutsideCommandsNote((await outsideProgramsOf(projectId)).programs);
       }
-      const text = [baseText.trimEnd(), remoteNote, outsideNote]
+      const text = [baseText.trimEnd(), memoryCatalog, remoteNote, outsideNote]
         .filter((part): part is string => part !== undefined && part.trim() !== "")
         .join("\n\n");
       if (runtime === "claude-code") {
@@ -3867,6 +3893,7 @@ export async function createWorkbenchCliLayer(
   };
 
   const toolDeps = (): WorkbenchToolDeps => ({
+    memoryServe,
     outsidePrograms: outsideProgramsOf,
     outsideRunner,
     nudge: (windowId) => {

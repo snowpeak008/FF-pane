@@ -1396,11 +1396,43 @@
     },
     "editDialog": {
       "title": "编辑候选",
-      "description": "改好后点「保存并通过」，条目将转为已启用。"
+      "description": "改好后点「保存并通过」，条目将转为已启用。",
+      "activeTitle": "设置适用时机",
+      "activeDescription": "改好后保存。平台会在选中的时机，把这条自动附给对应类型任务的窗口。"
     },
     "field": {
       "title": "标题",
       "body": "正文"
+    },
+    "setWhen": "设置时机",
+    "save": "保存",
+    "when": {
+      "types": "适用任务类型",
+      "typesHint": "不选 = 所有类型。",
+      "moments": "什么时候自动递给干活的窗口",
+      "momentsHint": "不选就只能被检索到，开场目录里也只有一行标题。",
+      "tools": "调用这些沙盒外程序时",
+      "toolsHint": "写登记的程序名，用逗号隔开，如 blender, unity。",
+      "level": "强度",
+      "moment": {
+        "plan": "建任务、出方案",
+        "assign": "派活",
+        "verdict": "验收"
+      },
+      "levelValue": {
+        "remind": "提醒",
+        "must": "必查（验收时逐条回答）"
+      },
+      "mustNeedsVerdict": "必查要在验收时回答，请同时勾上「验收」。"
+    },
+    "badge": {
+      "must": "必查",
+      "moment": "{{label}}时",
+      "tool": "调用 {{name}} 时",
+      "repeated": "重犯 {{count}} 次",
+      "repeatedHint": "验收里没做到 {{count}} 次。考虑升级成开场常驻，或做成程序检查（钩子、测试），或把这条写得更具体。",
+      "stale": "很久没用到",
+      "staleHint": "超过 {{days}} 天没被递出过，也没违反过。看看还有没有用，没用就归档。"
     }
   },
   "shortcut": {

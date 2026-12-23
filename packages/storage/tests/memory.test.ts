@@ -197,6 +197,26 @@ describe("记忆条目文件编解码（entry-file）", () => {
     expect(expectOk(decodeMemoryEntryFile(text, "内存.md"))).toStrictEqual(cleaned);
   });
 
+  it("适用时机与强度往返（记忆按时机送达）：任务类型、时机含 tool:<程序名>、必查", () => {
+    const timed = makeEntry({
+      when: { types: ["TEST", "BUG"], moments: ["assign", "verdict", "tool:blender"] },
+      level: "must",
+    });
+    const text = encodeMemoryEntryFile(timed);
+    expect(text).toContain("when_types: [TEST, BUG]");
+    expect(text).toContain("level: must");
+    expect(expectOk(decodeMemoryEntryFile(text, "内存.md"))).toStrictEqual(timed);
+  });
+
+  it("时机写错就拒读并说清合法写法", () => {
+    const text = encodeMemoryEntryFile(baseEntry).replace(
+      "confidence:",
+      "when_moments: [someday]\nconfidence:",
+    );
+    const decoded = decodeMemoryEntryFile(text, "内存.md");
+    expect(decoded.ok).toBe(false);
+  });
+
   it("未知 frontmatter key 容忍：读入忽略、不拒读", () => {
     const text = encodeMemoryEntryFile(baseEntry).replace(
       "confidence: high\n",

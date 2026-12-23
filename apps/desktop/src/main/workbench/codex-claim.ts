@@ -4,6 +4,8 @@
  * 每个 Codex 窗口启动时只给这一个进程装了 notify（`-c notify=[node, hook 脚本]`），
  * hook 带着这个窗口的令牌回报，主进程凭令牌认出是哪个窗口。Codex 每做完一轮调用一次 notify，
  * 事件 JSON 里的 `thread-id` 就是会话编号（codex-cli 0.162.0 实测，与 rollout 文件名里的编号一致）。
+ * codex-cli 0.179 起，第一次提交时后台起标题的临时对话也报 notify，编号不是本窗口的对话、也没有 rollout；
+ * handlers 先用 codexThreadHasRollout 筛掉，才交到这里（2026-12-23 真机）。
  *
  * 不扫描 CODEX_HOME/sessions，不读任何别的会话（包括用户在 Codex 桌面版等别处的会话）。
  * 第一轮做完之前没有编号：Codex 本来也是首条消息之后才落盘，此前没有可续接的对话。

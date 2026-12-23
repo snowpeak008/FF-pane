@@ -1,6 +1,7 @@
 /**
  * 窗口左上角的应用菜单。Windows 上 Electron 默认是英文的 File / Edit / View / Window。
  * 这里按界面语言换成中文或英文，快捷键仍用各角色自带的。
+ * 主窗口把这一栏藏起来了（index.ts 的 setMenuBarVisibility(false)），菜单仍要装：快捷键靠它。
  */
 
 import { Menu, type MenuItemConstructorOptions } from "electron";

@@ -23,13 +23,17 @@ import type {
   EpochMillis,
   MemoryEntry,
   MemoryEntryId,
+  MemoryMoment,
   MemorySource,
+  MemoryWhen,
   PlanVersion,
   TaskId,
 } from "@ff-pane/shared";
 import {
   isMemoryCategory,
   isMemoryConfidence,
+  isMemoryLevel,
+  isMemoryMoment,
   isMemoryStatus,
   isWorkbenchRole,
   MEMORY_CATEGORIES,
@@ -208,6 +212,16 @@ export function encodeMemoryEntryFile(entry: MemoryEntry): string {
   if (entry.tags !== undefined) {
     frontmatter["tags"] = entry.tags;
   }
+  // 记忆按时机送达（2026-12-23）：适用时机与强度。扁平键，受控 frontmatter 不支持嵌套。
+  if (entry.when?.types !== undefined && entry.when.types.length > 0) {
+    frontmatter["when_types"] = entry.when.types;
+  }
+  if (entry.when?.moments !== undefined && entry.when.moments.length > 0) {
+    frontmatter["when_moments"] = entry.when.moments;
+  }
+  if (entry.level !== undefined) {
+    frontmatter["level"] = entry.level;
+  }
   return encodeFrontmatterDocument({
     frontmatter,
     body: encodeTitledMarkdownBody(entry.title, entry.body),
@@ -327,6 +341,39 @@ export function decodeMemoryEntryFile(
     tags = collected;
   }
 
+  const stringList = (field: string): readonly string[] | undefined | false => {
+    const raw = fm[field];
+    if (raw === undefined) {
+      return undefined;
+    }
+    if (!Array.isArray(raw) || raw.some((item) => typeof item !== "string")) {
+      return false;
+    }
+    return raw as readonly string[];
+  };
+  const whenTypes = stringList("when_types");
+  if (whenTypes === false || whenTypes?.some((type) => !/^[A-Z]{2,8}$/.test(type)) === true) {
+    return invalid("when_types", "必须为任务类型数组（如 when_types: [TEST, BUG]）");
+  }
+  const whenMoments = stringList("when_moments");
+  if (whenMoments === false || whenMoments?.some((moment) => !isMemoryMoment(moment)) === true) {
+    return invalid(
+      "when_moments",
+      "必须为时机数组：plan / assign / verdict / tool:<程序名>（如 when_moments: [assign, verdict]）",
+    );
+  }
+  const rawLevel = fm["level"];
+  if (rawLevel !== undefined && !isMemoryLevel(rawLevel)) {
+    return invalid("level", `非法枚举值「${String(rawLevel)}」，合法值: remind | must`);
+  }
+  const when: MemoryWhen | undefined =
+    whenTypes === undefined && whenMoments === undefined
+      ? undefined
+      : {
+          ...(whenTypes === undefined ? {} : { types: whenTypes }),
+          ...(whenMoments === undefined ? {} : { moments: whenMoments as readonly MemoryMoment[] }),
+        };
+
   const titled = decodeTitledMarkdownBody(parsed.value.body);
   if (!titled.ok) {
     return invalid("title", titled.reason);
@@ -344,6 +391,8 @@ export function decodeMemoryEntryFile(
     updatedAt,
     ...(rawSupersedes === undefined ? {} : { supersedes: rawSupersedes as MemoryEntryId }),
     ...(tags === undefined ? {} : { tags }),
+    ...(when === undefined ? {} : { when }),
+    ...(rawLevel === undefined ? {} : { level: rawLevel }),
   };
   return { ok: true, value: entry };
 }

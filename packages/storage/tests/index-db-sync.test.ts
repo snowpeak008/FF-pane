@@ -22,6 +22,7 @@ import {
   saveEntry,
   searchMemory,
   searchMemoryIndex,
+  splitMemoryQuery,
   syncEntryDeleted,
   syncEntrySaved,
   syncEntryStatusChanged,
@@ -181,6 +182,37 @@ describe("W1.3b 同步钩子与索引一致性", () => {
     expect(ids(await searchMemory(db, { query: "新关键词" }))).toEqual(["mem-h1"]);
     const count = db.prepare("SELECT COUNT(*) AS n FROM memory_entry").get() as { n: number };
     expect(count.n).toBe(1);
+  });
+
+  it("多个词：按词各查，命中词多的排前；整句原样不在正文里也能查到（2026-12-23）", async () => {
+    // 海上生存现场：「音效 测试不得外放声音 MainMixer」整句当短语查返回 0 条。
+    syncEntrySaved(
+      db,
+      makeEntry({
+        id: "mem-s1" as MemoryEntryId,
+        title: "自动化测试与冒烟拉起游戏时严禁外放声音",
+        body: "传 -nosound，MainMixer 主音量拉到 -80dB。",
+      }),
+    );
+    syncEntrySaved(
+      db,
+      makeEntry({
+        id: "mem-s2" as MemoryEntryId,
+        title: "音效总表重设计",
+        body: "干声加运行时快照。",
+      }),
+    );
+    syncEntrySaved(
+      db,
+      makeEntry({ id: "mem-s3" as MemoryEntryId, title: "船只建模规范", body: "对称、做旧。" }),
+    );
+    expect(ids(await searchMemory(db, { query: "音效 外放声音 MainMixer" }))).toEqual([
+      "mem-s1",
+      "mem-s2",
+    ]);
+    // 中文标点也算分隔；两个字的词走子串匹配。
+    expect(ids(await searchMemory(db, { query: "船只，做旧" }))).toEqual(["mem-s3"]);
+    expect(splitMemoryQuery("  a  A b，b ")).toEqual(["a", "b"]);
   });
 
   it("syncEntryStatusChanged 落到索引：状态过滤随之改变，正文不受影响", async () => {

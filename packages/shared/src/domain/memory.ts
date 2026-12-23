@@ -110,6 +110,63 @@ export interface MemoryEntry {
   readonly supersedes?: MemoryEntryId;
   /** 设计文档 §8.1 —— tags 可选标签。 */
   readonly tags?: readonly string[];
+  /** 记忆按时机送达计划 §3.1 —— 适用时机。不写 = 只能被检索到，不主动递。 */
+  readonly when?: MemoryWhen;
+  /** 记忆按时机送达计划 §3.1 —— remind 提醒 / must 必查（验收时逐条回答）。缺省 remind。 */
+  readonly level?: MemoryLevel;
+}
+
+/**
+ * 记忆什么时候主动递出去（记忆按时机送达计划 §3.2）：
+ * plan 出方案（建任务、拆任务）/ assign 派活 / verdict 验收 / tool:<程序名> 调用沙盒外程序。
+ */
+export const MEMORY_FIXED_MOMENTS = ["plan", "assign", "verdict"] as const;
+
+export type MemoryMoment = (typeof MEMORY_FIXED_MOMENTS)[number] | `tool:${string}`;
+
+const TOOL_MOMENT = /^tool:[^\s:]{1,80}$/;
+
+export function isMemoryMoment(value: unknown): value is MemoryMoment {
+  return (
+    typeof value === "string" &&
+    ((MEMORY_FIXED_MOMENTS as readonly string[]).includes(value) || TOOL_MOMENT.test(value))
+  );
+}
+
+export interface MemoryWhen {
+  /** 哪类任务（任务编号的类型前缀，如 FEAT、TEST）。不写 = 所有类型。 */
+  readonly types?: readonly string[];
+  /** 哪个动作。不写 = 不主动递，只进开场目录。 */
+  readonly moments?: readonly MemoryMoment[];
+}
+
+export const MEMORY_LEVELS = ["remind", "must"] as const;
+
+export type MemoryLevel = (typeof MEMORY_LEVELS)[number];
+
+export const isMemoryLevel = createLiteralGuard(MEMORY_LEVELS);
+
+/** 违反到这么多次，记忆页提示升级（记忆按时机送达计划 §3.4）。 */
+export const MEMORY_REPEAT_VIOLATIONS = 2;
+/** 这么多天没递出过、也没违反过，记忆页提示「很久没用到」（§3.5）。 */
+export const MEMORY_STALE_DAYS = 60;
+
+/** 记忆页的提示：重犯、很久没用到。usage 记在 .workbench/memory/usage.json。 */
+export function memoryUsageHints(
+  entry: Pick<MemoryEntry, "status" | "updatedAt">,
+  usage: { readonly violations?: number; readonly lastServed?: number } | undefined,
+  now: number,
+): { readonly repeated: boolean; readonly stale: boolean; readonly violations: number } {
+  const violations = usage?.violations ?? 0;
+  const lastUsed = usage?.lastServed ?? entry.updatedAt;
+  return {
+    repeated: violations >= MEMORY_REPEAT_VIOLATIONS,
+    stale:
+      entry.status === "active" &&
+      violations === 0 &&
+      now - lastUsed > MEMORY_STALE_DAYS * 24 * 60 * 60 * 1000,
+    violations,
+  };
 }
 
 /** 设计文档 §8.2.1 —— 习惯条目分类（4 类）。 */

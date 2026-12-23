@@ -1278,8 +1278,14 @@ ${manualMount.index}`;
     verifySubmit: true,
     // Claude：长串中文会被当成粘贴，紧跟的回车变成换行（真机复现）。用括号粘贴标出起止。
     ...(runtime === "claude-code" ? { bracketedPaste: true, clearInput: CLEAR_INPUT_KEYS } : {}),
+    // Codex：看到字显示在输入框里再回车（固定等 0.8 秒挡不住电脑卡，2026-12-22 晚停了近两小时）。
+    // 看不出屏幕时才按 0.8 秒。Windows 上的 Codex 不认括号粘贴，不用。
     ...(runtime === "codex"
-      ? { submitDelayMs: CODEX_SUBMIT_DELAY_MS, clearInput: CLEAR_INPUT_KEYS }
+      ? {
+          submitDelayMs: CODEX_SUBMIT_DELAY_MS,
+          echoBeforeEnter: true,
+          clearInput: CLEAR_INPUT_KEYS,
+        }
       : {}),
     // Grok 没登录，没法真机核对回车时机，按 Codex 的间隔写回车，多等不到一秒没有坏处。
     // Cursor：真机打完字隔 0.6 秒回车能提交，同样按这个间隔。

@@ -186,6 +186,81 @@ function searchByFts(
   }));
 }
 
+/** 一次查询最多拆成这么多个词。 */
+export const MEMORY_QUERY_MAX_TERMS = 12;
+
+/** 拆词用的分隔：空白与中英文标点。 */
+const TERM_SEPARATORS = /[\s,，。、;；:：/\\|()（）[\]【】"'“”‘’!?！？<>《》]+/u;
+
+/**
+ * 把查询拆成词（2026-12-23）：AI 习惯用空格隔开几个关键词来查（「音效 测试不得外放声音 MainMixer」），
+ * 整句当一个短语去匹配时几乎都查不到（海上生存 12-21 起 30 次里 24 次为 0 条）。
+ * 去重，保留原顺序，最多 MEMORY_QUERY_MAX_TERMS 个。
+ */
+export function splitMemoryQuery(query: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of query.split(TERM_SEPARATORS)) {
+    const term = raw.trim();
+    if (term === "" || seen.has(term.toLowerCase())) {
+      continue;
+    }
+    seen.add(term.toLowerCase());
+    out.push(term);
+    if (out.length >= MEMORY_QUERY_MAX_TERMS) {
+      break;
+    }
+  }
+  return out;
+}
+
+/** 一个词：够长走 FTS，太短走 LIKE。 */
+function searchTerm(
+  db: Database.Database,
+  term: string,
+  options: MemorySearchBaseOptions,
+): MemorySearchHit[] {
+  return [...term].length < MEMORY_FTS_MIN_QUERY_CODE_POINTS
+    ? searchByLike(db, term, options)
+    : searchByFts(db, term, options);
+}
+
+/**
+ * 关键词检索：只有一个词时和原来一样；多个词时每个词各查一遍，
+ * 命中词数多的排前面，同样多时按各词里的名次之和（越小越前）。
+ */
+function searchByKeywords(
+  db: Database.Database,
+  query: string,
+  options: MemorySearchBaseOptions,
+): MemorySearchHit[] {
+  const terms = splitMemoryQuery(query);
+  if (terms.length <= 1) {
+    return searchTerm(db, terms[0] ?? query, options);
+  }
+  const limit = Math.max(0, options.limit ?? DEFAULT_SEARCH_LIMIT);
+  const perTerm: MemorySearchBaseOptions = {
+    ...options,
+    limit: Math.max(limit * MEMORY_RECALL_MULTIPLIER, limit),
+  };
+  const merged = new Map<MemoryEntryId, { hit: MemorySearchHit; terms: number; rankSum: number }>();
+  for (const term of terms) {
+    searchTerm(db, term, perTerm).forEach((hit, index) => {
+      const known = merged.get(hit.id);
+      if (known === undefined) {
+        merged.set(hit.id, { hit, terms: 1, rankSum: index });
+        return;
+      }
+      known.terms += 1;
+      known.rankSum += index;
+    });
+  }
+  return [...merged.values()]
+    .sort((a, b) => b.terms - a.terms || a.rankSum - b.rankSum || a.hit.id.localeCompare(b.hit.id))
+    .slice(0, limit)
+    .map((item) => item.hit);
+}
+
 async function hydrateHits(
   layout: ProjectLayout,
   hits: readonly MemorySearchHit[],
@@ -216,10 +291,7 @@ export async function searchMemory(
     return { hits: [], issues: [] };
   }
 
-  const hits =
-    [...query].length < MEMORY_FTS_MIN_QUERY_CODE_POINTS
-      ? searchByLike(db, query, options)
-      : searchByFts(db, query, options);
+  const hits = searchByKeywords(db, query, options);
 
   if (options.hydrate !== true) {
     return { hits, issues: [] };
@@ -393,10 +465,10 @@ export function searchMemoryHybrid(
   const recallLimit = Math.max(limit * MEMORY_RECALL_MULTIPLIER, limit);
   const recallOptions: MemorySearchBaseOptions = { ...options, limit: recallLimit };
 
-  const useFts = [...query].length >= MEMORY_FTS_MIN_QUERY_CODE_POINTS;
-  const keywordHits = useFts
-    ? searchByFts(db, query, recallOptions)
-    : searchByLike(db, query, recallOptions);
+  const keywordHits = searchByKeywords(db, query, recallOptions);
+  const useFts = splitMemoryQuery(query).some(
+    (term) => [...term].length >= MEMORY_FTS_MIN_QUERY_CODE_POINTS,
+  );
 
   const lists: RankedList<MemoryEntryId>[] = [
     { source: useFts ? "fts" : "like-fallback", ids: keywordHits.map((hit) => hit.id) },

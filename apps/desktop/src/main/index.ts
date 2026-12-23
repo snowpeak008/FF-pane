@@ -129,6 +129,11 @@ function createMainWindow(options: {
     },
   });
 
+  // 窗口顶上不显示「文件 / 编辑 / 查看 / 窗口」这一栏（Tony 2026-12-23）。
+  // 菜单本身照常装着（app-menu.ts），复制粘贴、撤销、缩放、开发者工具这些快捷键都还在；
+  // 不用 autoHideMenuBar，按 Alt 也不会再把这一栏叫出来。macOS 的菜单在系统顶栏，不受影响。
+  window.setMenuBarVisibility(false);
+
   mainWindow = window;
   if (!isSmokeMode) {
     watchWindowResponsiveness(window);

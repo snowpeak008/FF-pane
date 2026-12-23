@@ -53,6 +53,18 @@ export const SUBMIT_ECHO_GRACE_MS = 1500;
  */
 export const CODEX_SUBMIT_DELAY_MS = 800;
 /**
+ * 看到字再回车（echoBeforeEnter）：Codex 把一下子涌进来的字当成粘贴，粘贴刚结束时的回车当换行。
+ * 固定等 0.8 秒挡不住电脑卡：Codex 卡着没读，字和回车一起读到，回车就被吞了（2026-12-22 晚现场，
+ * 模拟卡顿 5 次坏 4 次）。改成看主进程那份屏幕，输入框里出现这段字的结尾（说明它已经读进去了），
+ * 再等 ECHO_SETTLE_MS 写回车。真机：看到就回车 6 次坏 5 次；再等 50ms、150ms 都 6/6，卡顿时 4/4。
+ * Windows 上的 Codex 不认括号粘贴（标记被丢掉，回车照样被吞），所以不用括号。
+ */
+export const ECHO_SETTLE_MS = 150;
+/** 看屏幕的间隔。只在终端有新输出后才重看。 */
+export const ECHO_POLL_MS = 100;
+/** 等这么久还没看到字就照常回车，交给提交核对。 */
+export const ECHO_WAIT_MAX_MS = 10_000;
+/**
  * 清空输入框：Ctrl+U 删到行首，多按几次把多行也删掉。
  * 真机核对：Claude Code 2.1.302、codex-cli 0.162.0 都能清掉卡住的那段（2026-10-21）。
  */
@@ -120,6 +132,11 @@ export interface IdleDeliverDeps {
    */
   readonly inputStillHolds?: (terminalId: string, text: string) => Promise<boolean | undefined>;
   /**
+   * 看屏幕：这段文字是不是已经整段显示在输入框里。true = 显示了，false = 还没有，undefined = 看不出。
+   * 给 echoBeforeEnter 用。缺省时按 submitDelayMs 固定等。
+   */
+  readonly inputShowsAll?: (terminalId: string, text: string) => Promise<boolean | undefined>;
+  /**
    * 看屏幕：输入框里有没有用户打的字。true = 有，false = 空，undefined = 看不出。
    * 缺省时不看，只按按键静默判断（旧行为）。
    */
@@ -168,6 +185,8 @@ export interface IdleDeliverAttachOptions {
   readonly windowId?: string;
   /** 正文与回车之间的间隔。0 表示紧接着写。 */
   readonly submitDelayMs?: number;
+  /** 正文写完后等屏幕输入框里出现这段字，再等 ECHO_SETTLE_MS 写回车（代替 submitDelayMs）。 */
+  readonly echoBeforeEnter?: boolean;
   /** 回车后核对是否真的提交了。 */
   readonly verifySubmit?: boolean;
   /** 一开始就有可靠的「一轮开始」信号来源（UserPromptSubmit hook）。 */
@@ -260,6 +279,7 @@ interface Session {
   windowId?: string;
   queue: QueuedItem[];
   submitDelayMs: number;
+  echoBeforeEnter: boolean;
   verifySubmit: boolean;
   /** 等写回车或等核对的定时器。 */
   cancelSubmit?: () => void;
@@ -364,6 +384,7 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
       lastInputAt: 0,
       queue: [],
       submitDelayMs: 0,
+      echoBeforeEnter: false,
       verifySubmit: false,
       turnStartSource: false,
       lastTurnStartAt: 0,
@@ -551,21 +572,94 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
       verifyAfterEnter(terminalId, session, deps.now(), retried, tag, text);
       return true;
     };
+    /** 隔 delayMs 写回车。终端没了按 dropped 结掉。 */
+    const enterAfter = (delayMs: number): void => {
+      session.cancelSubmit = deps.schedule(delayMs, () => {
+        delete session.cancelSubmit;
+        if (sessions.get(terminalId) !== session || !deps.isAlive(terminalId)) {
+          settleSubmit(session, "dropped");
+          return;
+        }
+        if (!enter()) {
+          settleSubmit(session, "dropped");
+          finishDropped(terminalId, "write-failed", true);
+        }
+      });
+    };
+    const shows = deps.inputShowsAll;
+    if (session.echoBeforeEnter && shows !== undefined) {
+      waitEchoThenEnter(terminalId, session, text, shows, enterAfter);
+      return true;
+    }
     if (session.submitDelayMs <= 0) {
       return enter();
     }
-    session.cancelSubmit = deps.schedule(session.submitDelayMs, () => {
-      delete session.cancelSubmit;
-      if (sessions.get(terminalId) !== session || !deps.isAlive(terminalId)) {
-        settleSubmit(session, "dropped");
+    enterAfter(session.submitDelayMs);
+    return true;
+  };
+
+  /**
+   * 正文写出后看屏幕：输入框里出现这段字的结尾，再等 ECHO_SETTLE_MS 写回车。
+   * 只在终端有新输出后才重看；ECHO_WAIT_MAX_MS 还没看到就照常写回车，由提交核对接手。
+   * 等的期间占住 cancelSubmit：被顶掉或终端没了就停。
+   */
+  const waitEchoThenEnter = (
+    terminalId: string,
+    session: Session,
+    text: string,
+    shows: (terminalId: string, text: string) => Promise<boolean | undefined>,
+    enterAfter: (delayMs: number) => void,
+  ): void => {
+    const deadline = deps.now() + ECHO_WAIT_MAX_MS;
+    let stopped = false;
+    let cancelPoll: (() => void) | undefined;
+    let lookedAtOutput: number | undefined;
+    const stop = (): void => {
+      stopped = true;
+      cancelPoll?.();
+    };
+    session.cancelSubmit = stop;
+    const gone = (): boolean =>
+      stopped || sessions.get(terminalId) !== session || !deps.isAlive(terminalId);
+    const poll = (): void => {
+      cancelPoll = deps.schedule(ECHO_POLL_MS, look);
+    };
+    const look = (): void => {
+      cancelPoll = undefined;
+      if (gone()) {
+        if (!stopped) {
+          delete session.cancelSubmit;
+          settleSubmit(session, "dropped");
+        }
         return;
       }
-      if (!enter()) {
-        settleSubmit(session, "dropped");
-        finishDropped(terminalId, "write-failed", true);
+      if (deps.now() >= deadline) {
+        enterAfter(ECHO_SETTLE_MS);
+        return;
       }
-    });
-    return true;
+      const outputAt = deps.lastOutputAt?.(terminalId);
+      if (lookedAtOutput !== undefined && outputAt === lookedAtOutput) {
+        poll();
+        return;
+      }
+      lookedAtOutput = outputAt;
+      const after = (seen: boolean | undefined): void => {
+        if (gone()) {
+          if (!stopped) {
+            delete session.cancelSubmit;
+            settleSubmit(session, "dropped");
+          }
+          return;
+        }
+        if (seen === true) {
+          enterAfter(ECHO_SETTLE_MS);
+          return;
+        }
+        poll();
+      };
+      shows(terminalId, text).then(after, () => after(undefined));
+    };
+    poll();
   };
 
   const verifyAfterEnter = (
@@ -790,6 +884,9 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
       }
       if (options?.bracketedPaste !== undefined) {
         session.bracketedPaste = options.bracketedPaste;
+      }
+      if (options?.echoBeforeEnter !== undefined) {
+        session.echoBeforeEnter = options.echoBeforeEnter;
       }
       if (options?.clearInput !== undefined && options.clearInput !== "") {
         session.clearInput = options.clearInput;

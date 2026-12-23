@@ -1888,6 +1888,15 @@ export interface UpdateMemoryRequest extends ProjectScopedRequest {
   readonly entry: MemoryEntry;
 }
 
+/**
+ * memory:usage 的一条（记忆按时机送达）：验收里没过的次数、最近一次被平台递出去的时间。
+ * 存在项目的 .workbench/memory/usage.json，不写进记忆文件。
+ */
+export interface MemoryUsageInfo {
+  readonly violations?: number;
+  readonly lastServed?: number;
+}
+
 /** memory:search 请求（T8.7 混合检索）：项目根 + 查询 + 可选过滤。 */
 export interface MemorySearchRequest extends ProjectScopedRequest {
   /** 用户原始输入（首尾空白由主进程去除；空白查询返回空结果）。 */
@@ -3041,6 +3050,11 @@ export interface IpcInvokeContracts {
    * 未配嵌入来源时向量路整条缺席、退化为纯关键词检索（§8.3.3 同款一等状态）。
    */
   "memory:search": { request: MemorySearchRequest; response: MemorySearchResponse };
+  /** 记忆按时机送达：每条的违反次数和最近递出时间（记忆页的「重犯」「很久没用到」提示）。 */
+  "memory:usage": {
+    request: ProjectScopedRequest;
+    response: Readonly<Record<string, MemoryUsageInfo>>;
+  };
   /** 列出全部习惯条目（§8.2 共享记忆，全局；含 active / candidate / archived）。 */
   "habits:list": { request: undefined; response: readonly HabitEntry[] };
   /** 新建习惯（草稿校验后落盘；手写来源默认 active）。 */
@@ -3360,6 +3374,7 @@ export const INVOKE_CHANNELS = [
   "memory:reject",
   "memory:update",
   "memory:search",
+  "memory:usage",
   "habits:list",
   "habits:create",
   "habits:update",

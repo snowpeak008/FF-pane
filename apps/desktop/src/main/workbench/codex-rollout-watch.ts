@@ -140,6 +140,25 @@ export function codexArchivedRolloutPathFor(
   return undefined;
 }
 
+/**
+ * 这个编号是不是一段真对话：sessions 或 archived_sessions 里有它的 rollout。
+ * codex-cli 0.179 第一次提交时会另开一个起标题的临时对话，它也发 notify（agent-turn-complete），
+ * 而且比正式对话的先到（2026-12-23 真机：早 13ms）。临时对话没有 rollout。
+ * 不分开的话，窗口会记成临时对话的编号（找不到 rollout，一轮开始的信号全断，12-18 起日志里的
+ * 「rollout not found」），起标题做完也被当成整轮结束，正干着活就被当成空闲。
+ */
+export function codexThreadHasRollout(
+  codexHome: string,
+  threadId: string,
+  exists: (path: string) => boolean = existsSync,
+): boolean {
+  return (
+    codexRolloutPathFor(join(codexHome, "sessions"), threadId, exists) !== undefined ||
+    codexArchivedRolloutPathFor(join(codexHome, "archived_sessions"), threadId, exists) !==
+      undefined
+  );
+}
+
 export interface CodexRolloutTail {
   stop(): void;
 }

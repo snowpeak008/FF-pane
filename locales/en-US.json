@@ -1396,11 +1396,43 @@
     },
     "editDialog": {
       "title": "Edit candidate",
-      "description": "After editing, click \"Save and approve\" to make it active."
+      "description": "After editing, click \"Save and approve\" to make it active.",
+      "activeTitle": "Set timing",
+      "activeDescription": "Save when done. The platform will attach this entry to windows working on matching tasks at the chosen moments."
     },
     "field": {
       "title": "Title",
       "body": "Body"
+    },
+    "setWhen": "Set timing",
+    "save": "Save",
+    "when": {
+      "types": "Task types",
+      "typesHint": "None selected = all types.",
+      "moments": "When to hand it to the working window",
+      "momentsHint": "With none selected it can only be found by search; the startup catalog lists just its title.",
+      "tools": "When calling these outside-sandbox programs",
+      "toolsHint": "Registered program names, comma-separated, e.g. blender, unity.",
+      "level": "Strength",
+      "moment": {
+        "plan": "Creating tasks / planning",
+        "assign": "Assigning work",
+        "verdict": "Reviewing"
+      },
+      "levelValue": {
+        "remind": "Reminder",
+        "must": "Must-check (answered item by item at review)"
+      },
+      "mustNeedsVerdict": "Must-check items are answered at review; also tick \"Reviewing\"."
+    },
+    "badge": {
+      "must": "Must-check",
+      "moment": "At {{label}}",
+      "tool": "When calling {{name}}",
+      "repeated": "Repeated {{count}}×",
+      "repeatedHint": "Missed at review {{count}} times. Consider pinning it to startup, turning it into a program check (hook, test), or making it more specific.",
+      "stale": "Unused for a while",
+      "staleHint": "Not handed out for over {{days}} days and never violated. Check whether it is still useful; archive it if not."
     }
   },
   "shortcut": {

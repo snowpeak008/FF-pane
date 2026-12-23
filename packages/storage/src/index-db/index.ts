@@ -92,6 +92,7 @@ export {
 } from "./memory-index.js";
 export {
   MEMORY_FTS_MIN_QUERY_CODE_POINTS,
+  MEMORY_QUERY_MAX_TERMS,
   MEMORY_RECALL_MULTIPLIER,
   type MemoryHybridHit,
   type MemoryHybridMatchSource,
@@ -105,6 +106,7 @@ export {
   type MemorySearchResult,
   searchMemory,
   searchMemoryHybrid,
+  splitMemoryQuery,
 } from "./memory-search.js";
 export {
   type RebuildIndexFromStoreResult,

@@ -2,13 +2,14 @@
  * Codex rollout 回合信号：解析、错误类型、按会话编号找文件、只读新增行。
  */
 
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   codexErrorType,
   codexRolloutPathFor,
+  codexThreadHasRollout,
   codexThreadIdTimeMs,
   parseCodexRolloutLine,
   tailCodexRollout,
@@ -16,6 +17,7 @@ import {
 import { createIdleDeliverQueue } from "../src/main/workbench/idle-deliver";
 
 const roots: string[] = [];
+const pad2 = (n: number): string => String(n).padStart(2, "0");
 afterEach(() => {
   for (const dir of roots.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
@@ -90,6 +92,31 @@ describe("按会话编号找自己的文件", () => {
     expect(found).toBe(expected);
     expect(probed.every((path) => path.endsWith(`-${id}.jsonl`))).toBe(true);
     expect(codexRolloutPathFor("S", id, () => false)).toBeUndefined();
+  });
+
+  it("有 rollout 的才是真对话；0.179 起标题的临时对话没有 rollout，不认", () => {
+    // 2026-12-23 真机（codex-cli 0.179.0）：同一次提交先后报来两个编号，只有第二个有 rollout。
+    const home = mkdtempSync(join(tmpdir(), "cx-home-"));
+    roots.push(home);
+    const real = "01a2a2cf-4385-78e1-a716-49dd6259cf1d";
+    const titleThread = "01a2a2cf-50ca-7a50-8988-ec8b305ca17a";
+    const at = new Date(codexThreadIdTimeMs(real) ?? 0);
+    const y = String(at.getFullYear());
+    const m = pad2(at.getMonth() + 1);
+    const d = pad2(at.getDate());
+    const stamp = `${y}-${m}-${d}T${pad2(at.getHours())}-${pad2(at.getMinutes())}-${pad2(at.getSeconds())}`;
+    const dir = join(home, "sessions", y, m, d);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `rollout-${stamp}-${real}.jsonl`), "");
+    expect(codexThreadHasRollout(home, real)).toBe(true);
+    expect(codexThreadHasRollout(home, titleThread)).toBe(false);
+    // 在 Codex 桌面版里归档了的也算。
+    const archived = "01a2a2cf-6000-7000-8000-000000000001";
+    const at2 = new Date(codexThreadIdTimeMs(archived) ?? 0);
+    const stamp2 = `${at2.getFullYear()}-${pad2(at2.getMonth() + 1)}-${pad2(at2.getDate())}T${pad2(at2.getHours())}-${pad2(at2.getMinutes())}-${pad2(at2.getSeconds())}`;
+    mkdirSync(join(home, "archived_sessions"), { recursive: true });
+    writeFileSync(join(home, "archived_sessions", `rollout-${stamp2}-${archived}.jsonl`), "");
+    expect(codexThreadHasRollout(home, archived)).toBe(true);
   });
 
   it("不是带时间的编号（非 v7）就不找", () => {

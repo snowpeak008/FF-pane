@@ -238,6 +238,28 @@ export function inputStillHolds(
 }
 
 /**
+ * 这段文字是不是已经整段显示在输入框里：看结尾一小段。看不到输入框返回 undefined。
+ * Codex 显示出来，说明它已经把这些字读进去了；这之后再按回车，才不会被当成粘贴里的换行（2026-12-23 真机）。
+ * 字很多时 Codex 会显示成「[Pasted Content …]」，也算显示了。
+ */
+export function inputShowsAll(
+  text: string,
+  runtime: PromptRuntime,
+  wanted: string,
+): boolean | undefined {
+  const body = readInputBody(text, runtime);
+  if (body === undefined) {
+    return undefined;
+  }
+  const compact = wanted.replace(/\s+/g, "");
+  const tail = compact.slice(Math.max(0, compact.length - 12));
+  return (
+    (tail !== "" && body.replace(/\s+/g, "").includes(tail)) ||
+    /\[Pasted (text|Content)/i.test(body)
+  );
+}
+
+/**
  * 输入框里有没有用户打的字（T11.0：有字就不投递）。看不到输入框返回 undefined。
  * screen 要用 renderTerminalText 的 solidOnly 渲染：提示文字是暗色、光标格是反色，已换成空格，
  * 剩下的才是用户的字。
