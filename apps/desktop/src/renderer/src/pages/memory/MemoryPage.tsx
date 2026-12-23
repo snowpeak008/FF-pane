@@ -316,9 +316,11 @@ function MemoryView({
         projectRoot={projectRoot}
         open={creating}
         onOpenChange={setCreating}
-        onSaved={() => {
+        onSaved={(created) => {
           refetch();
           toast.success(t("memory.newDialog.saved"));
+          // 交给管理者按来历核对时机（不弹窗；没有管理者就算了）。
+          void invokeQuery("workbench:memory-created", { projectId, entryId: created.id });
         }}
       />
 

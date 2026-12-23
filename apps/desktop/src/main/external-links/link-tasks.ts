@@ -18,6 +18,8 @@ import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   applyTransition,
+  clearBlocked,
+  flagBlocked,
   isLinkAssignee,
   isTaskOpen,
   type LedgerTask,
@@ -299,14 +301,13 @@ export function applyLinkReport(
     return { ok: false, error: `任务 ${taskId} 已交检查，等管理者判定；返工会重新派回来。` };
   }
   const now = report.at;
+  // 卡住是标记（docs/收尾五项计划.md §7）：报 blocked 时状态留在开发中、挂标记。
   const target =
-    report.status === "progress"
+    report.status === "progress" || report.status === "blocked"
       ? "doing"
-      : report.status === "blocked"
-        ? "blocked"
-        : report.status === "done"
-          ? "submitted"
-          : "failed";
+      : report.status === "done"
+        ? "submitted"
+        : "failed";
   const note = report.summary === "" ? "外链回报" : report.summary.slice(0, 300);
   let current: LedgerTask = task;
   if (current.status === "todo" || current.status === "rework") {
@@ -329,6 +330,10 @@ export function applyLinkReport(
     }
     current = moved.task;
   }
+  current =
+    report.status === "blocked"
+      ? flagBlocked(current, note, link.name, now)
+      : clearBlocked(current, link.name, now);
   const { lease: _lease, ...rest } = current;
   const next: LedgerTask = {
     ...rest,
@@ -336,7 +341,7 @@ export function applyLinkReport(
     progress: note,
     reportedBy: { windowId: task.assignee?.windowId ?? "", title: link.name, role: "link" },
     linkReport: report,
-    ...(target === "doing"
+    ...(report.status === "progress"
       ? { lease: { claimedAt: task.lease?.claimedAt ?? now, expiresAt: now + leaseMs } }
       : {}),
   };

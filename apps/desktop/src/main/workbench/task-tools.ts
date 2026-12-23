@@ -9,8 +9,10 @@ import { readTaskDetail } from "./task-board";
 import {
   applyTransition,
   canonicalTaskId,
+  clearBlocked,
   DEFAULT_TASK_PRIORITY,
   findOverlapping,
+  flagBlocked,
   isTaskOpen,
   isTaskStale,
   type LedgerTask,
@@ -91,12 +93,13 @@ export function reassignTask(
   | { readonly ok: true; readonly task: LedgerTask }
   | { readonly ok: false; readonly error: string }
   | undefined {
-  if (task.status !== "doing" && task.status !== "blocked") {
+  if (task.status !== "doing") {
     return undefined;
   }
   const previous = task.assignee;
+  // 卡住的（挂了标记）随时能改派；开发中没卡住的，原负责窗口还在跑就不改派。
   if (
-    task.status === "doing" &&
+    task.blocked === undefined &&
     previous !== undefined &&
     previous.windowId !== target.windowId &&
     previous.role !== LINK_ROLE &&
@@ -114,10 +117,11 @@ export function reassignTask(
         ? `重新派给「${target.title}」`
         : `改派给「${target.title}」（原负责「${previous.title}」）`;
   const event = { at: now, by, from: task.status, to: "doing" as const, note };
+  const { blocked: _blocked, ...rest } = task;
   return {
     ok: true,
     task: {
-      ...task,
+      ...rest,
       status: "doing",
       assignee: target,
       updatedAt: now,
@@ -276,6 +280,7 @@ function view(task: LedgerTask): Record<string, unknown> {
     ...(task.parentId !== undefined ? { parentId: task.parentId } : {}),
     ...(task.from !== undefined ? { from: task.from } : {}),
     ...(task.pausedReason !== undefined ? { pausedReason: task.pausedReason } : {}),
+    ...(task.blocked !== undefined ? { blocked: task.blocked.reason } : {}),
     detail: task.detail,
     acceptance: task.acceptance,
     ...(task.assignee !== undefined
@@ -497,7 +502,11 @@ function assign(
   }
   const moved =
     reassigned?.task ?? step(task, "doing", caller.title, `派给「${target.title}」`, now);
-  const next = { ...moved, assignee: target, ...(brief !== undefined ? { brief } : {}) };
+  const next = {
+    ...clearBlocked(moved, caller.title, now),
+    assignee: target,
+    ...(brief !== undefined ? { brief } : {}),
+  };
   const higher = higherPriorityWaiting(task, open);
   return {
     tasks: replace(open, next),
@@ -984,6 +993,9 @@ function attentionOf(
         `很久没动：${Math.floor((now - task.updatedAt) / 3_600_000)} 小时没有汇报和进度。`;
     }
   }
+  if (task.blocked !== undefined && out["attention"] === undefined) {
+    out["attention"] = `卡住：${task.blocked.reason}（${task.blocked.by}）`;
+  }
   if (task.status === "incomplete") {
     out["waitingFor"] = openDependents(task, open).map((item) => `${item.id}（${item.status}）`);
   }
@@ -1214,10 +1226,7 @@ export async function returnTasksOfClosedWindow(input: {
     (open) => ({
       tasks: withRollup(
         open.map((task) => {
-          if (
-            task.assignee?.windowId !== input.windowId ||
-            (task.status !== "doing" && task.status !== "blocked")
-          ) {
+          if (task.assignee?.windowId !== input.windowId || task.status !== "doing") {
             return task;
           }
           const moved = applyTransition(
@@ -1227,7 +1236,7 @@ export async function returnTasksOfClosedWindow(input: {
             `负责窗口「${input.windowTitle}」关了，退回待做`,
             input.now(),
           );
-          return moved.ok ? moved.task : task;
+          return moved.ok ? clearBlocked(moved.task, input.byTitle, input.now()) : task;
         }),
         input.now(),
       ),
@@ -1280,7 +1289,7 @@ export async function bookAssignment(input: {
           return { tasks: [...open] };
         }
         const next = {
-          ...moved.task,
+          ...clearBlocked(moved.task, input.byTitle, input.now()),
           assignee: input.assignee,
           ...(input.briefPath !== undefined ? { brief: input.briefPath } : {}),
         };
@@ -1297,7 +1306,8 @@ export async function bookAssignment(input: {
 }
 
 /**
- * 执行者汇报到账：working → 执行中，blocked → 卡住，done → 待检查，failed → 失败。
+ * 执行者汇报到账：progress → 开发中，blocked → 挂卡住标记（状态不动），done → 待检查，failed → 失败。
+ * 报 progress、done、failed 时摘掉卡住标记（docs/收尾五项计划.md §7）。
  * 不叫醒任何人、不改谁有权判定；结账仍由检查者和管理者做。失败不影响汇报。
  */ export async function bookReport(input: {
   readonly projectRoot: string;
@@ -1307,11 +1317,11 @@ export async function bookAssignment(input: {
   readonly summary: string;
   readonly now: () => number;
 }): Promise<AutoBookResult> {
-  const target: TaskStatus =
+  const target: TaskStatus | undefined =
     input.status === "progress"
       ? "doing"
       : input.status === "blocked"
-        ? "blocked"
+        ? undefined
         : input.status === "done"
           ? "submitted"
           : "failed";
@@ -1329,12 +1339,22 @@ export async function bookAssignment(input: {
           .replace(/[\r\n\t]+/g, " ")
           .trim()
           .slice(0, 300);
-        const base = {
+        const reported = {
           ...task,
           progress,
           reportedBy: input.reporter,
           updatedAt: input.now(),
         };
+        if (target === undefined) {
+          const flagged = flagBlocked(reported, progress, input.reporter.title, input.now());
+          return { tasks: open.map((item) => (item.id === flagged.id ? flagged : item)) };
+        }
+        const base = clearBlocked(
+          reported,
+          input.reporter.title,
+          input.now(),
+          task.blocked !== undefined ? "解除卡住" : undefined,
+        );
         if (task.status === target) {
           // 执行中反复报进度：只刷新执行情况，不再往时间线里堆同一种事件
           return {
@@ -1427,8 +1447,9 @@ export async function summarizeForManager(projectRoot: string): Promise<string |
   try {
     const { tasks, recovered } = await readOpenLedger(projectRoot);
     const open = tasks.filter((task) => isTaskOpen(task.status));
-    const waiting = open.filter((task) =>
-      ["failed", "blocked", "submitted", "rework"].includes(task.status),
+    const waiting = open.filter(
+      (task) =>
+        ["failed", "submitted", "rework"].includes(task.status) || task.blocked !== undefined,
     );
     if (open.length === 0) {
       return recovered ? "任务账本文件坏了，已用备份恢复；现在没有未完成的任务。" : undefined;

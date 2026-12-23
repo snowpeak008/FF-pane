@@ -44,6 +44,7 @@ import {
   createWorkbenchLayoutStore,
   initGlobalLayout,
   listHabits,
+  loadEntry,
   resolveProjectLayout,
 } from "@ff-pane/storage";
 import { app, type BrowserWindow, shell } from "electron";
@@ -63,6 +64,7 @@ import { publishEvent } from "../../shared-ipc/server";
 import { resolveGlobalRoot } from "../data-root";
 import { readLinkTasksAllowed } from "../external-links/links-main";
 import type { KnowledgeAgentApi } from "../knowledge/agent";
+import { withLocalEmbedding } from "../local-embedding";
 import { createMemoryIndexService, type MemoryIndexService } from "../memory-index";
 import { type RemoteToolDeps, remoteRoleNote } from "../remote/remote-tool";
 import { createSafeStorageBackend, createSecretStore, resolveSecretsFile } from "../secrets";
@@ -172,7 +174,7 @@ import {
   type WindowModelInfo,
   type WorkbenchToolDeps,
 } from "./mcp-tools";
-import { createMemoryServe } from "./memory-serve";
+import { createMemoryServe, memoryTimingReviewText } from "./memory-serve";
 import {
   canManagerRelaunch,
   canSetModelEffort,
@@ -206,6 +208,7 @@ import {
   type PromptRuntime,
   inputShowsAll as readInputShowsAll,
   inputStillHolds as readInputStillHolds,
+  screenShowsTail,
 } from "./prompt-ready";
 import {
   buildCoalescedReminder,
@@ -250,7 +253,7 @@ import {
   createSupervisorHandleWatch,
 } from "./supervisor-handle-watch";
 import { createTaskBoardWatcher, readTaskBoard, readTaskDetail } from "./task-board";
-import { applyTransition, type TaskAllow } from "./task-ledger";
+import { flagBlocked, type TaskAllow } from "./task-ledger";
 import { readOpenLedger, updateLedger } from "./task-ledger-store";
 import {
   ledgerListForManager,
@@ -298,6 +301,7 @@ export interface WorkbenchCliLayer {
     | "workbench:get-task-board"
     | "workbench:get-task-detail"
     | "workbench:set-task-priority"
+    | "workbench:memory-created"
     | "workbench:canvas-edit"
     | "workbench:save-canvas-marked"
     | "workbench:remove-canvas-image"
@@ -480,7 +484,7 @@ export async function createWorkbenchCliLayer(
   const memoryIndex =
     options.memoryIndex ??
     createMemoryIndexService({
-      listProviders: () => providers.listProviders(),
+      listProviders: async () => withLocalEmbedding(await providers.listProviders()),
       revealSecret: (ref) => secrets.revealSecret(ref),
       log: (message) => console.log(message),
     });
@@ -1201,12 +1205,20 @@ export async function createWorkbenchCliLayer(
       return screen === undefined ? undefined : readInputStillHolds(screen, runtime, text);
     },
     inputShowsAll: async (terminalId, text) => {
-      const runtime = promptRuntimeOf(options.manager.get(terminalId)?.metadata);
-      if (runtime === undefined) {
+      const metadata = options.manager.get(terminalId)?.metadata;
+      const runtime = promptRuntimeOf(metadata);
+      const kind = metadata?.["kind"];
+      if (runtime === undefined && kind !== "grok" && kind !== "cursor") {
         return undefined;
       }
       const screen = await renderTail(terminalId);
-      return screen === undefined ? undefined : readInputShowsAll(screen, runtime, text);
+      if (screen === undefined) {
+        return undefined;
+      }
+      // Grok、Cursor 的输入框样子没核对过：只看屏幕最下面几行有没有这段字（docs/收尾五项计划.md §5）。
+      return runtime === undefined
+        ? screenShowsTail(screen, text)
+        : readInputShowsAll(screen, runtime, text);
     },
     readDraft: (terminalId) => readDraft(terminalId),
     now: () => Date.now(),
@@ -3370,6 +3382,23 @@ export async function createWorkbenchCliLayer(
       detail:
         (await readTaskDetail(await projectRootOf(request.projectId), request.taskId)) ?? null,
     }),
+    "workbench:memory-created": async (request) => {
+      const root = await projectRootOf(request.projectId);
+      const loaded = await loadEntry(
+        resolveProjectLayout(root),
+        request.entryId as import("@ff-pane/shared").MemoryEntryId,
+      );
+      if (!loaded.ok) {
+        return { notified: false };
+      }
+      const delivered = await deliverToManager({
+        projectId: request.projectId,
+        text: memoryTimingReviewText(loaded.value),
+        fromTitle: "用户",
+        fileTag: "记忆核对",
+      });
+      return { notified: delivered.ok };
+    },
     "workbench:set-task-priority": async (request) => ({
       ok: await setTaskPriorityByUser(
         await projectRootOf(request.projectId),
@@ -3857,15 +3886,16 @@ export async function createWorkbenchCliLayer(
       const { tasks } = await readOpenLedger(await projectRootOf(projectId));
       const mine = tasks.filter((task) => task.assignee?.windowId === windowId);
       const task =
+        mine.find((t) => t.blocked !== undefined) ??
         mine.find((t) => t.status === "doing") ??
-        mine.find((t) => t.status === "rework") ??
-        mine.find((t) => t.status === "blocked");
+        mine.find((t) => t.status === "rework");
+      // 卡住是标记（docs/收尾五项计划.md §7）；远程那边按「还卡着」锁命令，照旧报 blocked。
       return task === undefined
         ? undefined
         : {
             id: task.id,
             title: task.title,
-            status: task.status,
+            status: task.blocked !== undefined ? "blocked" : task.status,
             ...(task.allow !== undefined ? { allow: task.allow } : {}),
           };
     },
@@ -3875,8 +3905,7 @@ export async function createWorkbenchCliLayer(
           if (task.id !== taskId) {
             return task;
           }
-          const moved = applyTransition(task, "blocked", "用户", note, Date.now());
-          return moved.ok ? { ...moved.task, progress: note } : task;
+          return { ...flagBlocked(task, note, "用户", Date.now()), progress: note };
         }),
       }));
     },

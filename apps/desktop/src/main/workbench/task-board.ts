@@ -33,6 +33,7 @@ export function toItem(task: LedgerTask): TaskBoardItem {
     ...(task.priority !== undefined ? { priority: task.priority } : {}),
     ...(task.from !== undefined ? { from: task.from } : {}),
     ...(task.pausedReason !== undefined ? { pausedReason: task.pausedReason } : {}),
+    ...(task.blocked !== undefined ? { blocked: task.blocked.reason } : {}),
     ...(task.allow !== undefined ? { allow: task.allow } : {}),
   };
 }

@@ -110,7 +110,7 @@ describe("开窗派活自动记账", () => {
 });
 
 describe("汇报自动记账", () => {
-  it("progress 刷执行情况，done 标待检查，blocked 标卡住，failed 标失败", async () => {
+  it("progress 刷执行情况，done 标待检查，blocked 挂卡住标记（状态不动），failed 标失败", async () => {
     const root = project();
     const reporter = { windowId: "w1", title: "执行甲", role: "worker" };
     const booking = (taskId: string, status: "progress" | "blocked" | "done" | "failed") =>
@@ -154,7 +154,12 @@ describe("汇报自动记账", () => {
       now: () => 2,
     });
     await booking(c, "blocked");
-    expect((await find(root, c)).status).toBe("blocked");
+    const stuck = await find(root, c);
+    expect(stuck.status).toBe("doing");
+    expect(stuck.blocked?.reason).toBe("汇报 blocked");
+    // 之后报进度：标记摘掉
+    await booking(c, "progress");
+    expect((await find(root, c)).blocked).toBeUndefined();
 
     const d = await seed(root, { id: "td" });
     await bookAssignment({

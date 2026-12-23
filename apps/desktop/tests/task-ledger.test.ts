@@ -11,10 +11,12 @@ import {
   isTaskOpen,
   type LedgerTask,
   maxTaskSeq,
+  normalizeLegacyBlocked,
   overlapScore,
   parseTaskId,
   rollupParentStatus,
   sameTaskId,
+  settleLedger,
   sortForManager,
 } from "../src/main/workbench/task-ledger";
 
@@ -127,13 +129,48 @@ describe("父任务由子任务汇总", () => {
     expect(rollupParentStatus([task({ status: "cancelled" })])).toBeUndefined();
   });
 
-  it("有失败 → failed，有卡住 → blocked", () => {
+  it("有失败 → failed；卡住是标记，不改大任务的状态（2026-12-24）", () => {
     expect(
       rollupParentStatus([task({ status: "done" }), task({ id: "x", status: "failed" })]),
     ).toBe("failed");
     expect(
-      rollupParentStatus([task({ status: "doing" }), task({ id: "x", status: "blocked" })]),
-    ).toBe("blocked");
+      rollupParentStatus([
+        task({ status: "doing" }),
+        task({ id: "x", status: "doing", blocked: { reason: "等资源", by: "甲", at: 1 } }),
+      ]),
+    ).toBe("doing");
+  });
+
+  it("子任务卡住：大任务挂「子任务 X 卡住」；都解开了摘掉（只摘平台挂的）", () => {
+    const parent = task({ id: "p", status: "doing" });
+    const kid = task({
+      id: "k",
+      parentId: "p",
+      status: "doing",
+      blocked: { reason: "缺图", by: "甲", at: 1 },
+    });
+    const flagged = settleLedger([parent, kid], 5).find((item) => item.id === "p");
+    expect(flagged?.blocked).toEqual({ reason: "子任务 k 卡住", by: "平台", at: 5 });
+    const { blocked: _b, ...unstuck } = kid;
+    const cleared = settleLedger([flagged as LedgerTask, unstuck as LedgerTask], 6).find(
+      (item) => item.id === "p",
+    );
+    expect(cleared?.blocked).toBeUndefined();
+  });
+
+  it("老账本的 blocked 状态读进来换成「卡住前的状态 + 标记」", () => {
+    const old = task({
+      status: "blocked",
+      progress: "等 Unity 锁",
+      events: [
+        { at: 1, by: "管理者", to: "todo", note: "建立" },
+        { at: 2, by: "甲", from: "rework", to: "blocked", note: "卡住了" },
+      ],
+    });
+    const normalized = normalizeLegacyBlocked(old);
+    expect(normalized.status).toBe("rework");
+    expect(normalized.blocked).toEqual({ reason: "等 Unity 锁", by: "甲", at: 2 });
+    expect(normalizeLegacyBlocked(task({ status: "blocked", events: [] })).status).toBe("doing");
   });
 
   it("全部 done → submitted，全部 todo → todo；有子任务在做才 doing，没人在做的是 todo（2026-12-23）", () => {

@@ -62,6 +62,7 @@ import type {
 } from "../../shared-ipc/contracts";
 import { type InvokeHandlers, publishEvent } from "../../shared-ipc/server";
 import { resolveGlobalRoot } from "../data-root";
+import { withLocalEmbedding } from "../local-embedding";
 import { createSafeStorageBackend, createSecretStore, resolveSecretsFile } from "../secrets";
 import { createKnowledgeAgent, type KnowledgeAgentApi } from "./agent";
 import { resolveKnowledgeEmbedder } from "./embedder";
@@ -156,7 +157,7 @@ export async function createKnowledgeLayer(
   }> {
     const spec = currentVectorSpec();
     return resolveKnowledgeEmbedder({
-      providers: await providers.listProviders(),
+      providers: withLocalEmbedding(await providers.listProviders()),
       revealSecret: (ref) => secrets.revealSecret(ref),
       ...(spec === undefined ? {} : { vectorSpec: spec }),
       desiredBackend,

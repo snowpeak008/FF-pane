@@ -44,8 +44,46 @@ export interface KnowledgeToolSettings {
   readonly serverName?: string;
 }
 
+/**
+ * 本机嵌入模型（docs/收尾五项计划.md §6）：FF-pane 在后台起一个只用 CPU 的 Ollama，
+ * 给记忆和知识库「按意思查」。由用户自己填、自己开，不自动去找。
+ */
+export interface LocalEmbeddingSettings {
+  readonly enabled: boolean;
+  /** ollama.exe（或 ollama）的完整路径。 */
+  readonly ollamaPath: string;
+  /** 模型目录（OLLAMA_MODELS）；不填用 Ollama 自己的缺省目录。 */
+  readonly modelsDir?: string;
+  /** 嵌入模型名，缺省 bge-m3。 */
+  readonly model: string;
+}
+
+export const DEFAULT_LOCAL_EMBEDDING_MODEL = "bge-m3";
+
+/** 洗一遍：路径、模型名去空白；不像样就返回 undefined（当作没配）。 */
+export function sanitizeLocalEmbeddingSettings(value: unknown): LocalEmbeddingSettings | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const ollamaPath = typeof record["ollamaPath"] === "string" ? record["ollamaPath"].trim() : "";
+  const modelsDir = typeof record["modelsDir"] === "string" ? record["modelsDir"].trim() : "";
+  const model =
+    typeof record["model"] === "string" && /^[\w.:/-]{1,80}$/.test(record["model"].trim())
+      ? record["model"].trim()
+      : DEFAULT_LOCAL_EMBEDDING_MODEL;
+  return {
+    enabled: record["enabled"] === true && ollamaPath !== "",
+    ollamaPath,
+    ...(modelsDir !== "" ? { modelsDir } : {}),
+    model,
+  };
+}
+
 /** 全局设置（config.json 的领域形态）。 */
 export interface GlobalConfig {
+  /** 本机嵌入模型；没配 = 只按关键词查。 */
+  readonly localEmbedding?: LocalEmbeddingSettings;
   /**
    * AI 输出语言。具体语言会在打开 Claude / Codex 窗口时写进该窗口的角色提示。
    * `follow` 或不识别的值不写。不改用户本机 CLI 的全局设置。

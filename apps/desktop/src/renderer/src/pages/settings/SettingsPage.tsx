@@ -17,6 +17,7 @@ import { ConfigToolSection } from "./ConfigToolSection";
 import { ConfigsSection } from "./configs/ConfigsSection";
 import { ExternalLinksSection } from "./ExternalLinksSection";
 import { LanguageSection } from "./LanguageSection";
+import { LocalEmbeddingSection } from "./LocalEmbeddingSection";
 import { ProvidersSection } from "./providers/ProvidersSection";
 import { RemoteSection } from "./RemoteSection";
 import { SkillsSection } from "./skills/SkillsSection";
@@ -33,7 +34,7 @@ const GROUP_SECTIONS: Record<SettingsGroup, readonly (() => ReactNode)[]> = {
     () => <ClaudeSandboxSection />,
     () => <WorkbenchRoleManualsSection />,
   ],
-  models: [() => <ProvidersSection />, () => <ConfigsSection />],
+  models: [() => <ProvidersSection />, () => <ConfigsSection />, () => <LocalEmbeddingSection />],
   skills: [() => <SkillsSection />],
   tools: [() => <ConfigToolSection />, () => <ExternalLinksSection />],
   remote: [() => <RemoteSection />],

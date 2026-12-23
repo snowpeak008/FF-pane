@@ -505,7 +505,7 @@
         "doing": "In development ({{count}})",
         "review": "To review ({{count}})",
         "todo": "To do ({{count}})",
-        "stuck": "Stuck ({{count}})",
+        "stuck": "Failed ({{count}})",
         "done": "Finished ({{count}})",
         "paused": "Paused ({{count}})"
       },
@@ -575,7 +575,8 @@
         },
         "verdictText": "{{result}}: {{reason}}",
         "from": "Derived from",
-        "pausedReason": "Pause reason"
+        "pausedReason": "Pause reason",
+        "blocked": "Blocked because"
       },
       "priority": {
         "all": "All priorities",
@@ -587,7 +588,8 @@
       "priorityFilter": "Filter by priority",
       "priorityFailed": "Priority not changed; the task may already be closed.",
       "fromTask": "From {{id}}",
-      "pausedBecause": "Paused: {{reason}}"
+      "pausedBecause": "Paused: {{reason}}",
+      "blockedFlag": "Blocked"
     },
     "drawer": {
       "noProject": "Choose a project before opening the workbench panel.",
@@ -1373,6 +1375,31 @@
         "claudeOnly": "Claude only: not mounted in Codex or Grok windows.",
         "codexOnly": "Codex only: not mounted in Claude or Grok windows.",
         "windowsHttps": "Its scripts reach https through curl or PowerShell, which fails in Codex windows."
+      }
+    },
+    "localEmbedding": {
+      "title": "Local embedding model (search memory and knowledge by meaning)",
+      "description": "Fill in your local Ollama and embedding model and turn it on. FF-pane runs a CPU-only Ollama in the background (no GPU, port 11435) so memory and knowledge are searched by meaning, not just keywords. It stops when FF-pane quits.",
+      "ollamaPath": "Ollama program",
+      "ollamaPathHint": "Full path to ollama.exe.",
+      "modelsDir": "Models folder",
+      "modelsDirHint": "Folder holding the models (with blobs and manifests). Leave empty for the Ollama default.",
+      "model": "Embedding model",
+      "modelHint": "Default bge-m3. It must already be downloaded into the models folder.",
+      "pick": "Browse",
+      "enable": "Turn on",
+      "restart": "Restart with these settings",
+      "disable": "Turn off",
+      "error": "Not saved",
+      "status": {
+        "unknown": "Status unavailable",
+        "off": "Off; searching by keywords only.",
+        "starting": "Starting…",
+        "running": "Running; memory and knowledge are searched by meaning.",
+        "noModel": "Ollama is running, but {{model}} is not in the models folder.",
+        "missing-program": "Program not found: {{detail}}",
+        "start-failed": "Could not start: {{detail}}",
+        "exited": "Ollama exited: {{detail}}"
       }
     }
   },

@@ -505,7 +505,7 @@
         "doing": "开发中（{{count}}）",
         "review": "待检查（{{count}}）",
         "todo": "待做（{{count}}）",
-        "stuck": "卡住（{{count}}）",
+        "stuck": "失败（{{count}}）",
         "done": "已完成（{{count}}）",
         "paused": "暂停（{{count}}）"
       },
@@ -575,7 +575,8 @@
         },
         "verdictText": "{{result}}：{{reason}}",
         "from": "从哪条来",
-        "pausedReason": "暂停原因"
+        "pausedReason": "暂停原因",
+        "blocked": "卡住原因"
       },
       "priority": {
         "all": "全部优先级",
@@ -587,7 +588,8 @@
       "priorityFilter": "按优先级筛",
       "priorityFailed": "优先级没改成，任务可能已经结束了。",
       "fromTask": "从 {{id}} 来",
-      "pausedBecause": "暂停：{{reason}}"
+      "pausedBecause": "暂停：{{reason}}",
+      "blockedFlag": "卡住"
     },
     "drawer": {
       "noProject": "先选一个项目，再打开工作台面板。",
@@ -1373,6 +1375,31 @@
         "claudeOnly": "只用于 Claude：Codex、Grok 窗口不挂。",
         "codexOnly": "只用于 Codex：Claude、Grok 窗口不挂。",
         "windowsHttps": "脚本用 curl 或 PowerShell 访问 https，Codex 窗口里会失败。"
+      }
+    },
+    "localEmbedding": {
+      "title": "本机嵌入模型（按意思查记忆和知识库）",
+      "description": "填好本机 Ollama 和嵌入模型、打开后，FF-pane 在后台起一个只用 CPU 的 Ollama（不占显卡，端口 11435），记忆和知识库就能按意思查，不再只认关键词。FF-pane 退出时一起关。",
+      "ollamaPath": "Ollama 程序",
+      "ollamaPathHint": "ollama.exe 的完整路径。",
+      "modelsDir": "模型目录",
+      "modelsDirHint": "放模型的目录（里面有 blobs、manifests）。不填用 Ollama 自己的缺省目录。",
+      "model": "嵌入模型",
+      "modelHint": "缺省 bge-m3。要先在这个模型目录里下好。",
+      "pick": "选择",
+      "enable": "打开",
+      "restart": "按现在的填写重新起",
+      "disable": "关掉",
+      "error": "没保存成",
+      "status": {
+        "unknown": "状态读不到",
+        "off": "没打开，现在只按关键词查。",
+        "starting": "正在起…",
+        "running": "运行中，记忆和知识库按意思查。",
+        "noModel": "Ollama 起来了，但模型目录里没有 {{model}}。",
+        "missing-program": "找不到这个程序：{{detail}}",
+        "start-failed": "起不来：{{detail}}",
+        "exited": "Ollama 退出了：{{detail}}"
       }
     }
   },

@@ -24,6 +24,7 @@ import {
   isWorkbenchPermissionLevel,
   mergeImageGenSettings,
   sanitizeImageGenSettings,
+  sanitizeLocalEmbeddingSettings,
   validateModelOverride,
 } from "@ff-pane/shared";
 import { readJson, writeJsonAtomic } from "../fs/index.js";
@@ -58,6 +59,13 @@ function normalizeConfig(config: GlobalConfig): GlobalConfig {
       ? config.defaultWorkbenchPermission
       : DEFAULT_WORKBENCH_WINDOW_PERMISSION,
   };
+  // 本机嵌入模型：洗一遍，不像样就去掉（当作没配）。
+  const localEmbedding = sanitizeLocalEmbeddingSettings(config.localEmbedding);
+  if (localEmbedding === undefined) {
+    delete (normalized as { localEmbedding?: unknown }).localEmbedding;
+  } else {
+    (normalized as { localEmbedding?: unknown }).localEmbedding = localEmbedding;
+  }
   // Cursor 默认模型会原样当 --model 参数传，不合规的（空白、控制字符、怪字符）直接丢掉。
   if (normalized.cursorDefaultModel !== undefined) {
     const checked =

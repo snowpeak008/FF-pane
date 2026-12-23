@@ -46,7 +46,7 @@ import {
   ENV_CONFIG_PROVIDERS,
 } from "../session/config-tool";
 import { resolveRuntimeConfigOverrides, resolveRuntimeEnv } from "../session/env";
-import type { PtyManager } from "../terminal/manager";
+import { INHERITED_SESSION_ENV, type PtyManager } from "../terminal/manager";
 import type { TerminalRecord } from "../terminal/types";
 import { AGY_COMMAND, agyProcessEnv, agyProxyEnv, resolveAgyTarget } from "./agy-cli";
 import {
@@ -1198,6 +1198,10 @@ ${manualMount.index}`;
       stringEnv[key] = value;
     }
   }
+  // 别的 Claude 会话的身份变量不传进窗口（docs/收尾五项计划.md §4）：值为 undefined 叠上去时删掉。
+  for (const name of INHERITED_SESSION_ENV) {
+    stringEnv[name] = undefined;
+  }
   if (runtime === "cursor") {
     stringEnv = { ...cursorProcessEnv(stringEnv), ...cursorProxyEnv(stringEnv) };
   }
@@ -1289,7 +1293,10 @@ ${manualMount.index}`;
       : {}),
     // Grok 没登录，没法真机核对回车时机，按 Codex 的间隔写回车，多等不到一秒没有坏处。
     // Cursor：真机打完字隔 0.6 秒回车能提交，同样按这个间隔。
-    ...(runtime === "grok" || runtime === "cursor" ? { submitDelayMs: CODEX_SUBMIT_DELAY_MS } : {}),
+    // 2026-12-24 起也看到字再回车（docs/收尾五项计划.md §5）；看不出屏幕时按 0.8 秒。
+    ...(runtime === "grok" || runtime === "cursor"
+      ? { submitDelayMs: CODEX_SUBMIT_DELAY_MS, echoBeforeEnter: true }
+      : {}),
     // 有 UserPromptSubmit hook 的窗口有可靠的「一轮开始」信号，提交与否只认它。
     ...((runtime === "claude-code" && nodePath !== undefined) ||
     (runtime === "grok" && grokHookPath !== undefined) ||

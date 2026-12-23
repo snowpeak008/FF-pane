@@ -75,6 +75,7 @@ import { type BrowserWindow, dialog, type OpenDialogOptions, shell } from "elect
 import type { InvokeHandlers } from "../shared-ipc/server";
 import { materializeProfileDraft, resetLegacyAgentConfigIfNeeded } from "./connection-mode";
 import { resolveGlobalRoot } from "./data-root";
+import { localEmbedding, withLocalEmbedding } from "./local-embedding";
 import { createMemoryIndexService, type MemoryIndexService } from "./memory-index";
 import { type ProjectSummarySources, summarizeProjects } from "./project-summary";
 import { resolveProbeOutlet } from "./provider-proxy";
@@ -132,6 +133,8 @@ type DataChannel =
   | "secrets:masked-tail"
   | "config:get"
   | "config:update"
+  | "local-embedding:status"
+  | "dialog:pick-file"
   | "workbench:get-layouts"
   | "workbench:save-layout"
   | "profiles:list"
@@ -267,7 +270,8 @@ export async function createDataHandlers(
 
   // 记忆语义检索（T8.7）：项目级索引连接惰性打开；嵌入配置与知识库共用同一 Provider 面。
   const memoryIndex = createMemoryIndexService({
-    listProviders: () => providers.listProviders(),
+    // 本机嵌入模型（docs/收尾五项计划.md §6）开着时排在最前面。
+    listProviders: async () => withLocalEmbedding(await providers.listProviders()),
     revealSecret: (ref) => secrets.revealSecret(ref),
     log: (message) => console.log(message),
   });
@@ -681,7 +685,30 @@ export async function createDataHandlers(
 
     "config:get": () => config.readConfig(),
 
-    "config:update": (request) => config.updateConfig(request),
+    "config:update": async (request) => {
+      const updated = await config.updateConfig(request);
+      // 本机嵌入模型改了就按新设置起、停（docs/收尾五项计划.md §6）。
+      if (Object.hasOwn(request, "localEmbedding")) {
+        await localEmbedding.apply(updated.localEmbedding);
+      }
+      return updated;
+    },
+
+    "local-embedding:status": () => localEmbedding.status(),
+
+    "dialog:pick-file": async () => {
+      const window = getWindow();
+      const options: OpenDialogOptions = { properties: ["openFile"] };
+      const result =
+        window !== null
+          ? await dialog.showOpenDialog(window, options)
+          : await dialog.showOpenDialog(options);
+      const [picked] = result.filePaths;
+      if (result.canceled || picked === undefined) {
+        return { cancelled: true } as const;
+      }
+      return { cancelled: false, path: picked } as const;
+    },
 
     "workbench:get-layouts": async () => {
       const all = await workbenchLayouts.readAll();

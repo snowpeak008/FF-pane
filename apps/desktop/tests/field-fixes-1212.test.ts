@@ -11,7 +11,7 @@ import {
   sandboxOutsideCommandsNote,
 } from "@ff-pane/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { baseEnvForCreate } from "../src/main/terminal/manager";
+import { baseEnvForCreate, INHERITED_SESSION_ENV } from "../src/main/terminal/manager";
 import { formatResetsIn } from "../src/main/workbench/api-error-tracker";
 import { writeBriefFile } from "../src/main/workbench/brief-files";
 import { createIdleDeliverQueue, RELAUNCH_HANDOVER_MS } from "../src/main/workbench/idle-deliver";
@@ -336,5 +336,36 @@ describe("第 8 条：负责窗口关了的任务能改派", () => {
     const task = (await readOpenLedger(root)).tasks.find((item) => item.id === taskId);
     expect(task?.status).toBe("todo");
     expect(task?.events.at(-1)?.note).toContain("退回待做");
+  });
+});
+
+describe("窗口不继承别的 Claude 会话的身份变量（docs/收尾五项计划.md §4）", () => {
+  it("CLAUDECODE、会话编号、消息通道这些去掉；用户自己设的 CLAUDE_CODE_* 配置照传", () => {
+    const keep = process.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"];
+    const saved = Object.fromEntries(
+      INHERITED_SESSION_ENV.map((name) => [name, process.env[name]]),
+    );
+    try {
+      process.env["CLAUDECODE"] = "1";
+      process.env["CLAUDE_CODE_SESSION_ID"] = "parent-session";
+      process.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = "32000";
+      const env = baseEnvForCreate({ direct: { file: "x" } } as never);
+      expect(env["CLAUDECODE"]).toBeUndefined();
+      expect(env["CLAUDE_CODE_SESSION_ID"]).toBeUndefined();
+      expect(env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"]).toBe("32000");
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) {
+          delete process.env[name];
+        } else {
+          process.env[name] = value;
+        }
+      }
+      if (keep === undefined) {
+        delete process.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"];
+      } else {
+        process.env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = keep;
+      }
+    }
   });
 });

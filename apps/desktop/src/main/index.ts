@@ -39,6 +39,7 @@ import { LINKS_PLUGIN_DEF } from "./external-links/links-plugin";
 import { LINKS_ENDPOINT_FILE_NAME } from "./external-links/links-protocol";
 import { createGeminiAccountHandlers } from "./gemini-account";
 import { createKnowledgeLayer, type KnowledgeAgentApi } from "./knowledge";
+import { localEmbedding } from "./local-embedding";
 import type { MemoryIndexService } from "./memory-index";
 import { createRemoteHandlers, startRemoteService } from "./remote/remote-main";
 import type { RemoteService } from "./remote/remote-service";
@@ -482,6 +483,12 @@ async function bootstrap(): Promise<void> {
   // 终端层（T10.1 / T10.2）：内嵌 PTY 管理；失败只让工作台不可用。
   try {
     const configStore = createConfigStore(resolveGlobalLayout(resolveGlobalRoot()).configFile);
+    // 本机嵌入模型（docs/收尾五项计划.md §6）：开着就在后台起；退出时关。
+    void configStore
+      .readConfig()
+      .then((loaded) => localEmbedding.apply(loaded.localEmbedding))
+      .catch(() => undefined);
+    app.once("will-quit", () => localEmbedding.dispose());
     terminalLayer = createTerminalLayer(() => mainWindow, {
       getMaxWorkbenchWindows: async () => (await configStore.readConfig()).maxWorkbenchWindows,
       onTerminalExit: (metadata, terminalId, exit) => {

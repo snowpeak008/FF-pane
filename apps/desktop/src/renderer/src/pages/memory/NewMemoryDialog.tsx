@@ -1,4 +1,4 @@
-import { draftMemoryWhen, type MemoryCategory } from "@ff-pane/shared";
+import { draftMemoryWhen, type MemoryCategory, type MemoryEntry } from "@ff-pane/shared";
 import { type ReactElement, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/ui/Button";
@@ -21,7 +21,8 @@ export interface NewMemoryDialogProps {
   readonly projectRoot: string;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly onSaved: () => void;
+  /** 保存成功，带上新建的那条。 */
+  readonly onSaved: (entry: MemoryEntry) => void;
 }
 
 /**
@@ -87,7 +88,7 @@ export function NewMemoryDialog({
       setError(settled.error.message);
       return;
     }
-    onSaved();
+    onSaved(settled.data);
     onOpenChange(false);
   };
 

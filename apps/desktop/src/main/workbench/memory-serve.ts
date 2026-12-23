@@ -337,6 +337,28 @@ export function renderMemoryCatalog(
   ].join("\n");
 }
 
+/**
+ * 用户在记忆页新建后，交给管理者核对时机的那句话（docs/收尾五项计划.md §8）。
+ * 记忆页的时机是按关键词拟的初稿；管理者按来历核对，不对用 ffpane_memory_propose 提。
+ */
+export function memoryTimingReviewText(entry: MemoryEntry): string {
+  const when = entry.when;
+  const parts = [
+    when?.types !== undefined && when.types.length > 0
+      ? `适用 ${when.types.join("/")} 类任务`
+      : "不限任务类型",
+    when?.moments !== undefined && when.moments.length > 0
+      ? `${when.moments.map(momentLabel).join("、")}时递出去`
+      : "不主动递出去",
+    ...(entry.level === "must" ? ["验收时必查"] : []),
+  ];
+  return [
+    `我在记忆页新建了一条记忆：${entry.id}「${entry.title}」。`,
+    `平台按关键词拟的时机：${parts.join("，")}。`,
+    "按这条经验的来历核对一下：哪类活会用到、什么时候该递给谁、要不要验收时必查。不对就用 ffpane_memory_propose 只提这一条（写一句理由），我在记忆页确认；对就不用回。",
+  ].join("\n");
+}
+
 // ---------- 读写 ----------
 
 export function memoryUsageFile(projectRoot: string): string {

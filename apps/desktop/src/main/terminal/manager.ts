@@ -583,8 +583,32 @@ function toRecord(session: Session): TerminalRecord {
 export const TERMINAL_TERM = "xterm-256color";
 
 /** shell PTY 不继承控制通道变量，避免普通终端冒充窗口。CLI 直启走 overlay，不受影响。 */
+/**
+ * 别的 Claude Code 会话的身份变量（docs/收尾五项计划.md §4）。FF-pane 自己是从一个 Claude 会话里拉起来时
+ * （开发模式、AI 帮忙跑冒烟），这些会原样传进窗口里的 Claude，它就把自己当成那个会话的子会话。
+ * 只去身份类的；用户自己设的 CLAUDE_CODE_* 配置项（模型、代理、上限……）照旧传。
+ */
+export const INHERITED_SESSION_ENV = [
+  "CLAUDECODE",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_HOST_SHORT_TEMP_DIRS",
+  "CLAUDE_JOB_DIR",
+  "CLAUDE_PID",
+  "CLAUDE_EFFORT",
+] as const;
+
 export function baseEnvForCreate(options: CreateTerminalOptions): NodeJS.ProcessEnv {
   const base: NodeJS.ProcessEnv = { ...process.env };
+  for (const name of INHERITED_SESSION_ENV) {
+    delete base[name];
+  }
   const shell =
     options.direct === undefined &&
     (options.executable === undefined || options.executable.trim() === "");

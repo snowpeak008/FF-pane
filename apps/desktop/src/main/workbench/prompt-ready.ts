@@ -259,6 +259,30 @@ export function inputShowsAll(
   );
 }
 
+/** 不认输入框时看屏幕最下面这么多行。 */
+const BOTTOM_LINES_FOR_ECHO = 15;
+
+/**
+ * 输入框样子没核对过的 CLI（Grok、Cursor）：不认输入框，只看屏幕最下面 BOTTOM_LINES_FOR_ECHO 行里
+ * 有没有这段字的结尾（docs/收尾五项计划.md §5）。屏幕是空的返回 undefined。
+ */
+export function screenShowsTail(text: string, wanted: string): boolean | undefined {
+  const lines = text
+    .split("\n")
+    .map((line) => line.replace(/\s+$/, ""))
+    .filter((line) => line !== "");
+  if (lines.length === 0) {
+    return undefined;
+  }
+  const bottom = lines
+    .slice(Math.max(0, lines.length - BOTTOM_LINES_FOR_ECHO))
+    .join("")
+    .replace(/\s+/g, "");
+  const compact = wanted.replace(/\s+/g, "");
+  const tail = compact.slice(Math.max(0, compact.length - 12));
+  return tail !== "" && bottom.includes(tail);
+}
+
 /**
  * 输入框里有没有用户打的字（T11.0：有字就不投递）。看不到输入框返回 undefined。
  * screen 要用 renderTerminalText 的 solidOnly 渲染：提示文字是暗色、光标格是反色，已换成空格，

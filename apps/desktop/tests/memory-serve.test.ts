@@ -17,6 +17,7 @@ import {
   MEMORY_SERVE_MAX_ITEMS,
   MEMORY_STALE_DAYS,
   memoryMatches,
+  memoryTimingReviewText,
   memoryUsageHints,
   mustChecksFor,
   PLAYBOOK_INLINE_MAX_BYTES,
@@ -406,5 +407,22 @@ describe("做法固定下来（2026-12-24）", () => {
     expect(
       widenWhenFor(entry({ when: { types: ["ART"], moments: ["assign"] } }), "ART"),
     ).toBeUndefined();
+  });
+});
+
+describe("新建记忆交管理者核对（docs/收尾五项计划.md §8）", () => {
+  it("消息里有编号、标题、拟的时机，和怎么提议", () => {
+    const text = memoryTimingReviewText(
+      entry({
+        id: "mem-new" as MemoryEntryId,
+        title: "测帧口径",
+        when: { types: ["PERF"], moments: ["assign", "verdict"] },
+        level: "must",
+      }),
+    );
+    expect(text).toContain("mem-new「测帧口径」");
+    expect(text).toContain("适用 PERF 类任务，派活、验收时递出去，验收时必查");
+    expect(text).toContain("ffpane_memory_propose");
+    expect(memoryTimingReviewText(entry({}))).toContain("不限任务类型，不主动递出去");
   });
 });

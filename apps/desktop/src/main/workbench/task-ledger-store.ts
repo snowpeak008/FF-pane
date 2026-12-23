@@ -21,6 +21,7 @@ import {
   isTaskStatus,
   type LedgerTask,
   maxTaskSeq,
+  normalizeLegacyBlocked,
   parseTaskId,
   priorityOf,
   settleLedger,
@@ -108,7 +109,9 @@ function parseActiveLedgerFile(
       return undefined;
     }
     const counters = parseCounters((parsed as { counters?: unknown })["counters"]);
-    return { tasks: list as LedgerTask[], ...(counters !== undefined ? { counters } : {}) };
+    // 老账本的 blocked 状态换成「原状态 + 卡住标记」（docs/收尾五项计划.md §7）。
+    const tasks = (list as LedgerTask[]).map(normalizeLegacyBlocked);
+    return { tasks, ...(counters !== undefined ? { counters } : {}) };
   } catch {
     return undefined;
   }

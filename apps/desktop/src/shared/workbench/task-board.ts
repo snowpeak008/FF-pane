@@ -59,6 +59,8 @@ export interface TaskBoardItem {
   readonly from?: string;
   /** 暂停的原因。 */
   readonly pausedReason?: string;
+  /** 卡住标记的原因（卡住是标记，状态不动，docs/收尾五项计划.md §7）。 */
+  readonly blocked?: string;
   /** 管理者在这个任务里允许的做法、文件类型、下载（§9.3）。 */
   readonly allow?: {
     readonly recipes?: readonly string[];
@@ -150,7 +152,9 @@ export function taskGroupOf(status: TaskBoardStatus): TaskBoardGroupKey {
       return "todo";
     case "paused":
       return "paused";
+    // 老账本才有 blocked 状态，读进来已经换成标记；万一碰上按开发中放。
     case "blocked":
+      return "doing";
     case "failed":
       return "stuck";
     case "done":

@@ -1919,6 +1919,17 @@ export interface MemoryProposalView {
   readonly at: number;
 }
 
+/** 本机嵌入模型的状态：没开 / 正在起 / 运行中（模型在不在）/ 起不来。 */
+export type LocalEmbeddingStatus =
+  | { readonly state: "off" }
+  | { readonly state: "starting" }
+  | { readonly state: "running"; readonly modelReady: boolean; readonly models: readonly string[] }
+  | {
+      readonly state: "error";
+      readonly reason: "missing-program" | "start-failed" | "exited";
+      readonly detail?: string;
+    };
+
 /** memory:create 请求（做法固定下来，2026-12-24）：用户在记忆页新建，直接生效。 */
 export interface CreateMemoryRequest extends ProjectScopedRequest {
   readonly category: Exclude<MemoryCategory, "state">;
@@ -2418,6 +2429,10 @@ export interface IpcInvokeContracts {
   "diagnostics:check-pty": { request: undefined; response: PtyCheckReport };
   /** 打开系统目录选择器，返回选定目录的绝对路径（取消经判别字段区分，不走错误）。 */
   "dialog:pick-directory": { request: undefined; response: PickDirectoryResult };
+  /** 选一个文件（本机嵌入模型选 ollama 程序用）。 */
+  "dialog:pick-file": { request: undefined; response: PickDirectoryResult };
+  /** 本机嵌入模型的状态（docs/收尾五项计划.md §6）。 */
+  "local-embedding:status": { request: undefined; response: LocalEmbeddingStatus };
   /** 创建内嵌终端（T10.1）；shell 白名单 pwsh/powershell/cmd，cwd 必须是已存在目录。 */
   "terminal:create": { request: CreateTerminalRequest; response: TerminalInfo };
   "terminal:write": { request: TerminalWriteRequest; response: { readonly ok: true } };
@@ -2564,6 +2579,14 @@ export interface IpcInvokeContracts {
   "workbench:get-task-detail": {
     request: { readonly projectId: ProjectId; readonly taskId: string };
     response: { readonly detail: TaskBoardDetail | null };
+  };
+  /**
+   * 用户在记忆页新建了一条（docs/收尾五项计划.md §8）：交给这个项目的现任管理者按来历核对时机。
+   * 没有管理者 notified 为 false。
+   */
+  "workbench:memory-created": {
+    request: { readonly projectId: ProjectId; readonly entryId: string };
+    response: { readonly notified: boolean };
   };
   /**
    * 用户在任务清单里改优先级（2026-12-23）。记进时间线，记作「用户」。找不到或已结束的任务 ok 为 false。
@@ -3263,6 +3286,8 @@ export const INVOKE_CHANNELS = [
   "diagnostics:check-sqlite",
   "diagnostics:check-pty",
   "dialog:pick-directory",
+  "dialog:pick-file",
+  "local-embedding:status",
   "projects:set-sandbox-network-domains",
   "projects:set-sandbox-outside-commands",
   "projects:set-skills",
@@ -3310,6 +3335,7 @@ export const INVOKE_CHANNELS = [
   "workbench:get-task-board",
   "workbench:get-task-detail",
   "workbench:set-task-priority",
+  "workbench:memory-created",
   "workbench:canvas-edit",
   "workbench:save-canvas-marked",
   "workbench:remove-canvas-image",

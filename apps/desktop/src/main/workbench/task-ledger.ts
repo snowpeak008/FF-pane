@@ -90,6 +90,67 @@ export interface TaskEvent {
   readonly note: string;
 }
 
+/** 卡住标记：原因、谁标的、什么时候。 */
+export interface TaskBlock {
+  readonly reason: string;
+  readonly by: string;
+  readonly at: number;
+}
+
+/** 挂卡住标记，时间线记一笔，状态不动。 */
+export function flagBlocked(task: LedgerTask, reason: string, by: string, now: number): LedgerTask {
+  const clean =
+    reason
+      .replace(/[\r\n\t]+/g, " ")
+      .trim()
+      .slice(0, 300) || "没写原因";
+  return {
+    ...task,
+    blocked: { reason: clean, by, at: now },
+    updatedAt: now,
+    events: [...task.events, { at: now, by, to: task.status, note: `卡住：${clean}` }],
+  };
+}
+
+/** 摘卡住标记。没有标记原样返回；note 给了就记一笔。 */
+export function clearBlocked(task: LedgerTask, by: string, now: number, note?: string): LedgerTask {
+  if (task.blocked === undefined) {
+    return task;
+  }
+  const { blocked: _blocked, ...rest } = task;
+  return note === undefined
+    ? rest
+    : {
+        ...rest,
+        updatedAt: now,
+        events: [...task.events, { at: now, by, to: task.status, note }],
+      };
+}
+
+/**
+ * 老账本里状态是 blocked 的：换成「卡住前的状态 + 卡住标记」（2026-12-24 以前卡住是一个状态）。
+ * 卡住前的状态取时间线里最后一次进入 blocked 的 from；没有就当开发中。
+ */
+export function normalizeLegacyBlocked(task: LedgerTask): LedgerTask {
+  if (task.status !== "blocked") {
+    return task;
+  }
+  const entered = [...task.events].reverse().find((event) => event.to === "blocked");
+  const before = entered?.from;
+  const status: TaskStatus =
+    before !== undefined && before !== "blocked" && isTaskOpen(before) ? before : "doing";
+  const reason = task.progress ?? entered?.note ?? "卡住";
+  return {
+    ...task,
+    status,
+    blocked: task.blocked ?? {
+      reason,
+      by: entered?.by ?? "平台",
+      at: entered?.at ?? task.updatedAt,
+    },
+  };
+}
+
 export interface TaskVerdict {
   /** pass 通过；rework 返工；waived 免检（必须写理由）。 */
   readonly result: "pass" | "rework" | "waived";
@@ -127,6 +188,11 @@ export interface LedgerTask {
   readonly from?: string;
   /** 暂停的原因（paused 时必填：等拍板、先放一放、排到后一批……）。 */
   readonly pausedReason?: string;
+  /**
+   * 卡住标记（docs/收尾五项计划.md §7，行业做法：卡住的活留在原状态，挂醒目的标记，不单独成一列）。
+   * 执行报 blocked 时挂上；报 progress、done，或管理者重新派时摘掉。大任务的由平台按子任务汇总（by 为「平台」）。
+   */
+  readonly blocked?: TaskBlock;
   /** 外链任务（assignee.role 为 link）被领走后的租期；过期没回报就收回待领取。 */
   readonly lease?: TaskLease;
   /** 外链最近一次按固定格式的回报（不可信输入，只供检查和判定参考）。 */
@@ -179,12 +245,13 @@ export function isLinkAssignee(task: LedgerTask, linkId?: string): boolean {
 }
 
 const TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
-  todo: ["doing", "blocked", "paused", "cancelled"],
+  todo: ["doing", "paused", "cancelled"],
   paused: ["todo", "doing", "cancelled"],
-  doing: ["submitted", "blocked", "failed", "todo", "paused", "cancelled"],
+  doing: ["submitted", "failed", "todo", "paused", "cancelled"],
   submitted: ["done", "rework", "incomplete", "cancelled"],
-  rework: ["doing", "blocked", "paused", "cancelled"],
+  rework: ["doing", "paused", "cancelled"],
   incomplete: ["submitted", "rework", "doing", "cancelled"],
+  // 老账本才有：读进来时就换成「原状态 + 卡住标记」，不会再走到这里。
   blocked: ["doing", "todo", "failed", "paused", "cancelled"],
   failed: ["todo", "doing", "cancelled"],
   done: [],
@@ -325,6 +392,7 @@ export function sortForManager(tasks: readonly LedgerTask[]): LedgerTask[] {
     (a, b) =>
       Number(a.status === "paused") - Number(b.status === "paused") ||
       PRIORITY_RANK[priorityOf(a)] - PRIORITY_RANK[priorityOf(b)] ||
+      Number(b.blocked !== undefined) - Number(a.blocked !== undefined) ||
       MANAGER_RANK[a.status] - MANAGER_RANK[b.status] ||
       a.updatedAt - b.updatedAt,
   );
@@ -334,7 +402,7 @@ export function sortForManager(tasks: readonly LedgerTask[]): LedgerTask[] {
 const ACTIVE_WORK: readonly TaskStatus[] = ["doing", "submitted", "rework", "incomplete"];
 
 /**
- * 大任务的状态由子任务汇总（取消的不算）：有失败 → failed，有卡住 → blocked，
+ * 大任务的状态由子任务汇总（取消的不算）：有失败 → failed（卡住是标记，不改状态，见 settleLedger），
  * 全部 done → submitted（交给管理者判定），有子任务在做（开发中、待检查、返工、未完成）→ doing，
  * 剩下的是待做、暂停和完成：还有待做的 → todo，只剩暂停的 → paused。没有子任务返回 undefined。
  * 2026-12-23 修：以前只要不是全待做、全完成就算 doing，没人在做也显示进行中（FEAT-47 现场）。
@@ -346,9 +414,6 @@ export function rollupParentStatus(children: readonly LedgerTask[]): TaskStatus 
   }
   if (live.some((child) => child.status === "failed")) {
     return "failed";
-  }
-  if (live.some((child) => child.status === "blocked")) {
-    return "blocked";
   }
   if (live.every((child) => child.status === "done")) {
     return "submitted";
@@ -386,12 +451,37 @@ export function settleLedger(tasks: readonly LedgerTask[], now: number): LedgerT
       const kids = tasks.filter((item) => item.parentId === task.id);
       next = kids.length > 0 ? rollupParentStatus(kids) : undefined;
     }
-    if (next === undefined || next === task.status) {
-      return task;
+    const flagged = rollupBlockedFlag(task, tasks, now);
+    if (next === undefined || next === flagged.status) {
+      return flagged;
     }
-    const event: TaskEvent = { at: now, by: "平台", from: task.status, to: next, note };
-    return { ...task, status: next, updatedAt: now, events: [...task.events, event] };
+    const event: TaskEvent = { at: now, by: "平台", from: flagged.status, to: next, note };
+    return { ...flagged, status: next, updatedAt: now, events: [...flagged.events, event] };
   });
+}
+
+/** 大任务的卡住标记由子任务汇总：有子任务卡住就挂「子任务 X 卡住」，都解开了就摘掉（只摘平台挂的）。 */
+function rollupBlockedFlag(
+  task: LedgerTask,
+  tasks: readonly LedgerTask[],
+  now: number,
+): LedgerTask {
+  const kids = tasks.filter((item) => item.parentId === task.id && isTaskOpen(item.status));
+  if (kids.length === 0) {
+    return task;
+  }
+  const stuck = kids.filter((kid) => kid.blocked !== undefined);
+  if (stuck.length === 0) {
+    return task.blocked?.by === "平台" ? clearBlocked(task, "平台", now) : task;
+  }
+  const reason = `子任务 ${stuck.map((kid) => kid.id).join("、")} 卡住`;
+  if (task.blocked?.reason === reason) {
+    return task;
+  }
+  if (task.blocked !== undefined && task.blocked.by !== "平台") {
+    return task;
+  }
+  return { ...task, blocked: { reason, by: "平台", at: now } };
 }
 
 /** 这条任务还没结束的子任务和衍生任务（只看传进来的这批，一般是 active 账本）。 */

@@ -209,6 +209,15 @@ function TaskBoard({ projectId }: { readonly projectId: ProjectId }): ReactEleme
           >
             <span className="break-words text-[13px] leading-snug text-fg">
               {depth === 1 ? <span className="text-fg-muted">↳ </span> : null}
+              {item.blocked !== undefined ? (
+                <span
+                  className="mr-1 rounded-sm border border-danger-border bg-danger-surface px-1 text-[11px] text-danger-text"
+                  title={item.blocked}
+                  data-testid="task-blocked"
+                >
+                  {t("workbench.taskBoard.blockedFlag")}
+                </span>
+              ) : null}
               {item.title}
             </span>
             {depth === 0 && item.parentId !== undefined ? (
@@ -585,6 +594,7 @@ function TaskDetailPane({
               </div>
               {field(t("workbench.taskBoard.detail.from"), detail.from)}
               {field(t("workbench.taskBoard.detail.pausedReason"), detail.pausedReason)}
+              {field(t("workbench.taskBoard.detail.blocked"), detail.blocked)}
               {field(
                 t("workbench.taskBoard.column.assignee"),
                 detail.assignee ?? t("workbench.taskBoard.unassigned"),

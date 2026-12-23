@@ -16,6 +16,7 @@ import {
   inputStillHolds,
   readPromptScreen,
   sameModelName,
+  screenShowsTail,
 } from "../src/main/workbench/prompt-ready";
 
 const RULE = "─".repeat(120);
@@ -182,6 +183,24 @@ describe("读屏幕：是不是停在空闲的输入提示符上", () => {
       .replace(/› .*\n {2}箱查看新消息。END/, "› [Pasted Content 1203 chars]")
       .replace("›  ", "› ");
     expect(inputShowsAll(pasted, "codex", text)).toBe(true);
+  });
+
+  it("Grok、Cursor：不认输入框，只看屏幕最下面几行有没有这段字的结尾", () => {
+    const text = "这是一段比较长的中文提醒，请调用收件箱查看新消息，编号T1结束";
+    const lines = Array.from({ length: 30 }, (_, index) => `上面的输出 ${index}`);
+    const shown = [
+      ...lines,
+      "> 这是一段比较长的中文提醒，请调用收件箱查看",
+      "  新消息，编号T1结束",
+      "  ctrl+c 退出",
+    ].join("\n");
+    expect(screenShowsTail(shown, text)).toBe(true);
+    const half = [...lines, "> 这是一段比较长的中文提醒，请调"].join("\n");
+    expect(screenShowsTail(half, text)).toBe(false);
+    // 太靠上的旧内容不算
+    const old = ["编号T1结束", ...lines].join("\n");
+    expect(screenShowsTail(old, text)).toBe(false);
+    expect(screenShowsTail("", text)).toBeUndefined();
   });
 
   it("看输入框里是不是还留着没提交的文字", () => {
