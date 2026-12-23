@@ -1491,6 +1491,16 @@
       "playbook": "做法全文（可选）",
       "playbookHint": "一整套步骤写在这里。到了时机，全文会一起递给干活的窗口。最多 32KB。",
       "saved": "已保存，直接生效。"
+    },
+    "proposals": {
+      "title": "待确认的时机修改 {{count}} 条",
+      "acceptAll": "全部采用",
+      "accept": "用这个",
+      "reject": "不用",
+      "now": "现在",
+      "proposed": "提议",
+      "reason": "{{by}}：{{reason}}",
+      "failed": "没处理成"
     }
   },
   "shortcut": {

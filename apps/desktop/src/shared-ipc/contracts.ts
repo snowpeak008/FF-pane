@@ -1909,6 +1909,16 @@ export interface MemoryUsageInfo {
   }[];
 }
 
+/** 管理者给已有记忆提议的时机（docs/补挂衍生任务与提议记忆时机计划.md）。entry 是现在的样子。 */
+export interface MemoryProposalView {
+  readonly entry: MemoryEntry;
+  readonly when?: MemoryWhen;
+  readonly level?: MemoryLevel;
+  readonly reason?: string;
+  readonly by: string;
+  readonly at: number;
+}
+
 /** memory:create 请求（做法固定下来，2026-12-24）：用户在记忆页新建，直接生效。 */
 export interface CreateMemoryRequest extends ProjectScopedRequest {
   readonly category: Exclude<MemoryCategory, "state">;
@@ -3086,6 +3096,19 @@ export interface IpcInvokeContracts {
   "memory:search": { request: MemorySearchRequest; response: MemorySearchResponse };
   /** 做法固定下来：用户在记忆页新建一条，直接生效（可挂做法文档）。 */
   "memory:create": { request: CreateMemoryRequest; response: MemoryEntry };
+  /** 管理者提议的时机修改（只列记忆还在的）。 */
+  "memory:proposals": {
+    request: ProjectScopedRequest;
+    response: readonly MemoryProposalView[];
+  };
+  /** 采用或不用提议。entryIds 不给 = 全部。返回处理了几条。 */
+  "memory:resolve-proposal": {
+    request: ProjectScopedRequest & {
+      readonly entryIds?: readonly string[];
+      readonly accept: boolean;
+    };
+    response: { readonly resolved: number };
+  };
   /** 读一份做法文档的全文（记忆页展开看）。读不到 text 为 null。 */
   "memory:playbook": {
     request: ProjectScopedRequest & { readonly path: string };
@@ -3419,6 +3442,8 @@ export const INVOKE_CHANNELS = [
   "memory:usage",
   "memory:create",
   "memory:playbook",
+  "memory:proposals",
+  "memory:resolve-proposal",
   "habits:list",
   "habits:create",
   "habits:update",

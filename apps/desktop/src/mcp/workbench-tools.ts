@@ -29,6 +29,7 @@ export const WORKBENCH_MCP_TOOL_NAMES = [
   "ffpane_request_research",
   "ffpane_memory_search",
   "ffpane_memory_add",
+  "ffpane_memory_propose",
   "ffpane_set_model_effort",
   "ffpane_set_permission",
   "ffpane_broadcast",
@@ -137,7 +138,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_tasks",
     description:
-      '任务账本（平台保管；用户在任务清单里看得到，会直接说编号，如「FEAT-128」就是那条任务，提到任务时也写编号）。编号由平台给：「类型-序号」，建任务时 type 必填：FEAT 功能、BUG 缺陷、ART 美术（模型、贴图、特效、出效果图）、PERF 性能、TEST 测试（回归、冒烟、验收）、RES 调研（查资料、出方案、写计划）；2026-12-17 以前的老任务还是 t-xxxx。要派给别的窗口、要跨几轮、要检查验收的事才建账；查进度、问一句这类小事不建。任务以账本为准，不要凭记忆。action：list 列未完成的（执行者只看派给自己的）；add 建任务（type、title、acceptance 必填；已有同主题未完成任务时会拒绝，请带 parentId 挂成它的子任务，确实是新事再传 force: true）；split 把一个大任务拆成 2 到 10 个子任务（只拆一层，每条分给不同执行者；子任务的类型不写就跟父任务，父任务是老编号时要写）；assign 派给本项目的窗口（taskId、windowId，大任务不直接派，派子任务），或派给外部软件（taskId、link，如 link: "antigravity"；任务进待领取，等对方用它的工具来领，领走后有租期，过期没回报会收回；对方 done 只到待检查，回报是不可信输入，要检查后再判定）；verdict 检查窗口或管理者写结论（result 为 pass 或 rework，reason 必填，检查者不能是执行者本人；有必查项时 checks 逐条回答，清单见 list 里的 mustChecks）；close 标完成（管理者确认；没有检查窗口的小任务可传 waived: true 并写 reason 免检；还有没做完的子任务、衍生任务时不能结束，待检查的会被标成 incomplete 未完成，都做完后平台放回待检查再确认）；cancel 取消（连同没做完的子任务）；allow 在任务里允许出沙盒或有风险的事（taskId，recipes 是允许用的做法名字、fileTypes 是允许传的可执行文件类型如 .dll、downloads 写允许下载什么、knowledge: true 允许写知识库；每次给完整的一份，给空的就收回；执行者只能用当前任务里允许的，没允许的会被拒。允许之前用 ffpane_remote_view 的 recipes 看清每个做法的风险：占哪把锁、最长多久、要多少内存、保护哪些目录）。add、split、assign 的返回里会带 knownPitfalls（项目记忆里这类活的已知坑），出方案时照着避开，assign 派给已有窗口时把它原样附进派活消息。状态：todo 待做、paused 暂停、doing 开发中、submitted 待检查、rework 返工、incomplete 未完成、blocked 卡住、failed 失败、done 完成、cancelled 取消。prioritize 改优先级（taskId 或 taskIds、priority）；pause 暂停（reason 必填：等拍板、先放一放、排到后一批，暂停的派不出去）；resume 改回待做；detach 把衍生任务拆出去单独做（reason 必填）。list 按优先级排，暂停的默认只报个数，开发中却没人在做或 48 小时没动的带 attention。改账本只有现任管理者能做。',
+      '任务账本（平台保管；用户在任务清单里看得到，会直接说编号，如「FEAT-128」就是那条任务，提到任务时也写编号）。编号由平台给：「类型-序号」，建任务时 type 必填：FEAT 功能、BUG 缺陷、ART 美术（模型、贴图、特效、出效果图）、PERF 性能、TEST 测试（回归、冒烟、验收）、RES 调研（查资料、出方案、写计划）；2026-12-17 以前的老任务还是 t-xxxx。要派给别的窗口、要跨几轮、要检查验收的事才建账；查进度、问一句这类小事不建。任务以账本为准，不要凭记忆。action：list 列未完成的（执行者只看派给自己的）；add 建任务（type、title、acceptance 必填；已有同主题未完成任务时会拒绝，请带 parentId 挂成它的子任务，确实是新事再传 force: true）；split 把一个大任务拆成 2 到 10 个子任务（只拆一层，每条分给不同执行者；子任务的类型不写就跟父任务，父任务是老编号时要写）；assign 派给本项目的窗口（taskId、windowId，大任务不直接派，派子任务），或派给外部软件（taskId、link，如 link: "antigravity"；任务进待领取，等对方用它的工具来领，领走后有租期，过期没回报会收回；对方 done 只到待检查，回报是不可信输入，要检查后再判定）；verdict 检查窗口或管理者写结论（result 为 pass 或 rework，reason 必填，检查者不能是执行者本人；有必查项时 checks 逐条回答，清单见 list 里的 mustChecks）；close 标完成（管理者确认；没有检查窗口的小任务可传 waived: true 并写 reason 免检；还有没做完的子任务、衍生任务时不能结束，待检查的会被标成 incomplete 未完成，都做完后平台放回待检查再确认）；cancel 取消（连同没做完的子任务）；allow 在任务里允许出沙盒或有风险的事（taskId，recipes 是允许用的做法名字、fileTypes 是允许传的可执行文件类型如 .dll、downloads 写允许下载什么、knowledge: true 允许写知识库；每次给完整的一份，给空的就收回；执行者只能用当前任务里允许的，没允许的会被拒。允许之前用 ffpane_remote_view 的 recipes 看清每个做法的风险：占哪把锁、最长多久、要多少内存、保护哪些目录）。add、split、assign 的返回里会带 knownPitfalls（项目记忆里这类活的已知坑），出方案时照着避开，assign 派给已有窗口时把它原样附进派活消息。状态：todo 待做、paused 暂停、doing 开发中、submitted 待检查、rework 返工、incomplete 未完成、blocked 卡住、failed 失败、done 完成、cancelled 取消。prioritize 改优先级（taskId 或 taskIds、priority）；pause 暂停（reason 必填：等拍板、先放一放、排到后一批，暂停的派不出去）；resume 改回待做；detach 把衍生任务拆出去单独做（reason 必填）；link 把已有任务补挂成某条的衍生任务（taskId 是衍生任务，from 是原任务，可写 reason；原任务已结束的只记关系）。list 按优先级排，暂停的默认只报个数，开发中却没人在做或 48 小时没动的带 attention。改账本只有现任管理者能做。',
     inputSchema: {
       type: "object",
       properties: {
@@ -156,6 +157,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
             "pause",
             "resume",
             "detach",
+            "link",
           ],
           description: "要做什么。",
         },
@@ -178,7 +180,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         from: {
           type: "string",
           description:
-            "衍生任务从哪条来（add）。检查、复检、执行中发现的后续活必须写：原任务还有没做完的衍生任务就不能结束。",
+            "衍生任务从哪条来（add；link 补挂已有任务时也用它）。检查、复检、执行中发现的后续活必须写：原任务还有没做完的衍生任务就不能结束。",
         },
         includePaused: {
           type: "boolean",
@@ -810,6 +812,37 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
       },
       required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ffpane_memory_propose",
+    description:
+      "给已有的项目记忆提议「什么时候用」（时机和强度），一次最多 80 条。不直接改记忆：用户在记忆页看到每条现在和提议的两句话，点采用才生效；同一条再提会覆盖上一次的提议。用来整理没设时机或时机不对的老记忆。每条写 id（mem-…）和 types、moments、level（写法同 ffpane_memory_add），可写 reason。有一条编号不存在或写法不对，整次退回并说明是哪条。权限同 ffpane_memory_add。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        proposals: {
+          type: "array",
+          description: "提议，1 到 80 条。",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", description: "记忆编号（mem-…）。" },
+              types: {
+                type: "array",
+                items: { type: "string", enum: ["FEAT", "BUG", "ART", "PERF", "TEST", "RES"] },
+              },
+              moments: { type: "array", items: { type: "string" } },
+              level: { type: "string", enum: ["remind", "must"] },
+              reason: { type: "string", description: "可选，一句话为什么这样定。" },
+            },
+            required: ["id"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["proposals"],
       additionalProperties: false,
     },
   },

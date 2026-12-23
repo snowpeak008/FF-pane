@@ -19,6 +19,7 @@ import { HabitsPanel } from "./HabitsPanel";
 import { MemoryEntryCard } from "./MemoryEntryCard";
 import { applyMemorySearch, groupByCategory, MEMORY_CATEGORY_ORDER } from "./memory-view";
 import { NewMemoryDialog } from "./NewMemoryDialog";
+import { ProposalsPanel } from "./ProposalsPanel";
 
 /** 搜索防抖毫秒数：混合检索含一次查询嵌入（本地 Ollama 数十毫秒级），逐键发请求纯属浪费。 */
 const SEARCH_DEBOUNCE_MS = 250;
@@ -72,10 +73,16 @@ function MemoryView({
   const { state: usageState, refetch: refetchUsage } = useInvokeQuery("memory:usage", {
     projectRoot,
   });
+  // 管理者提议的时机修改，等 Tony 采用。
+  const { state: proposalsState, refetch: refetchProposals } = useInvokeQuery("memory:proposals", {
+    projectRoot,
+  });
   const refetch = useCallback(() => {
     refetchList();
     refetchUsage();
-  }, [refetchList, refetchUsage]);
+    refetchProposals();
+  }, [refetchList, refetchUsage, refetchProposals]);
+  const proposals = proposalsState.status === "success" ? proposalsState.data : [];
   const usage = usageState.status === "success" ? usageState.data : {};
   const now = Date.now();
   const [search, setSearch] = useState("");
@@ -213,6 +220,7 @@ function MemoryView({
               {t("memory.newDialog.open")}
             </Button>
           </div>
+          <ProposalsPanel projectRoot={projectRoot} proposals={proposals} onChanged={refetch} />
           {active.length === 0 ? (
             <EmptyState className="min-h-0 flex-1" message={t("memory.emptyProject")} />
           ) : (

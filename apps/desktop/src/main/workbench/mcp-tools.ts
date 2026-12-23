@@ -65,6 +65,13 @@ import {
   sanitizeMemoryTitle,
   sanitizeSourceWindowTitle,
 } from "./memory-policy";
+import {
+  existingMemoryIds,
+  MEMORY_PROPOSAL_REASON_MAX_CHARS,
+  MEMORY_PROPOSALS_MAX,
+  type MemoryProposal,
+  saveMemoryProposals,
+} from "./memory-proposals";
 import { type MemoryServe, writePlaybook } from "./memory-serve";
 import { MID_TURN_DIGEST_INTRO, planMidTurnInbox } from "./mid-turn-inbox";
 import { parseModelEffortArgs } from "./model-effort";
@@ -610,6 +617,8 @@ export async function executeWorkbenchTool(
       return searchMemory(caller, args, deps);
     case "ffpane_memory_add":
       return addMemory(caller, args, deps);
+    case "ffpane_memory_propose":
+      return proposeMemory(caller, args, deps);
     case "ffpane_set_model_effort":
       return setModelEffort(caller, args, tree, deps);
     case "ffpane_set_permission":
@@ -2443,6 +2452,80 @@ async function searchMemory(
   }
   const packed = packMemorySearchHits(entries, MEMORY_SEARCH_MAX_HITS, MEMORY_SEARCH_MAX_BYTES);
   return ok({ hits: packed.hits, truncated: packed.truncated });
+}
+
+/**
+ * 给已有记忆提议时机（docs/补挂衍生任务与提议记忆时机计划.md §2.2）。
+ * 有一条不对就整次退回；对的才存成提议，等用户在记忆页采用。
+ */
+async function proposeMemory(
+  caller: ToolWindowView,
+  args: Readonly<Record<string, unknown>>,
+  deps: WorkbenchToolDeps,
+): Promise<ToolTextResult> {
+  if (
+    !canAddProjectMemory({
+      managerGranted: deps.isManagerGranted(caller.id),
+      openedBy: caller.openedBy,
+      sanitizeLocked: caller.sanitizeLocked,
+    })
+  ) {
+    return fail(MEMORY_ADD_DENIED);
+  }
+  const raw = args["proposals"];
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return fail("proposals 要是 1 到 80 条的数组。");
+  }
+  if (raw.length > MEMORY_PROPOSALS_MAX) {
+    return fail(`一次最多 ${MEMORY_PROPOSALS_MAX} 条，分几次提。`);
+  }
+  let known: ReadonlySet<string>;
+  try {
+    known = await existingMemoryIds(caller.projectRoot);
+  } catch {
+    return fail("读不到项目记忆。");
+  }
+  const now = deps.now();
+  const proposals: MemoryProposal[] = [];
+  for (const [index, item] of raw.entries()) {
+    const record = (item !== null && typeof item === "object" ? item : {}) as Record<
+      string,
+      unknown
+    >;
+    const id = typeof record["id"] === "string" ? record["id"].trim() : "";
+    if (!known.has(id)) {
+      return fail(
+        `第 ${index + 1} 条：记忆 ${id === "" ? "（没写 id）" : id} 不存在。这次一条都没存。`,
+      );
+    }
+    const when = readMemoryWhenArgs(record);
+    if (!when.ok) {
+      return fail(`第 ${index + 1} 条（${id}）：${when.error}这次一条都没存。`);
+    }
+    const reason =
+      typeof record["reason"] === "string" && record["reason"].trim() !== ""
+        ? [...sanitizeMemoryTitle(record["reason"])]
+            .slice(0, MEMORY_PROPOSAL_REASON_MAX_CHARS)
+            .join("")
+        : undefined;
+    proposals.push({
+      entryId: id,
+      ...(when.when !== undefined ? { when: when.when } : {}),
+      ...(when.level !== undefined ? { level: when.level } : {}),
+      ...(reason !== undefined ? { reason } : {}),
+      by: sanitizeSourceWindowTitle(caller.title),
+      at: now,
+    });
+  }
+  try {
+    await saveMemoryProposals(caller.projectRoot, proposals);
+  } catch {
+    return fail("保存提议失败。");
+  }
+  return ok({
+    saved: proposals.length,
+    note: "已存成提议，用户在记忆页「待确认的时机修改」里看两句话对照，点采用才生效。",
+  });
 }
 
 /** ffpane_memory_add 的适用时机：types（任务类型）、moments（时机）、level（remind / must）。 */

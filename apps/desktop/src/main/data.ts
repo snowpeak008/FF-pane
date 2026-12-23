@@ -95,6 +95,7 @@ import { listAgyModels } from "./workbench/agy-cli";
 import { migrateClaudeMemories, readClaudeMemoryFiles } from "./workbench/claude-memory-migrate";
 import { validateWorkbenchConfigDraft } from "./workbench/config-draft-validate";
 import { listCursorModels } from "./workbench/cursor-cli";
+import { listLiveProposals, resolveMemoryProposals } from "./workbench/memory-proposals";
 import { readMemoryUsage, readPlaybook, writePlaybook } from "./workbench/memory-serve";
 import { keepModelEffortOverrides } from "./workbench/model-effort";
 import { claudeProjectDataDir } from "./workbench/write-roots";
@@ -154,6 +155,8 @@ type DataChannel =
   | "memory:usage"
   | "memory:create"
   | "memory:playbook"
+  | "memory:proposals"
+  | "memory:resolve-proposal"
   | "habits:list"
   | "habits:create"
   | "habits:update"
@@ -858,6 +861,25 @@ export async function createDataHandlers(
       await memoryIndex.entrySaved(request.projectRoot, entry);
       return entry;
     },
+
+    "memory:proposals": async (request) =>
+      (await listLiveProposals(request.projectRoot)).map(({ proposal, entry }) => ({
+        entry,
+        ...(proposal.when !== undefined ? { when: proposal.when } : {}),
+        ...(proposal.level !== undefined ? { level: proposal.level } : {}),
+        ...(proposal.reason !== undefined ? { reason: proposal.reason } : {}),
+        by: proposal.by,
+        at: proposal.at,
+      })),
+
+    "memory:resolve-proposal": async (request) => ({
+      resolved: await resolveMemoryProposals(request.projectRoot, {
+        ...(request.entryIds !== undefined ? { entryIds: request.entryIds } : {}),
+        accept: request.accept,
+        now: Date.now(),
+        saved: (root, entry) => memoryIndex.entrySaved(root, entry),
+      }),
+    }),
 
     "memory:playbook": async (request) => ({
       text: (await readPlaybook(request.projectRoot, request.path)) ?? null,

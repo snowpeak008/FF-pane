@@ -1491,6 +1491,16 @@
       "playbook": "Full playbook (optional)",
       "playbookHint": "Put the full steps here. At the right moment the whole text is handed to the working window. Up to 32KB.",
       "saved": "Saved and in effect."
+    },
+    "proposals": {
+      "title": "{{count}} timing changes to confirm",
+      "acceptAll": "Accept all",
+      "accept": "Use this",
+      "reject": "Skip",
+      "now": "Now",
+      "proposed": "Proposed",
+      "reason": "{{by}}: {{reason}}",
+      "failed": "Could not apply"
     }
   },
   "shortcut": {

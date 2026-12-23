@@ -5,6 +5,7 @@
 
 import { findLinkDef } from "../external-links/links";
 import { type MemoryServe, readCheckAnswers, renderMustChecklist } from "./memory-serve";
+import { readTaskDetail } from "./task-board";
 import {
   applyTransition,
   canonicalTaskId,
@@ -46,6 +47,7 @@ export const TASK_ACTIONS = [
   "pause",
   "resume",
   "detach",
+  "link",
 ] as const;
 type TaskAction = (typeof TASK_ACTIONS)[number];
 
@@ -145,6 +147,7 @@ const WRITE_ACTIONS: readonly TaskAction[] = [
   "pause",
   "resume",
   "detach",
+  "link",
 ];
 /** 免检直接结束时，先补走到待检查的几步。 */
 const TO_SUBMITTED: Partial<Record<TaskStatus, readonly TaskStatus[]>> = {
@@ -768,6 +771,86 @@ function detach(
   return { tasks, result: { taskId: task.id, detachedFrom: originId } };
 }
 
+/** 原任务在哪：还在账本里，或已经结束进了归档（只要编号和状态）。 */
+interface LinkOrigin {
+  readonly id: string;
+  readonly status: string;
+  readonly from?: string;
+}
+
+/**
+ * 把已有任务挂成某条的衍生任务（补挂，docs/补挂衍生任务与提议记忆时机计划.md §2.1）。
+ * 原任务还没结束的，从此被它挡住；已经结束的只记关系。
+ */
+function link(
+  caller: TaskToolCaller,
+  args: Args,
+  open: readonly LedgerTask[],
+  now: number,
+  archived: LinkOrigin | undefined,
+): Outcome {
+  const task = pick(open, need(idArg(args["taskId"]), "taskId"));
+  const fromId = need(idArg(args["from"]), "from（原任务编号）");
+  if (sameTaskId(task.id, fromId)) {
+    throw new TaskError("不能挂在自己下面。");
+  }
+  if (task.from !== undefined) {
+    throw new TaskError(`${task.id} 已经是 ${task.from} 的衍生任务，要改先 detach。`);
+  }
+  const live = open.find((item) => sameTaskId(item.id, fromId));
+  const origin: LinkOrigin | undefined = live ?? archived;
+  if (origin === undefined) {
+    throw new TaskError(`账本和归档里都找不到 ${fromId}。`);
+  }
+  // 不能挂成一圈：顺着原任务的 from 往上找，碰到这条就拒。
+  let cursor: string | undefined = origin.from;
+  for (let step = 0; cursor !== undefined && step < 50; step += 1) {
+    if (sameTaskId(cursor, task.id)) {
+      throw new TaskError(`${origin.id} 本身就是从 ${task.id} 做出来的，不能反过来挂。`);
+    }
+    const next = open.find((item) => sameTaskId(item.id, cursor ?? ""));
+    cursor = next?.from;
+  }
+  const reason = text(args["reason"], 300);
+  const suffix = reason !== undefined ? `：${reason}` : "";
+  let tasks = replace(open, {
+    ...task,
+    from: origin.id,
+    updatedAt: now,
+    events: [
+      ...task.events,
+      {
+        at: now,
+        by: caller.title,
+        to: task.status,
+        note: `补挂为 ${origin.id} 的衍生任务${suffix}`,
+      },
+    ],
+  });
+  if (live !== undefined) {
+    tasks = replace(tasks, {
+      ...live,
+      updatedAt: now,
+      events: [
+        ...live.events,
+        { at: now, by: caller.title, to: live.status, note: `补挂衍生任务 ${task.id}${suffix}` },
+      ],
+    });
+  }
+  const closed = origin.status === "done" || origin.status === "cancelled";
+  return {
+    tasks,
+    result: {
+      taskId: task.id,
+      from: origin.id,
+      originStatus: origin.status,
+      ...(closed
+        ? { note: `${origin.id} 已经结束（${origin.status}），这次只记关系，挡不了它。` }
+        : {}),
+    },
+  };
+}
+
 function close(
   caller: TaskToolCaller,
   args: Args,
@@ -987,6 +1070,20 @@ async function change(
       }
     }
   }
+  // link 的原任务可能已经结束进了归档：先查好（readTaskDetail 先找账本、再找归档）。
+  let archivedOrigin: LinkOrigin | undefined;
+  if (action === "link") {
+    const fromId = idArg(args["from"]);
+    const found =
+      fromId === undefined ? undefined : await readTaskDetail(caller.projectRoot, fromId);
+    if (found !== undefined) {
+      archivedOrigin = {
+        id: found.id,
+        status: found.status,
+        ...(found.from !== undefined ? { from: found.from } : {}),
+      };
+    }
+  }
   const outcome: { value: unknown } = { value: {} };
   await updateLedger(
     caller.projectRoot,
@@ -1006,6 +1103,7 @@ async function change(
         pause: () => pause(caller, args, open, now),
         resume: () => resume(caller, args, open, now),
         detach: () => detach(caller, args, open, now),
+        link: () => link(caller, args, open, now, archivedOrigin),
       };
       const done = (handlers[action] ?? (() => ({ tasks: [...open], result: {} })))();
       outcome.value = done.result;

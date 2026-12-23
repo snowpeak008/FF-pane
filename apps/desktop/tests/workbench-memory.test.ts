@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { selectMemoryForRole } from "@ff-pane/core";
 import type { MemoryEntry, MemoryEntryId, WorkbenchOpenedBy } from "@ff-pane/shared";
 import {
+  deleteEntry,
   entryFileName,
   listEntries,
   resolveProjectLayout,
@@ -31,6 +32,11 @@ import {
   MEMORY_SEARCH_MAX_HITS,
   packMemorySearchHits,
 } from "../src/main/workbench/memory-policy";
+import {
+  listLiveProposals,
+  readMemoryProposals,
+  resolveMemoryProposals,
+} from "../src/main/workbench/memory-proposals";
 import { createNamedLocks } from "../src/main/workbench/named-locks";
 import {
   addCallerProjectMemory,
@@ -652,5 +658,99 @@ describe("写入后旧注入与索引", () => {
     } finally {
       index.close();
     }
+  });
+});
+
+describe("提议记忆时机（2026-12-24）", () => {
+  const stored = (id: string, title: string): MemoryEntry => ({
+    id: id as MemoryEntryId,
+    category: "rule",
+    title,
+    body: "正文",
+    status: "active",
+    source: { kind: "user_manual" },
+    confidence: "high",
+    createdAt: 1,
+    updatedAt: 1,
+  });
+
+  it("一次提多条存成提议；采用的改记忆，不用的不改；提议都清掉", async () => {
+    const rootA = tempDir();
+    const layout = resolveProjectLayout(rootA);
+    await saveEntry(layout, stored("mem-a", "测试时不许外放声音"));
+    await saveEntry(layout, stored("mem-b", "美术只存一份"));
+    const { deps } = harness(rootA, join(tempDir(), "beta"));
+    const proposed = await call(deps, "A", "ffpane_memory_propose", {
+      proposals: [
+        {
+          id: "mem-a",
+          types: ["TEST", "ART"],
+          moments: ["assign", "verdict"],
+          level: "must",
+          reason: "拉起 Unity 的活都要",
+        },
+        { id: "mem-b", types: ["ART"], moments: ["assign"] },
+      ],
+    });
+    expect(proposed.isError, proposed.text).toBe(false);
+    const live = await listLiveProposals(rootA);
+    expect(live.map((item) => item.proposal.entryId)).toEqual(["mem-a", "mem-b"]);
+    expect(live[0]?.proposal.reason).toBe("拉起 Unity 的活都要");
+
+    expect(await resolveMemoryProposals(rootA, { entryIds: ["mem-a"], accept: true, now: 9 })).toBe(
+      1,
+    );
+    expect(
+      await resolveMemoryProposals(rootA, { entryIds: ["mem-b"], accept: false, now: 9 }),
+    ).toBe(1);
+    const { entries } = await listEntries(layout);
+    const a = entries.find((entry) => entry.id === "mem-a");
+    const b = entries.find((entry) => entry.id === "mem-b");
+    expect(a?.when).toEqual({ types: ["TEST", "ART"], moments: ["assign", "verdict"] });
+    expect(a?.level).toBe("must");
+    expect(b?.when).toBeUndefined();
+    expect(await listLiveProposals(rootA)).toEqual([]);
+  });
+
+  it("有一条编号不存在或写法不对：整次退回，一条都不存；子窗口不能提", async () => {
+    const rootA = tempDir();
+    await saveEntry(resolveProjectLayout(rootA), stored("mem-a", "甲"));
+    const { deps } = harness(rootA, join(tempDir(), "beta"));
+    const missing = await call(deps, "A", "ffpane_memory_propose", {
+      proposals: [
+        { id: "mem-a", moments: ["assign"] },
+        { id: "mem-x", moments: ["assign"] },
+      ],
+    });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain("mem-x");
+    const bad = await call(deps, "A", "ffpane_memory_propose", {
+      proposals: [{ id: "mem-a", moments: ["assign"], level: "must" }],
+    });
+    expect(bad.isError).toBe(true);
+    expect(await listLiveProposals(rootA)).toEqual([]);
+    expect(
+      (await call(deps, "B", "ffpane_memory_propose", { proposals: [{ id: "mem-a" }] })).isError,
+    ).toBe(true);
+  });
+
+  it("全部采用；记忆已经删了的提议不显示、顺手清掉", async () => {
+    const rootA = tempDir();
+    const layout = resolveProjectLayout(rootA);
+    await saveEntry(layout, stored("mem-a", "甲"));
+    await saveEntry(layout, stored("mem-b", "乙"));
+    const { deps } = harness(rootA, join(tempDir(), "beta"));
+    await call(deps, "A", "ffpane_memory_propose", {
+      proposals: [
+        { id: "mem-a", moments: ["plan"] },
+        { id: "mem-b", moments: ["assign"] },
+      ],
+    });
+    await deleteEntry(layout, "mem-b" as MemoryEntryId);
+    expect((await listLiveProposals(rootA)).map((item) => item.proposal.entryId)).toEqual([
+      "mem-a",
+    ]);
+    expect(await resolveMemoryProposals(rootA, { accept: true, now: 5 })).toBe(1);
+    expect(await readMemoryProposals(rootA)).toEqual([]);
   });
 });

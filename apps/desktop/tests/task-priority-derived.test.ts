@@ -334,3 +334,58 @@ describe("汇总与留意", () => {
     expect((await openTasksAssignedTo(root, "w1")).map((task) => task.id)).toEqual([a]);
   });
 });
+
+describe("补挂衍生任务（link）", () => {
+  it("已有任务挂到还没结束的原任务：两边时间线都记，原任务从此被挡住", async () => {
+    const root = project();
+    const origin = await add(root, { type: "FEAT", title: "整表重导" });
+    await submit(root, origin);
+    const later = await add(root, { type: "BUG", title: "重导不可重现" });
+    const linked = await run(manager(root), {
+      action: "link",
+      taskId: later,
+      from: origin,
+      reason: "复检时发现的",
+    });
+    expect(linked.json).toMatchObject({ taskId: later, from: origin, originStatus: "submitted" });
+    const { tasks } = await readOpenLedger(root);
+    expect(tasks.find((task) => task.id === later)?.from).toBe(origin);
+    expect(tasks.find((task) => task.id === origin)?.events.at(-1)?.note).toContain(later);
+    const verdict = await run(reviewer(root), {
+      action: "verdict",
+      taskId: origin,
+      result: "pass",
+      reason: "好",
+    });
+    expect(verdict.json["status"]).toBe("incomplete");
+  });
+
+  it("原任务已经结束进了归档：只记关系，返回里说明", async () => {
+    const root = project();
+    const origin = await add(root, { type: "FEAT", title: "营地告示板" });
+    await submit(root, origin);
+    await run(reviewer(root), { action: "verdict", taskId: origin, result: "pass", reason: "好" });
+    await run(manager(root), { action: "close", taskId: origin });
+    const later = await add(root, { type: "BUG", title: "告示板缺字" });
+    const linked = await run(manager(root), { action: "link", taskId: later, from: origin });
+    expect(linked.json["originStatus"]).toBe("done");
+    expect(linked.json["note"]).toContain("只记关系");
+  });
+
+  it("挂自己、挂成一圈、挂不存在的、已经有 from 的都拒", async () => {
+    const root = project();
+    const a = await add(root, { type: "FEAT", title: "甲" });
+    const b = await add(root, { type: "BUG", title: "乙", from: a });
+    expect((await run(manager(root), { action: "link", taskId: a, from: a })).error).toBe(true);
+    const loop = await run(manager(root), { action: "link", taskId: a, from: b });
+    expect(loop.error).toBe(true);
+    expect(loop.text).toContain("不能反过来挂");
+    expect((await run(manager(root), { action: "link", taskId: a, from: "FEAT-999" })).error).toBe(
+      true,
+    );
+    const c = await add(root, { type: "RES", title: "丙" });
+    const twice = await run(manager(root), { action: "link", taskId: b, from: c });
+    expect(twice.error).toBe(true);
+    expect(twice.text).toContain("detach");
+  });
+});
