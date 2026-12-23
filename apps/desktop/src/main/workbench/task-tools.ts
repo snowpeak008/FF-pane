@@ -1013,8 +1013,27 @@ async function change(
     },
     deps.now,
   );
-  if (action === "verdict" && failedChecks.length > 0 && deps.memoryServe !== undefined) {
-    await deps.memoryServe.noteViolations(caller.projectRoot, failedChecks).catch(() => undefined);
+  // 违反了哪些记忆：没过的必查项，加上检查的人在 violated 里写的（做法固定下来计划 §2.2）。
+  // 当时没递给这类任务的，平台把这类任务补进它的时机。
+  const violated = Array.isArray(args["violated"])
+    ? (args["violated"] as unknown[])
+        .filter((id): id is string => typeof id === "string" && /^mem-[\w-]{1,80}$/.test(id.trim()))
+        .map((id) => id.trim())
+        .slice(0, 20)
+    : [];
+  const verdictTaskId = action === "verdict" ? idArg(args["taskId"]) : undefined;
+  const allViolated = [...new Set([...failedChecks, ...violated])];
+  if (verdictTaskId !== undefined && allViolated.length > 0 && deps.memoryServe !== undefined) {
+    const type = parseTaskId(verdictTaskId)?.type;
+    await deps.memoryServe
+      .noteViolations(caller.projectRoot, allViolated, {
+        id: canonicalTaskId(verdictTaskId),
+        ...(type !== undefined ? { type } : {}),
+      })
+      .catch(() => undefined);
+    if (violated.length > 0) {
+      outcome.value = { ...(outcome.value as Record<string, unknown>), violated };
+    }
   }
   if (checkCount > 0) {
     outcome.value = {

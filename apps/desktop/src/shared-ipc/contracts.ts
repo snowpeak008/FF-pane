@@ -36,7 +36,9 @@ import type {
   MemoryCategory,
   MemoryEntry,
   MemoryEntryId,
+  MemoryLevel,
   MemoryStatus,
+  MemoryWhen,
   ModelId,
   PlanStatus,
   PlanVersion,
@@ -1899,6 +1901,23 @@ export interface UpdateMemoryRequest extends ProjectScopedRequest {
 export interface MemoryUsageInfo {
   readonly violations?: number;
   readonly lastServed?: number;
+  /** 验收时发现违反、平台自动补的时机（补了哪类任务或「派活时」、因为哪条任务）。 */
+  readonly widened?: readonly {
+    readonly at: number;
+    readonly taskId: string;
+    readonly added: readonly string[];
+  }[];
+}
+
+/** memory:create 请求（做法固定下来，2026-12-24）：用户在记忆页新建，直接生效。 */
+export interface CreateMemoryRequest extends ProjectScopedRequest {
+  readonly category: Exclude<MemoryCategory, "state">;
+  readonly title: string;
+  readonly body: string;
+  readonly when?: MemoryWhen;
+  readonly level?: MemoryLevel;
+  /** 可选的做法文档：名字和全文，存到 .ffpane/playbooks/。 */
+  readonly playbook?: { readonly name: string; readonly content: string };
 }
 
 /** memory:search 请求（T8.7 混合检索）：项目根 + 查询 + 可选过滤。 */
@@ -3065,6 +3084,13 @@ export interface IpcInvokeContracts {
    * 未配嵌入来源时向量路整条缺席、退化为纯关键词检索（§8.3.3 同款一等状态）。
    */
   "memory:search": { request: MemorySearchRequest; response: MemorySearchResponse };
+  /** 做法固定下来：用户在记忆页新建一条，直接生效（可挂做法文档）。 */
+  "memory:create": { request: CreateMemoryRequest; response: MemoryEntry };
+  /** 读一份做法文档的全文（记忆页展开看）。读不到 text 为 null。 */
+  "memory:playbook": {
+    request: ProjectScopedRequest & { readonly path: string };
+    response: { readonly text: string | null };
+  };
   /** 记忆按时机送达：每条的违反次数和最近递出时间（记忆页的「重犯」「很久没用到」提示）。 */
   "memory:usage": {
     request: ProjectScopedRequest;
@@ -3391,6 +3417,8 @@ export const INVOKE_CHANNELS = [
   "memory:update",
   "memory:search",
   "memory:usage",
+  "memory:create",
+  "memory:playbook",
   "habits:list",
   "habits:create",
   "habits:update",

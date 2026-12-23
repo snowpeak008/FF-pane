@@ -208,6 +208,14 @@ describe("记忆条目文件编解码（entry-file）", () => {
     expect(expectOk(decodeMemoryEntryFile(text, "内存.md"))).toStrictEqual(timed);
   });
 
+  it("做法文档路径往返；不在 .ffpane/playbooks/ 下的拒读（做法固定下来）", () => {
+    const withPlaybook = makeEntry({ playbook: ".ffpane/playbooks/测帧口径.md" });
+    const text = encodeMemoryEntryFile(withPlaybook);
+    expect(expectOk(decodeMemoryEntryFile(text, "内存.md"))).toStrictEqual(withPlaybook);
+    const bad = text.replace(".ffpane/playbooks/测帧口径.md", "../secret.md");
+    expect(decodeMemoryEntryFile(bad, "内存.md").ok).toBe(false);
+  });
+
   it("时机写错就拒读并说清合法写法", () => {
     const text = encodeMemoryEntryFile(baseEntry).replace(
       "confidence:",

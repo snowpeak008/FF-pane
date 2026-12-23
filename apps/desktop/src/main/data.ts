@@ -37,6 +37,8 @@ import {
   type HabitEntryId,
   isProjectConfigScopeOpen,
   isProjectConfigVisibleTo,
+  type MemoryEntry,
+  type MemoryEntryId,
   resolveReasoningEffortOptions,
 } from "@ff-pane/shared";
 import {
@@ -93,7 +95,7 @@ import { listAgyModels } from "./workbench/agy-cli";
 import { migrateClaudeMemories, readClaudeMemoryFiles } from "./workbench/claude-memory-migrate";
 import { validateWorkbenchConfigDraft } from "./workbench/config-draft-validate";
 import { listCursorModels } from "./workbench/cursor-cli";
-import { readMemoryUsage } from "./workbench/memory-serve";
+import { readMemoryUsage, readPlaybook, writePlaybook } from "./workbench/memory-serve";
 import { keepModelEffortOverrides } from "./workbench/model-effort";
 import { claudeProjectDataDir } from "./workbench/write-roots";
 
@@ -150,6 +152,8 @@ type DataChannel =
   | "memory:update"
   | "memory:search"
   | "memory:usage"
+  | "memory:create"
+  | "memory:playbook"
   | "habits:list"
   | "habits:create"
   | "habits:update"
@@ -815,6 +819,49 @@ export async function createDataHandlers(
 
     // 记忆按时机送达：违反次数与最近递出时间（.workbench/memory/usage.json）
     "memory:usage": (request) => readMemoryUsage(request.projectRoot),
+
+    // 做法固定下来：用户在记忆页新建，直接生效；挂的做法文档写到 .ffpane/playbooks/
+    "memory:create": async (request) => {
+      const title = request.title.replace(/[\r\n]+/g, " ").trim();
+      if (title === "") {
+        throw new Error("标题不能为空。");
+      }
+      const now = Date.now();
+      let playbook: string | undefined;
+      if (request.playbook !== undefined && request.playbook.content.trim() !== "") {
+        const written = await writePlaybook(
+          request.projectRoot,
+          request.playbook.name.trim() === "" ? title : request.playbook.name,
+          request.playbook.content,
+        );
+        if (!written.ok) {
+          throw new Error(written.error);
+        }
+        playbook = written.path;
+      }
+      const entry: MemoryEntry = {
+        id: `mem-${randomUUID()}` as MemoryEntryId,
+        category: request.category,
+        title,
+        body: request.body.trim(),
+        status: "active",
+        source: { kind: "user_manual" },
+        confidence: "high",
+        createdAt: now,
+        updatedAt: now,
+        ...(request.when !== undefined ? { when: request.when } : {}),
+        ...(request.level === "must" ? { level: "must" as const } : {}),
+        ...(playbook !== undefined ? { playbook } : {}),
+      };
+      const layout = resolveProjectLayout(request.projectRoot);
+      await saveEntry(layout, entry);
+      await memoryIndex.entrySaved(request.projectRoot, entry);
+      return entry;
+    },
+
+    "memory:playbook": async (request) => ({
+      text: (await readPlaybook(request.projectRoot, request.path)) ?? null,
+    }),
 
     // ── 习惯（共享记忆，§8.2）：全局作用域，绑定 GlobalLayout（无 projectRoot）──
 

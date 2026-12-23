@@ -228,6 +228,12 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description:
             "理由（verdict、cancel、免检的 close 必填；pause 写暂停原因、detach 写为什么分开做，也必填；prioritize 可选）。",
         },
+        violated: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "可选（verdict）。这次的活违反了哪几条项目记忆（mem-…），不在必查清单里的也写。平台记违反次数；当时没递给这类任务的，自动把这类任务补进它的时机。",
+        },
         checks: {
           type: "array",
           description:
@@ -810,7 +816,7 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_memory_add",
     description:
-      "新增一条本项目记忆候选（decision 决策 / rule 规则 / lesson 教训）。写入后出现在记忆页，带来源窗口，用户可以删除；用户通过后生效。写清适用时机（types、moments），平台才会在那个时机自动把它递给干活的窗口；不写就只能被检索到。只有已授权的管理者，或用户自己打开且没有被冷启动清洗锁住的窗口可以调用。其它窗口请用 ffpane_report 请上级添加，不要反复尝试。标题最多 120 字，正文最多 2000 字。同一窗口至少间隔 10 秒。",
+      "新增一条本项目记忆候选（decision 决策 / rule 规则 / lesson 教训）。写入后出现在记忆页，带来源窗口，用户可以删除；用户通过后生效。适用时机（types、moments、level）可以不写，平台按来历拟（taskId 是哪类任务、讲的是做还是查、提到哪个沙盒外程序），用户在记忆页确认。用户说「把 XX 的做法固定下来」时：照这次实际的过程把步骤和要点写进 playbook（做法全文），正文写什么时候按它做、为什么，带上 taskId（这次是哪条任务），一次交上来；到了时机平台把做法全文一起递给干活的窗口。只有已授权的管理者，或用户自己打开且没有被冷启动清洗锁住的窗口可以调用。其它窗口请用 ffpane_report 请上级添加，不要反复尝试。标题最多 120 字，正文最多 2000 字。同一窗口至少间隔 10 秒。",
     inputSchema: {
       type: "object",
       properties: {
@@ -821,6 +827,21 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         title: { type: "string", description: "一句话标题。" },
         body: { type: "string", description: "正文。换行会保留。" },
+        taskId: {
+          type: "string",
+          description: "可选。这条经验是在哪条任务里学到的（如 TEST-8）；时机没写时按它的类型拟。",
+        },
+        playbook: {
+          type: "object",
+          description:
+            "可选。挂一份做法文档：name 是名字，content 是全文（最多 32KB，步骤和要点）。存在 .ffpane/playbooks/，到时机连全文一起递出去。",
+          properties: {
+            name: { type: "string" },
+            content: { type: "string" },
+          },
+          required: ["name", "content"],
+          additionalProperties: false,
+        },
         types: {
           type: "array",
           items: { type: "string", enum: ["FEAT", "BUG", "ART", "PERF", "TEST", "RES"] },
@@ -1103,6 +1124,12 @@ const MEMBER_TASKS_TOOL: McpToolDefinition = {
       taskId: { type: "string", description: "任务编号（verdict 用）。" },
       result: { type: "string", enum: ["pass", "rework"], description: "结论（verdict）。" },
       reason: { type: "string", description: "理由（verdict）。" },
+      violated: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "可选（verdict）。这次的活违反了哪几条项目记忆（mem-…），不在必查清单里的也写。平台记违反次数；当时没递给这类任务的，自动把这类任务补进它的时机。",
+      },
       checks: {
         type: "array",
         description:

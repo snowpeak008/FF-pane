@@ -18,6 +18,7 @@ import { type HabitCreateSeed, HabitEditDialog } from "./HabitEditDialog";
 import { HabitsPanel } from "./HabitsPanel";
 import { MemoryEntryCard } from "./MemoryEntryCard";
 import { applyMemorySearch, groupByCategory, MEMORY_CATEGORY_ORDER } from "./memory-view";
+import { NewMemoryDialog } from "./NewMemoryDialog";
 
 /** 搜索防抖毫秒数：混合检索含一次查询嵌入（本地 Ollama 数十毫秒级），逐键发请求纯属浪费。 */
 const SEARCH_DEBOUNCE_MS = 250;
@@ -80,6 +81,7 @@ function MemoryView({
   const [search, setSearch] = useState("");
   const searchIds = useMemorySearch(projectRoot, search);
   const [editing, setEditing] = useState<MemoryEntry | null>(null);
+  const [creating, setCreating] = useState(false);
   // 来源二提炼（§8.2.4）：把选中的项目记忆提炼为共享习惯（distilled，带溯源）。
   const [distilling, setDistilling] = useState<{ readonly seed: HabitCreateSeed } | null>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
@@ -201,6 +203,16 @@ function MemoryView({
         </TabsList>
 
         <TabsContent value="project" className="min-h-0 flex-1 overflow-y-auto">
+          <div className="flex justify-end pt-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="memory-new"
+              onClick={() => setCreating(true)}
+            >
+              {t("memory.newDialog.open")}
+            </Button>
+          </div>
           {active.length === 0 ? (
             <EmptyState className="min-h-0 flex-1" message={t("memory.emptyProject")} />
           ) : (
@@ -216,6 +228,7 @@ function MemoryView({
                       entry={entry}
                       usage={usage[entry.id]}
                       now={now}
+                      projectRoot={projectRoot}
                       actions={
                         <>
                           <Button
@@ -252,6 +265,7 @@ function MemoryView({
                 <MemoryEntryCard
                   key={entry.id}
                   entry={entry}
+                  projectRoot={projectRoot}
                   actions={
                     <>
                       <Button
@@ -289,6 +303,16 @@ function MemoryView({
           )}
         </TabsContent>
       </Tabs>
+
+      <NewMemoryDialog
+        projectRoot={projectRoot}
+        open={creating}
+        onOpenChange={setCreating}
+        onSaved={() => {
+          refetch();
+          toast.success(t("memory.newDialog.saved"));
+        }}
+      />
 
       <EditCandidateDialog
         projectRoot={projectRoot}

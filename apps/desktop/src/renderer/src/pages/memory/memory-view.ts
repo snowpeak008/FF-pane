@@ -151,3 +151,28 @@ export function applyWhenForm(
     },
   };
 }
+
+/** 按来历拟出来的时机 → 编辑框的样子。 */
+export function whenFormOfDraft(draft: {
+  readonly when: MemoryWhen;
+  readonly level: MemoryLevel;
+}): MemoryWhenForm {
+  return whenFormOf({ when: draft.when, level: draft.level } as MemoryEntry);
+}
+
+/** 编辑框 → 要写进条目的时机和强度。必查要带验收时机。 */
+export function formToWhen(
+  form: MemoryWhenForm,
+):
+  | { readonly ok: true; readonly when?: MemoryWhen; readonly level?: MemoryLevel }
+  | { readonly ok: false } {
+  const applied = applyWhenForm({} as MemoryEntry, form);
+  if (!applied.ok) {
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    ...(applied.entry.when !== undefined ? { when: applied.entry.when } : {}),
+    ...(applied.entry.level !== undefined ? { level: applied.entry.level } : {}),
+  };
+}

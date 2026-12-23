@@ -6,7 +6,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MemoryEntry, MemoryEntryId } from "@ff-pane/shared";
+import { draftMemoryWhen, type MemoryEntry, type MemoryEntryId } from "@ff-pane/shared";
+import { loadEntry, resolveProjectLayout } from "@ff-pane/storage";
 import { afterEach, describe, expect, it } from "vitest";
 import { programMomentName, readMemoryWhenArgs } from "../src/main/workbench/mcp-tools";
 import {
@@ -18,11 +19,15 @@ import {
   memoryMatches,
   memoryUsageHints,
   mustChecksFor,
+  PLAYBOOK_INLINE_MAX_BYTES,
   pickServedMemories,
   readCheckAnswers,
   readMemoryUsage,
+  readPlaybook,
   renderMemoryCatalog,
   renderServedMemories,
+  widenWhenFor,
+  writePlaybook,
 } from "../src/main/workbench/memory-serve";
 import { bookReport, executeTasksTool, type TaskToolDeps } from "../src/main/workbench/task-tools";
 
@@ -287,5 +292,119 @@ describe("接到 ffpane_tasks 上", () => {
     expect(done.isError).not.toBe(true);
     expect(JSON.parse(done.text)).toMatchObject({ checks: { answered: 1, failed: [must.id] } });
     expect((await readMemoryUsage(root))[must.id]?.violations).toBe(1);
+  });
+});
+
+describe("做法固定下来（2026-12-24）", () => {
+  it("按来历拟时机：taskId 的类型；讲做法派活时，讲必须、检查验收时并必查；讲拆分建任务时；提到程序调用时", () => {
+    expect(
+      draftMemoryWhen({ title: "测帧口径", body: "照 5 对 ABAB 做", originType: "TEST" }),
+    ).toEqual({ when: { types: ["TEST"], moments: ["assign"] }, level: "remind" });
+    expect(draftMemoryWhen({ title: "测试时严禁外放声音", body: "传 -nosound" })).toEqual({
+      when: { types: ["TEST"], moments: ["assign", "verdict"] },
+      level: "must",
+    });
+    expect(
+      draftMemoryWhen({ title: "大活先拆分再派", body: "按区域拆成子任务", tools: [] }).when
+        .moments,
+    ).toEqual(["plan", "assign"]);
+    expect(
+      draftMemoryWhen({ title: "导模型", body: "Blender 导出前先应用缩放", tools: ["blender"] })
+        .when,
+    ).toEqual({ types: ["ART"], moments: ["assign", "tool:blender"] });
+    expect(draftMemoryWhen({ title: "随手记", body: "没有线索" }).when).toEqual({
+      moments: ["assign"],
+    });
+  });
+
+  it("递出去时附做法全文；合计超过上限的只给路径", async () => {
+    const root = project();
+    const small = await writePlaybook(root, "导出", "1. 应用缩放\n2. 导出 FBX");
+    const big = await writePlaybook(
+      root,
+      "长流程",
+      "步".repeat(PLAYBOOK_INLINE_MAX_BYTES / 3 + 10),
+    );
+    expect(small.ok && big.ok).toBe(true);
+    const a = entry({
+      title: "导出前应用缩放",
+      when: { moments: ["assign"] },
+      ...(small.ok ? { playbook: small.path } : {}),
+    });
+    const b = entry({
+      title: "长流程",
+      when: { moments: ["assign"] },
+      ...(big.ok ? { playbook: big.path } : {}),
+    });
+    const serve = createMemoryServe({ load: async () => [a, b], now: () => 1 });
+    const text = (await serve.serve(root, { moment: "assign" })) ?? "";
+    expect(text).toContain("2. 导出 FBX");
+    expect(text).toContain("〔做法完〕");
+    expect(text).toContain("先读这份再动手");
+    expect(text.split("步".repeat(100)).length).toBe(1);
+    expect(await readPlaybook(root, "../../etc/passwd")).toBeUndefined();
+  });
+
+  it("验收写进 violated：记违反；当时没递给这类任务的，补上这类、记下补了什么", async () => {
+    const root = project();
+    const testOnly = entry({
+      title: "不许外放声音",
+      when: { types: ["TEST"], moments: ["assign"] },
+    });
+    const loose = entry({ title: "没设时机的" });
+    const deps: TaskToolDeps = {
+      now: () => 50_000,
+      isManagerGranted: (id) => id === "m1",
+      describe: async (id) => ({ id, title: `窗口 ${id}`, role: "worker" }),
+      memoryServe: createMemoryServe({ load: async () => [testOnly, loose], now: () => 50_000 }),
+    };
+    const manager = { id: "m1", title: "管理者", role: "manager", projectRoot: root };
+    const created = JSON.parse(
+      (
+        await executeTasksTool(
+          manager,
+          { action: "add", type: "ART", title: "出效果图", acceptance: "出图" },
+          deps,
+        )
+      ).text,
+    ) as { created: string };
+    await executeTasksTool(
+      manager,
+      { action: "assign", taskId: created.created, windowId: "w1" },
+      deps,
+    );
+    await bookReport({
+      projectRoot: root,
+      taskId: created.created,
+      status: "done",
+      reporter: { windowId: "w1", title: "窗口 w1", role: "worker" },
+      summary: "出好了",
+      now: () => 60_000,
+    });
+    const verdict = await executeTasksTool(
+      { id: "r1", title: "检查", role: "reviewer", projectRoot: root },
+      {
+        action: "verdict",
+        taskId: created.created,
+        result: "rework",
+        reason: "拉起 Unity 时外放了声音",
+        violated: [testOnly.id, loose.id],
+      },
+      deps,
+    );
+    expect(JSON.parse(verdict.text)).toMatchObject({ violated: [testOnly.id, loose.id] });
+    const usage = await readMemoryUsage(root);
+    expect(usage[testOnly.id]?.violations).toBe(1);
+    expect(usage[testOnly.id]?.widened?.[0]).toMatchObject({ taskId: "ART-1", added: ["ART"] });
+    expect(usage[loose.id]?.widened?.[0]?.added).toEqual(["assign"]);
+    const saved = await loadEntry(resolveProjectLayout(root), testOnly.id);
+    expect(saved.ok && saved.value.when).toEqual({ types: ["TEST", "ART"], moments: ["assign"] });
+  });
+
+  it("已经适用这类任务的不再补", () => {
+    expect(widenWhenFor(entry({ when: { moments: ["assign"] } }), "ART")).toBeUndefined();
+    expect(
+      widenWhenFor(entry({ when: { types: ["ART"], moments: ["assign"] } }), "ART"),
+    ).toBeUndefined();
   });
 });

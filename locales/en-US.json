@@ -1450,6 +1450,47 @@
       "repeatedHint": "Missed at review {{count}} times. Consider pinning it to startup, turning it into a program check (hook, test), or making it more specific.",
       "stale": "Unused for a while",
       "staleHint": "Not handed out for over {{days}} days and never violated. Check whether it is still useful; archive it if not."
+    },
+    "typeName": {
+      "FEAT": "feature",
+      "BUG": "bug",
+      "ART": "art",
+      "PERF": "performance",
+      "TEST": "test",
+      "RES": "research"
+    },
+    "sentence": {
+      "label": "When it applies",
+      "change": "Change",
+      "done": "Done",
+      "full": "{{scope}}: {{parts}}.",
+      "types": "For {{types}} work from now on",
+      "allTypes": "For any work from now on",
+      "or": ", ",
+      "comma": ", ",
+      "plan": "remind the manager when creating tasks",
+      "assign": "remind when assigning",
+      "verdict": "remind at review",
+      "verdictMust": "check item by item at review",
+      "tool": "remind when calling {{name}}",
+      "none": "Never handed out on its own; only found by search."
+    },
+    "widened": "Added {{added}} automatically (a violation found at {{taskId}} review, and it was not handed out then)",
+    "playbook": {
+      "show": "View playbook: {{path}}",
+      "hide": "Hide playbook",
+      "loading": "Loading…",
+      "missing": "Could not read this playbook."
+    },
+    "newDialog": {
+      "open": "New",
+      "title": "New memory",
+      "description": "Write down the lesson or practice. The platform drafts when it applies and shows you one sentence; save if it reads right.",
+      "category": "Category",
+      "bodyHint": "One or two sentences: when to follow it and why.",
+      "playbook": "Full playbook (optional)",
+      "playbookHint": "Put the full steps here. At the right moment the whole text is handed to the working window. Up to 32KB.",
+      "saved": "Saved and in effect."
     }
   },
   "shortcut": {

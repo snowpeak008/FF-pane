@@ -222,6 +222,9 @@ export function encodeMemoryEntryFile(entry: MemoryEntry): string {
   if (entry.level !== undefined) {
     frontmatter["level"] = entry.level;
   }
+  if (entry.playbook !== undefined) {
+    frontmatter["playbook"] = entry.playbook;
+  }
   return encodeFrontmatterDocument({
     frontmatter,
     body: encodeTitledMarkdownBody(entry.title, entry.body),
@@ -366,6 +369,16 @@ export function decodeMemoryEntryFile(
   if (rawLevel !== undefined && !isMemoryLevel(rawLevel)) {
     return invalid("level", `非法枚举值「${String(rawLevel)}」，合法值: remind | must`);
   }
+  // 做法文档（做法固定下来计划 §2.3）：只收 .ffpane/playbooks/ 下的 .md，不许 ..。
+  const rawPlaybook = fm["playbook"];
+  if (
+    rawPlaybook !== undefined &&
+    (typeof rawPlaybook !== "string" ||
+      !/^\.ffpane\/playbooks\/[^\\/]+\.md$/.test(rawPlaybook) ||
+      rawPlaybook.includes(".."))
+  ) {
+    return invalid("playbook", "必须是 .ffpane/playbooks/<名字>.md");
+  }
   const when: MemoryWhen | undefined =
     whenTypes === undefined && whenMoments === undefined
       ? undefined
@@ -393,6 +406,7 @@ export function decodeMemoryEntryFile(
     ...(tags === undefined ? {} : { tags }),
     ...(when === undefined ? {} : { when }),
     ...(rawLevel === undefined ? {} : { level: rawLevel }),
+    ...(rawPlaybook === undefined ? {} : { playbook: rawPlaybook }),
   };
   return { ok: true, value: entry };
 }

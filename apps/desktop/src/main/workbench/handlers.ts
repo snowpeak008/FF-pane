@@ -476,8 +476,6 @@ export async function createWorkbenchCliLayer(
   const codexClaimer = new CodexSessionClaimer();
   const tokenRegistry = createWindowTokenRegistry();
   const authRegistry = options.authRegistry ?? createWorkbenchAuthRegistry();
-  /** 记忆按时机送达（docs/记忆按时机送达计划.md）。 */
-  const memoryServe = createMemoryServe();
   const ownsMemoryIndex = options.memoryIndex === undefined;
   const memoryIndex =
     options.memoryIndex ??
@@ -486,6 +484,10 @@ export async function createWorkbenchCliLayer(
       revealSecret: (ref) => secrets.revealSecret(ref),
       log: (message) => console.log(message),
     });
+  /** 记忆按时机送达（docs/记忆按时机送达计划.md）；验收时补了时机的条目通知索引。 */
+  const memoryServe = createMemoryServe({
+    saved: (projectRoot, entry) => memoryIndex.entrySaved(projectRoot, entry),
+  });
   const layouts = createWorkbenchLayoutStore(layout.workbenchLayoutsFile);
   const resourcesDir = resolveWorkbenchRoleResourcesDir({
     isPackaged: app.isPackaged,

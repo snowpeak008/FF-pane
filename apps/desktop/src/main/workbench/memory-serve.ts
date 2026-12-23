@@ -7,15 +7,23 @@
  *
  * 违反次数和最近一次递出的时间记在 .workbench/memory/usage.json，不写进记忆文件（不然每派一次活都改一遍）。
  * 上半部分是纯函数，createMemoryServe 负责读写文件。
+ *
+ * 做法固定下来（docs/做法固定下来计划.md，2026-12-24）：记忆可以挂一份做法文档（.ffpane/playbooks/），
+ * 递出去时连全文一起附上；验收时写进 violated 的条目，当时没递给这类任务的，平台把这类任务补进它的时机。
  */
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import type { MemoryEntry, MemoryMoment } from "@ff-pane/shared";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import {
+  MEMORY_PLAYBOOK_DIR,
+  MEMORY_PLAYBOOK_MAX_BYTES,
+  type MemoryEntry,
+  type MemoryMoment,
+} from "@ff-pane/shared";
 
 export { MEMORY_REPEAT_VIOLATIONS, MEMORY_STALE_DAYS, memoryUsageHints } from "@ff-pane/shared";
 
-import { listEntries, resolveProjectLayout } from "@ff-pane/storage";
+import { listEntries, resolveProjectLayout, saveEntry } from "@ff-pane/storage";
 
 /** 一次最多递这么多条。 */
 export const MEMORY_SERVE_MAX_ITEMS = 8;
@@ -25,10 +33,23 @@ export const MEMORY_SERVE_MAX_BYTES = 4 * 1024;
 export const MEMORY_CATALOG_MAX_BYTES = 4 * 1024;
 /** 验收清单里每条回答的备注上限。 */
 export const MEMORY_CHECK_NOTE_MAX_CHARS = 200;
+/** 一次递出去附上的做法全文，UTF-8 合计不超过这么多；再多的只附路径。 */
+export const PLAYBOOK_INLINE_MAX_BYTES = 8 * 1024;
+/** 每条记忆最多记这么多次「自动补了时机」。 */
+const WIDENED_KEEP = 10;
+
+/** 验收时发现违反、当时没递给这类任务，平台自动补的时机（记忆页标出来）。 */
+export interface MemoryWidened {
+  readonly at: number;
+  readonly taskId: string;
+  /** 补了什么：任务类型（如 ART），或 assign（原来没有时机，补上派活时）。 */
+  readonly added: readonly string[];
+}
 
 export interface MemoryUsage {
   readonly lastServed?: number;
   readonly violations?: number;
+  readonly widened?: readonly MemoryWidened[];
 }
 
 export type MemoryUsageMap = Readonly<Record<string, MemoryUsage>>;
@@ -105,10 +126,16 @@ export function pickServedMemories(
   return out;
 }
 
-/** 递出去的那一段文字。没有条目返回 undefined。 */
+/** 递出去时一条记忆挂着的做法：全文，或者放不下时只给路径。 */
+export type ServedPlaybook =
+  | { readonly kind: "inline"; readonly path: string; readonly text: string }
+  | { readonly kind: "path"; readonly path: string };
+
+/** 递出去的那一段文字。没有条目返回 undefined。playbooks：记忆编号 → 做法。 */
 export function renderServedMemories(
   entries: readonly MemoryEntry[],
   query: ServeQuery,
+  playbooks: ReadonlyMap<string, ServedPlaybook> = new Map(),
 ): string | undefined {
   if (entries.length === 0) {
     return undefined;
@@ -127,8 +154,58 @@ export function renderServedMemories(
     if (body !== "") {
       lines.push(...body.split("\n").map((line) => `   ${line}`));
     }
+    const playbook = playbooks.get(entry.id);
+    if (playbook?.kind === "inline") {
+      lines.push(
+        `   〔做法：${playbook.path}，照着做〕`,
+        ...playbook.text
+          .trimEnd()
+          .split("\n")
+          .map((line) => `   ${line}`),
+        "   〔做法完〕",
+      );
+    } else if (playbook?.kind === "path") {
+      lines.push(`   〔做法写在 ${playbook.path}，先读这份再动手〕`);
+    }
   });
   return lines.join("\n");
+}
+
+/**
+ * 验收时发现违反、但这条当时没递给这类任务：把这类任务补进它的时机。
+ * 限了类型却没有这类 → 加上这类；根本没有时机 → 补上派活时（不限类型的不动类型）。
+ * 不用补返回 undefined。
+ */
+export function widenWhenFor(
+  entry: MemoryEntry,
+  taskType: string | undefined,
+): { readonly entry: MemoryEntry; readonly added: readonly string[] } | undefined {
+  const moments = entry.when?.moments ?? [];
+  const types = entry.when?.types ?? [];
+  const added: string[] = [];
+  let nextMoments = moments;
+  let nextTypes = types;
+  if (moments.length === 0) {
+    nextMoments = ["assign"];
+    added.push("assign");
+  }
+  if (taskType !== undefined && types.length > 0 && !types.includes(taskType)) {
+    nextTypes = [...types, taskType];
+    added.push(taskType);
+  }
+  if (added.length === 0) {
+    return undefined;
+  }
+  return {
+    entry: {
+      ...entry,
+      when: {
+        ...(nextTypes.length > 0 ? { types: nextTypes } : {}),
+        moments: nextMoments,
+      },
+    },
+    added,
+  };
 }
 
 /** 这类任务验收时必须逐条回答的条目。 */
@@ -280,11 +357,22 @@ export async function readMemoryUsage(projectRoot: string): Promise<Record<strin
       const record = value as Record<string, unknown>;
       const lastServed = record["lastServed"];
       const violations = record["violations"];
+      const widened = Array.isArray(record["widened"])
+        ? (record["widened"] as unknown[]).filter(
+            (item): item is MemoryWidened =>
+              item !== null &&
+              typeof item === "object" &&
+              typeof (item as MemoryWidened).at === "number" &&
+              typeof (item as MemoryWidened).taskId === "string" &&
+              Array.isArray((item as MemoryWidened).added),
+          )
+        : [];
       out[id] = {
         ...(typeof lastServed === "number" && Number.isFinite(lastServed) ? { lastServed } : {}),
         ...(typeof violations === "number" && Number.isInteger(violations) && violations > 0
           ? { violations }
           : {}),
+        ...(widened.length > 0 ? { widened } : {}),
       };
     }
     return out;
@@ -320,13 +408,97 @@ export function updateMemoryUsage(
   });
 }
 
+/** 做法文档名规整成文件名：去掉路径和扩展名，去掉不能做文件名的字符。空了返回 undefined。 */
+export function playbookFileName(name: string): string | undefined {
+  const base = (name.split(/[\\/]/).pop() ?? "").replace(/\.md$/i, "").trim();
+  const clean = [...base]
+    .filter((char) => (char.codePointAt(0) ?? 0) >= 0x20 && !'<>:"|?*'.includes(char))
+    .join("")
+    .replace(/\s+/g, "-")
+    .slice(0, 80);
+  return clean === "" || clean === "." || clean === ".." ? undefined : `${clean}.md`;
+}
+
+/** 做法文档的项目内相对路径（写进记忆的 playbook）。 */
+export function playbookRelativePath(fileName: string): string {
+  return `${MEMORY_PLAYBOOK_DIR}/${fileName}`;
+}
+
+/** 相对路径 → 绝对路径；不在项目的做法目录里返回 undefined。 */
+function playbookAbsolute(projectRoot: string, relativePath: string): string | undefined {
+  const dir = resolve(projectRoot, MEMORY_PLAYBOOK_DIR);
+  const full = resolve(projectRoot, relativePath);
+  const rel = relative(dir, full);
+  return rel === "" || rel.startsWith("..") || rel.includes(sep) ? undefined : full;
+}
+
+/** 写做法文档（覆盖同名）。太长或名字不对返回错误说明。 */
+export async function writePlaybook(
+  projectRoot: string,
+  name: string,
+  content: string,
+): Promise<
+  { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string }
+> {
+  const fileName = playbookFileName(name);
+  if (fileName === undefined) {
+    return { ok: false, error: "做法文档要有名字。" };
+  }
+  if (content.trim() === "") {
+    return { ok: false, error: "做法文档不能是空的。" };
+  }
+  if (utf8Bytes(content) > MEMORY_PLAYBOOK_MAX_BYTES) {
+    return {
+      ok: false,
+      error: `做法文档最多 ${MEMORY_PLAYBOOK_MAX_BYTES / 1024}KB，只写步骤和要点，过程记录另放。`,
+    };
+  }
+  const path = playbookRelativePath(fileName);
+  const full = playbookAbsolute(projectRoot, path);
+  if (full === undefined) {
+    return { ok: false, error: "做法文档名字不对。" };
+  }
+  await mkdir(dirname(full), { recursive: true });
+  const temp = `${full}.${process.pid}.tmp`;
+  await writeFile(temp, content.endsWith("\n") ? content : `${content}\n`, "utf8");
+  await rename(temp, full);
+  return { ok: true, path };
+}
+
+/** 读做法文档。读不到、太大、不在做法目录里返回 undefined。 */
+export async function readPlaybook(
+  projectRoot: string,
+  relativePath: string,
+): Promise<string | undefined> {
+  const full = playbookAbsolute(projectRoot, relativePath);
+  if (full === undefined) {
+    return undefined;
+  }
+  try {
+    const info = await stat(full);
+    if (!info.isFile() || info.size > MEMORY_PLAYBOOK_MAX_BYTES) {
+      return undefined;
+    }
+    return await readFile(full, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
 export interface MemoryServe {
   /** 挑出这个时机要递的条目，记下递出时间，返回要附上的文字。没有就返回 undefined。 */
   serve(projectRoot: string, query: ServeQuery): Promise<string | undefined>;
   /** 这类任务验收时的必查条目。 */
   mustChecks(projectRoot: string, types: readonly string[]): Promise<MemoryEntry[]>;
-  /** 验收里没过的必查项，各记一次违反。 */
-  noteViolations(projectRoot: string, ids: readonly string[]): Promise<void>;
+  /**
+   * 验收里没过的必查项、写进 violated 的条目，各记一次违反。
+   * 给了 task 时，当时没递给这类任务的条目把这类任务补进时机，并记下补了什么。
+   */
+  noteViolations(
+    projectRoot: string,
+    ids: readonly string[],
+    task?: { readonly id: string; readonly type?: string },
+  ): Promise<void>;
   /** 开场目录。 */
   catalog(projectRoot: string): Promise<string | undefined>;
 }
@@ -335,6 +507,8 @@ export function createMemoryServe(
   deps: {
     readonly now?: () => number;
     readonly load?: (projectRoot: string) => Promise<readonly MemoryEntry[]>;
+    /** 改了记忆文件（补时机）以后通知索引。 */
+    readonly saved?: (projectRoot: string, entry: MemoryEntry) => Promise<void>;
   } = {},
 ): MemoryServe {
   const now = deps.now ?? Date.now;
@@ -362,18 +536,63 @@ export function createMemoryServe(
           current[entry.id] = { ...current[entry.id], lastServed: at };
         }
       }).catch(() => undefined);
-      return renderServedMemories(picked, query);
+      // 做法全文按顺序附，合计超过上限的只给路径。
+      const playbooks = new Map<string, ServedPlaybook>();
+      let inlineUsed = 0;
+      for (const entry of picked) {
+        if (entry.playbook === undefined) {
+          continue;
+        }
+        const text = await readPlaybook(projectRoot, entry.playbook);
+        if (text !== undefined && inlineUsed + utf8Bytes(text) <= PLAYBOOK_INLINE_MAX_BYTES) {
+          playbooks.set(entry.id, { kind: "inline", path: entry.playbook, text });
+          inlineUsed += utf8Bytes(text);
+        } else {
+          playbooks.set(entry.id, { kind: "path", path: entry.playbook });
+        }
+      }
+      return renderServedMemories(picked, query, playbooks);
     },
     async mustChecks(projectRoot, types) {
       return mustChecksFor(await safeLoad(projectRoot), types, await readMemoryUsage(projectRoot));
     },
-    async noteViolations(projectRoot, ids) {
-      if (ids.length === 0) {
+    async noteViolations(projectRoot, ids, task) {
+      const unique = [...new Set(ids)];
+      if (unique.length === 0) {
         return;
       }
+      // 当时没递给这类任务的，补进时机（改记忆文件），记下补了什么。
+      const widened = new Map<string, readonly string[]>();
+      if (task !== undefined) {
+        const entries = await safeLoad(projectRoot);
+        for (const id of unique) {
+          const entry = entries.find((item) => item.id === id);
+          const next = entry === undefined ? undefined : widenWhenFor(entry, task.type);
+          if (next === undefined) {
+            continue;
+          }
+          try {
+            const saved = { ...next.entry, updatedAt: now() };
+            await saveEntry(resolveProjectLayout(projectRoot), saved);
+            await deps.saved?.(projectRoot, saved);
+            widened.set(id, next.added);
+          } catch {
+            // 写不了记忆文件就只记违反
+          }
+        }
+      }
+      const at = now();
       await updateMemoryUsage(projectRoot, (current) => {
-        for (const id of ids) {
-          current[id] = { ...current[id], violations: (current[id]?.violations ?? 0) + 1 };
+        for (const id of unique) {
+          const added = widened.get(id);
+          const before = current[id]?.widened ?? [];
+          current[id] = {
+            ...current[id],
+            violations: (current[id]?.violations ?? 0) + 1,
+            ...(added !== undefined && task !== undefined
+              ? { widened: [...before, { at, taskId: task.id, added }].slice(-WIDENED_KEEP) }
+              : {}),
+          };
         }
       });
     },

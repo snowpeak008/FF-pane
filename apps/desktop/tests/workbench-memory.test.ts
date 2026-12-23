@@ -2,7 +2,7 @@
  * T10.10：记忆 MCP 的授权、消毒、上限，以及写入后旧注入与索引仍走现有存储。
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -181,6 +181,53 @@ async function call(
   }
   return { text: result.text, isError: result.isError === true, json };
 }
+
+describe("做法固定下来（2026-12-24）", () => {
+  it("不写时机：按 taskId 的类型和正文拟；挂的做法文档写进 .ffpane/playbooks/", async () => {
+    const rootA = tempDir();
+    const { deps, added } = harness(rootA, join(tempDir(), "beta"));
+    const result = await call(deps, "A", "ffpane_memory_add", {
+      category: "rule",
+      title: "测帧口径",
+      body: "性能对比必须用 5 对 ABAB 配对差中位数。",
+      taskId: "TEST-8",
+      playbook: {
+        name: "测帧口径",
+        content: "1. 关掉别的程序\n2. 跑 5 对 ABAB\n3. 取配对差中位数",
+      },
+    });
+    expect(result.isError, result.text).toBe(false);
+    const entry = added[0]?.entry;
+    expect(entry?.when?.types).toEqual(["TEST"]);
+    expect(entry?.when?.moments).toEqual(["assign", "verdict"]);
+    expect(entry?.level).toBe("must");
+    expect(entry?.playbook).toBe(".ffpane/playbooks/测帧口径.md");
+    expect(readFileSync(join(rootA, ".ffpane", "playbooks", "测帧口径.md"), "utf8")).toContain(
+      "ABAB",
+    );
+    expect(result.text).toContain("whenNote");
+  });
+
+  it("写了时机就照写的；做法文档名字不对或太长就拒，也不写文件", async () => {
+    const rootA = tempDir();
+    const { deps, added } = harness(rootA, join(tempDir(), "beta"));
+    await call(deps, "A", "ffpane_memory_add", {
+      category: "lesson",
+      title: "只提醒",
+      body: "必须如此",
+      moments: ["plan"],
+    });
+    expect(added[0]?.entry.when).toEqual({ moments: ["plan"] });
+    const tooBig = await call(deps, "U", "ffpane_memory_add", {
+      category: "lesson",
+      title: "大",
+      body: "x",
+      playbook: { name: "大", content: "长".repeat(20_000) },
+    });
+    expect(tooBig.isError).toBe(true);
+    expect(existsSync(join(rootA, ".ffpane", "playbooks", "大.md"))).toBe(false);
+  });
+});
 
 describe("记忆工具授权", () => {
   it("工具名已挂上", () => {

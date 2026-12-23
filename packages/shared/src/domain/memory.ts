@@ -114,6 +114,74 @@ export interface MemoryEntry {
   readonly when?: MemoryWhen;
   /** 记忆按时机送达计划 §3.1 —— remind 提醒 / must 必查（验收时逐条回答）。缺省 remind。 */
   readonly level?: MemoryLevel;
+  /**
+   * 做法固定下来计划 §2.3 —— 挂着的做法文档（项目内相对路径，`.ffpane/playbooks/<名字>.md`）。
+   * 到了时机，平台把全文和这条记忆一起递出去。
+   */
+  readonly playbook?: string;
+}
+
+/** 做法文档放在项目的这个目录下（相对项目根）。 */
+export const MEMORY_PLAYBOOK_DIR = ".ffpane/playbooks";
+/** 单份做法文档最多这么多字节。 */
+export const MEMORY_PLAYBOOK_MAX_BYTES = 32 * 1024;
+
+/** 拟时机用的任务类型关键词（和任务编号的类型一致）。顺序就是写进 types 的顺序。 */
+const TYPE_HINTS: readonly (readonly [string, RegExp])[] = [
+  ["FEAT", /功能|玩法|系统设计|新系统/],
+  ["BUG", /缺陷|bug|返修|修复|崩溃|报错|回退/i],
+  ["ART", /美术|贴图|建模|模型|特效|材质|效果图|画面|配色|动画/],
+  ["PERF", /性能|帧率|掉帧|卡顿|内存|\bGC\b|耗时|优化|ms\b/i],
+  ["TEST", /测试|回归|冒烟|用例|跑测|单测/],
+  ["RES", /调研|查资料|出方案|对比方案|选型/],
+];
+
+/** 讲「怎么验、查什么」的：验收时逐条检查。 */
+const VERDICT_HINT = /验收|检查|核对|必须|不许|不准|禁止|严禁|不能|务必|一律/;
+/** 讲「怎么拆、怎么排、怎么出方案」的：建任务时递给管理者。 */
+const PLAN_HINT = /拆分|拆成|拆任务|排期|排序|优先级|先后|规划|出方案|派活|分工|并行/;
+
+/** 按来历拟出来的时机（做法固定下来计划 §2.1）。 */
+export interface DraftedMemoryWhen {
+  readonly when: MemoryWhen;
+  readonly level: MemoryLevel;
+}
+
+/**
+ * 按来历给记忆拟一个适用时机，不要人选：
+ * - 在哪条任务里学到的（originType）就适用那类任务；没给就看正文里的关键词，都没有就不限类型；
+ * - 总在派活时递；讲检查、禁止、必须的，验收时也递并设为必查；讲拆分、排期、出方案的，建任务时也递；
+ * - 正文里提到登记过的沙盒外程序（tools，规整过的名字），调用它时也递。
+ */
+export function draftMemoryWhen(input: {
+  readonly title: string;
+  readonly body: string;
+  readonly originType?: string;
+  readonly tools?: readonly string[];
+}): DraftedMemoryWhen {
+  const text = `${input.title}\n${input.body}`;
+  const types =
+    input.originType !== undefined && input.originType !== ""
+      ? [input.originType]
+      : TYPE_HINTS.filter(([, pattern]) => pattern.test(text))
+          .map(([type]) => type)
+          .slice(0, 3);
+  const verdict = VERDICT_HINT.test(text);
+  const moments: MemoryMoment[] = [
+    ...(PLAN_HINT.test(text) ? (["plan"] as const) : []),
+    "assign",
+    ...(verdict ? (["verdict"] as const) : []),
+  ];
+  const lower = text.toLowerCase();
+  for (const tool of input.tools ?? []) {
+    if (tool !== "" && lower.includes(tool.toLowerCase())) {
+      moments.push(`tool:${tool}`);
+    }
+  }
+  return {
+    when: { ...(types.length > 0 ? { types } : {}), moments },
+    level: verdict ? "must" : "remind",
+  };
 }
 
 /**

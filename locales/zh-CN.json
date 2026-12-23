@@ -1450,6 +1450,47 @@
       "repeatedHint": "验收里没做到 {{count}} 次。考虑升级成开场常驻，或做成程序检查（钩子、测试），或把这条写得更具体。",
       "stale": "很久没用到",
       "staleHint": "超过 {{days}} 天没被递出过，也没违反过。看看还有没有用，没用就归档。"
+    },
+    "typeName": {
+      "FEAT": "功能",
+      "BUG": "缺陷",
+      "ART": "美术",
+      "PERF": "性能",
+      "TEST": "测试",
+      "RES": "调研"
+    },
+    "sentence": {
+      "label": "什么时候用",
+      "change": "改",
+      "done": "改好了",
+      "full": "{{scope}}：{{parts}}。",
+      "types": "以后做 {{types}} 类的活",
+      "allTypes": "以后做任何活",
+      "or": "、",
+      "comma": "，",
+      "plan": "建任务时提醒管理者",
+      "assign": "派活时提醒",
+      "verdict": "验收时提醒",
+      "verdictMust": "验收时逐条检查",
+      "tool": "调用 {{name}} 时提醒",
+      "none": "不会主动递出去，只能被搜到。"
+    },
+    "widened": "自动加了 {{added}}（{{taskId}} 验收时发现违反、当时没递过去）",
+    "playbook": {
+      "show": "看做法：{{path}}",
+      "hide": "收起做法",
+      "loading": "正在读…",
+      "missing": "读不到这份做法文档。"
+    },
+    "newDialog": {
+      "open": "新建",
+      "title": "新建记忆",
+      "description": "写清这条经验或做法。什么时候用，平台会按内容拟好给你看一句话，对就保存。",
+      "category": "类别",
+      "bodyHint": "一两句：什么时候按它做、为什么。",
+      "playbook": "做法全文（可选）",
+      "playbookHint": "一整套步骤写在这里。到了时机，全文会一起递给干活的窗口。最多 32KB。",
+      "saved": "已保存，直接生效。"
     }
   },
   "shortcut": {

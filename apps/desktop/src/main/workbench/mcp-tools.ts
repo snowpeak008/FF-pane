@@ -15,6 +15,7 @@ import {
   walkAncestors,
 } from "@ff-pane/core";
 import {
+  draftMemoryWhen,
   isMemoryLevel,
   isMemoryMoment,
   isWorkbenchPermissionLevel,
@@ -64,7 +65,7 @@ import {
   sanitizeMemoryTitle,
   sanitizeSourceWindowTitle,
 } from "./memory-policy";
-import type { MemoryServe } from "./memory-serve";
+import { type MemoryServe, writePlaybook } from "./memory-serve";
 import { MID_TURN_DIGEST_INTRO, planMidTurnInbox } from "./mid-turn-inbox";
 import { parseModelEffortArgs } from "./model-effort";
 import { isLockName, type LockGrant, type NamedLocks } from "./named-locks";
@@ -1423,10 +1424,7 @@ async function sendMessage(
       .serve(caller.projectRoot, { moment: "assign", types: type === undefined ? [] : [type] })
       .catch(() => undefined);
     if (pitfalls !== undefined) {
-      deliveredText =
-        deliveredText.trim() === ""
-          ? pitfalls
-          : `${deliveredText}\n\n${pitfalls}`;
+      deliveredText = deliveredText.trim() === "" ? pitfalls : `${deliveredText}\n\n${pitfalls}`;
     }
   }
   const deliveredBrief = gated.kind === "wake" ? gated.statusPath : brief.path;
@@ -2550,6 +2548,41 @@ async function addMemory(
   if (!when.ok) {
     return fail(when.error);
   }
+  // 做法固定下来（docs/做法固定下来计划.md）：这次是在哪条任务里学到的；挂一份做法文档。
+  const originTaskId = typeof args["taskId"] === "string" ? args["taskId"].trim() : "";
+  const originType = originTaskId === "" ? undefined : parseTaskId(originTaskId)?.type;
+  const playbookArg = args["playbook"];
+  let playbookInput: { readonly name: string; readonly content: string } | undefined;
+  if (playbookArg !== undefined) {
+    const record = (
+      playbookArg !== null && typeof playbookArg === "object" ? playbookArg : {}
+    ) as Record<string, unknown>;
+    if (typeof record["name"] !== "string" || typeof record["content"] !== "string") {
+      return fail(
+        "playbook 要写成 { name, content }：name 是做法的名字，content 是做法全文（步骤和要点）。",
+      );
+    }
+    playbookInput = { name: record["name"], content: record["content"] };
+  }
+  // 时机没写就按来历拟（在哪条任务里学到的、讲的是做还是查、提到了哪个沙盒外程序），不要人选。
+  let drafted = false;
+  let finalWhen = when.when;
+  let finalLevel = when.level;
+  if (finalWhen === undefined && finalLevel === undefined) {
+    const programs =
+      deps.outsidePrograms === undefined
+        ? []
+        : (await deps.outsidePrograms(caller.projectId).catch(() => ({ programs: [] }))).programs;
+    const draft = draftMemoryWhen({
+      title,
+      body: `${body}\n${playbookInput?.content ?? ""}`,
+      ...(originType !== undefined ? { originType } : {}),
+      tools: programs.map(programMomentName),
+    });
+    finalWhen = draft.when;
+    finalLevel = draft.level === "must" ? "must" : undefined;
+    drafted = true;
+  }
   const now = deps.now();
   if (!reserveMemoryAdd(caller.id, now)) {
     return fail(`添加记忆过于频繁，请至少间隔 ${MEMORY_ADD_MIN_INTERVAL_MS / 1000} 秒。`);
@@ -2569,19 +2602,39 @@ async function addMemory(
     },
     createdAt: now,
     updatedAt: now,
-    ...(when.when !== undefined ? { when: when.when } : {}),
-    ...(when.level !== undefined ? { level: when.level } : {}),
+    ...(finalWhen !== undefined ? { when: finalWhen } : {}),
+    ...(finalLevel !== undefined ? { level: finalLevel } : {}),
   };
+  let playbookPath: string | undefined;
+  if (playbookInput !== undefined) {
+    const written = await writePlaybook(
+      caller.projectRoot,
+      playbookInput.name,
+      playbookInput.content,
+    );
+    if (!written.ok) {
+      return fail(written.error);
+    }
+    playbookPath = written.path;
+  }
+  const saved: MemoryEntry =
+    playbookPath === undefined ? entry : { ...entry, playbook: playbookPath };
   try {
-    await deps.addProjectMemory(caller.projectRoot, entry);
+    await deps.addProjectMemory(caller.projectRoot, saved);
   } catch {
     return fail("写入项目记忆失败。");
   }
   return ok({
-    id: entry.id,
-    status: entry.status,
-    category: entry.category,
-    title: entry.title,
+    id: saved.id,
+    status: saved.status,
+    category: saved.category,
+    title: saved.title,
+    ...(saved.when !== undefined ? { when: saved.when } : {}),
+    ...(saved.level !== undefined ? { level: saved.level } : {}),
+    ...(playbookPath !== undefined ? { playbook: playbookPath } : {}),
+    ...(drafted
+      ? { whenNote: "时机是平台按来历拟的，用户在记忆页看那句话确认；不对用户会改。" }
+      : {}),
   });
 }
 

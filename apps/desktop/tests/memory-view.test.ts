@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
   applyMemorySearch,
   applyWhenForm,
+  formToWhen,
   groupByCategory,
   MEMORY_CATEGORY_ORDER,
   matchesMemorySearch,
   normalizeToolName,
   whenFormOf,
+  whenFormOfDraft,
 } from "../src/renderer/src/pages/memory/memory-view";
 
 function entry(overrides: Partial<Record<keyof MemoryEntry, unknown>>): MemoryEntry {
@@ -129,5 +131,26 @@ describe("适用时机编辑（记忆按时机送达）", () => {
     expect(
       applyWhenForm(entry({}), { types: [], moments: ["assign"], tools: "", level: "must" }).ok,
     ).toBe(false);
+  });
+});
+
+describe("新建时拟好的时机（做法固定下来）", () => {
+  it("拟好的 → 编辑框 → 写回，来回一致；必查不带验收不行", () => {
+    const form = whenFormOfDraft({
+      when: { types: ["TEST"], moments: ["assign", "verdict", "tool:unity"] },
+      level: "must",
+    });
+    expect(form).toEqual({
+      types: ["TEST"],
+      moments: ["assign", "verdict"],
+      tools: "unity",
+      level: "must",
+    });
+    expect(formToWhen(form)).toEqual({
+      ok: true,
+      when: { types: ["TEST"], moments: ["assign", "verdict", "tool:unity"] },
+      level: "must",
+    });
+    expect(formToWhen({ ...form, moments: ["assign"] }).ok).toBe(false);
   });
 });
