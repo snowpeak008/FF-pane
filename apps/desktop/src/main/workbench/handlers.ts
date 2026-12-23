@@ -252,7 +252,11 @@ import {
 import { createTaskBoardWatcher, readTaskBoard, readTaskDetail } from "./task-board";
 import { applyTransition, type TaskAllow } from "./task-ledger";
 import { readOpenLedger, updateLedger } from "./task-ledger-store";
-import { ledgerListForManager, returnTasksOfClosedWindow } from "./task-tools";
+import {
+  ledgerListForManager,
+  returnTasksOfClosedWindow,
+  setTaskPriorityByUser,
+} from "./task-tools";
 import { createTeamDigest, digestRelativePath } from "./team-digest";
 import {
   appendThreadRecord,
@@ -293,6 +297,7 @@ export interface WorkbenchCliLayer {
     | "workbench:get-canvas-pending"
     | "workbench:get-task-board"
     | "workbench:get-task-detail"
+    | "workbench:set-task-priority"
     | "workbench:canvas-edit"
     | "workbench:save-canvas-marked"
     | "workbench:remove-canvas-image"
@@ -3362,6 +3367,14 @@ export async function createWorkbenchCliLayer(
     "workbench:get-task-detail": async (request) => ({
       detail:
         (await readTaskDetail(await projectRootOf(request.projectId), request.taskId)) ?? null,
+    }),
+    "workbench:set-task-priority": async (request) => ({
+      ok: await setTaskPriorityByUser(
+        await projectRootOf(request.projectId),
+        request.taskId,
+        request.priority,
+        Date.now,
+      ),
     }),
     "workbench:get-canvas": async (request) => {
       const root = await projectRootOf(request.projectId);

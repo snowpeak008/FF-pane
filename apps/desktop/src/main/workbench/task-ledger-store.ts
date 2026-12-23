@@ -22,6 +22,8 @@ import {
   type LedgerTask,
   maxTaskSeq,
   parseTaskId,
+  priorityOf,
+  settleLedger,
   sortForManager,
   TASK_TYPES,
   type TaskType,
@@ -205,7 +207,14 @@ export function renderLedgerView(tasks: readonly LedgerTask[]): string {
           ? `，负责：外链 ${task.assignee.title}${task.status === "todo" || task.status === "rework" ? "（等它来领）" : ""}`
           : `，负责：${task.assignee.title}`;
     const sub = task.parentId !== undefined ? `（子任务，属于 ${task.parentId}）` : "";
-    lines.push(`- [${task.status}] ${task.title}${sub}（${task.id}）${who}`);
+    const derived = task.from !== undefined ? `（从 ${task.from} 来）` : "";
+    const paused =
+      task.status === "paused" && task.pausedReason !== undefined
+        ? `，暂停原因：${task.pausedReason}`
+        : "";
+    lines.push(
+      `- [${task.status}][${priorityOf(task)}] ${task.title}${sub}${derived}（${task.id}）${who}${paused}`,
+    );
     if (task.progress !== undefined && task.progress !== "") {
       lines.push(`  - 执行情况：${task.progress}`);
     }
@@ -287,7 +296,8 @@ export function updateLedger(
         return formatTaskId(type, counters[type]);
       },
     };
-    const next = fn(current.tasks, ids).tasks;
+    // 大任务汇总、未完成的放回待检查：所有写账本的路径都在这里整理一遍（2026-12-23）。
+    const next = settleLedger(fn(current.tasks, ids).tasks, now());
     const open = next.filter((task) => isTaskOpen(task.status));
     const closed = next.filter((task) => !isTaskOpen(task.status));
     const at = now();

@@ -10,13 +10,36 @@
 /** 账本里的状态（和 main/workbench/task-ledger.ts 的 TASK_STATUSES 一致）。 */
 export type TaskBoardStatus =
   | "todo"
+  | "paused"
   | "doing"
   | "submitted"
   | "rework"
+  | "incomplete"
   | "blocked"
   | "failed"
   | "done"
   | "cancelled";
+
+/** 优先级（和 main/workbench/task-ledger.ts 的 TASK_PRIORITIES 一致）。没写按 medium。 */
+export const TASK_BOARD_PRIORITIES = ["urgent", "high", "medium", "low"] as const;
+export type TaskBoardPriority = (typeof TASK_BOARD_PRIORITIES)[number];
+
+export function isTaskBoardPriority(value: unknown): value is TaskBoardPriority {
+  return typeof value === "string" && (TASK_BOARD_PRIORITIES as readonly string[]).includes(value);
+}
+
+const PRIORITY_ORDER: Readonly<Record<TaskBoardPriority, number>> = {
+  urgent: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+export function boardPriorityOf(item: {
+  readonly priority?: TaskBoardPriority;
+}): TaskBoardPriority {
+  return item.priority ?? "medium";
+}
 
 /** 清单里的一条（只带显示要用的字段，不带任务说明和时间线）。 */
 export interface TaskBoardItem {
@@ -30,6 +53,12 @@ export interface TaskBoardItem {
   readonly progress?: string;
   /** 子任务属于哪条。 */
   readonly parentId?: string;
+  /** 优先级；没写按 medium。 */
+  readonly priority?: TaskBoardPriority;
+  /** 从哪条任务做出来的（衍生任务）。 */
+  readonly from?: string;
+  /** 暂停的原因。 */
+  readonly pausedReason?: string;
   /** 管理者在这个任务里允许的做法、文件类型、下载（§9.3）。 */
   readonly allow?: {
     readonly recipes?: readonly string[];
@@ -50,16 +79,18 @@ export function taskTypeOfId(id: string): TaskBoardType | undefined {
     : undefined;
 }
 
-/** 按类型和关键字（编号或标题，不分大小写）筛。type 为 undefined 是全部。 */
+/** 按类型、优先级和关键字（编号或标题，不分大小写）筛。type、priority 为 undefined 是全部。 */
 export function filterTaskBoard(
   items: readonly TaskBoardItem[],
   type: TaskBoardType | undefined,
   query: string,
+  priority?: TaskBoardPriority,
 ): readonly TaskBoardItem[] {
   const needle = query.trim().toLowerCase();
   return items.filter(
     (item) =>
       (type === undefined || taskTypeOfId(item.id) === type) &&
+      (priority === undefined || boardPriorityOf(item) === priority) &&
       (needle === "" ||
         item.id.toLowerCase().includes(needle) ||
         item.title.toLowerCase().includes(needle)),
@@ -91,7 +122,7 @@ export interface TaskBoardDetail extends TaskBoardItem {
   readonly events: readonly TaskDetailEvent[];
 }
 
-export type TaskBoardGroupKey = "doing" | "review" | "todo" | "stuck" | "done";
+export type TaskBoardGroupKey = "doing" | "review" | "todo" | "stuck" | "paused" | "done";
 
 /** 分组的先后，也是显示的先后。 */
 export const TASK_BOARD_GROUPS: readonly TaskBoardGroupKey[] = [
@@ -99,19 +130,26 @@ export const TASK_BOARD_GROUPS: readonly TaskBoardGroupKey[] = [
   "review",
   "todo",
   "stuck",
+  "paused",
   "done",
 ];
 
-/** 状态归到哪一组：返工算进行中（又回到执行者手里了），失败算卡住（管理者必须处理）。 */
+/**
+ * 状态归到哪一组：返工、未完成（主体做完、衍生任务还在做）算开发中，失败算卡住（管理者必须处理），
+ * 暂停单独一组（默认折起来）。
+ */
 export function taskGroupOf(status: TaskBoardStatus): TaskBoardGroupKey {
   switch (status) {
     case "doing":
     case "rework":
+    case "incomplete":
       return "doing";
     case "submitted":
       return "review";
     case "todo":
       return "todo";
+    case "paused":
+      return "paused";
     case "blocked":
     case "failed":
       return "stuck";
@@ -127,7 +165,7 @@ export interface TaskBoardGroup {
 }
 
 /**
- * 按状态分组，每组里最近更新的在前（时间一样按编号排，结果稳定）。
+ * 按状态分组，每组里优先级高的在前，同一档里最近更新的在前（时间一样按编号排，结果稳定）。
  * 同一个编号出现两次（归档和未完成两边都有），留更新时间晚的那条。空的组也返回，界面决定显不显示。
  */
 export function groupTaskBoard(items: readonly TaskBoardItem[]): readonly TaskBoardGroup[] {
@@ -147,7 +185,10 @@ export function groupTaskBoard(items: readonly TaskBoardItem[]): readonly TaskBo
   return TASK_BOARD_GROUPS.map((key) => ({
     key,
     items: (byGroup.get(key) ?? []).sort(
-      (a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      (a, b) =>
+        PRIORITY_ORDER[boardPriorityOf(a)] - PRIORITY_ORDER[boardPriorityOf(b)] ||
+        b.updatedAt - a.updatedAt ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     ),
   }));
 }
@@ -185,7 +226,9 @@ export function nestTaskGroup(items: readonly TaskBoardItem[]): readonly TaskBoa
     }
   }
   const byRecent = (a: TaskBoardItem, b: TaskBoardItem, aAt: number, bAt: number): number =>
-    bAt - aAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    PRIORITY_ORDER[boardPriorityOf(a)] - PRIORITY_ORDER[boardPriorityOf(b)] ||
+    bAt - aAt ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const latestOf = (item: TaskBoardItem): number =>
     Math.max(item.updatedAt, ...(children.get(item.id) ?? []).map((child) => child.updatedAt));
   const rows: TaskBoardRow[] = [];
@@ -205,7 +248,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-/** 没完成的任务多久没更新算「久没动静」，清单里标出来。 */
+/** 没完成的任务多久没更新算「久没动静」，清单里标出来（Tony 2026-12-23 定 48 小时）。 */
 export const TASK_STALE_MS = 2 * DAY;
 
 export type TaskAge =
@@ -227,7 +270,8 @@ export function taskAgeOf(at: number, now: number): TaskAge {
   return { unit: "days", count: Math.floor(diff / DAY) };
 }
 
-/** 没完成、而且超过 TASK_STALE_MS 没更新。 */
+/** 没完成、没暂停，而且超过 TASK_STALE_MS 没更新。暂停的本来就不动，不算。 */
 export function isTaskStale(item: TaskBoardItem, now: number): boolean {
-  return taskGroupOf(item.status) !== "done" && now - item.updatedAt >= TASK_STALE_MS;
+  const group = taskGroupOf(item.status);
+  return group !== "done" && group !== "paused" && now - item.updatedAt >= TASK_STALE_MS;
 }

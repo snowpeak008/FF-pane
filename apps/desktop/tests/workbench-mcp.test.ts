@@ -46,6 +46,7 @@ import {
   sanitizeReminderSummary,
   sanitizeReminderTitle,
 } from "../src/main/workbench/remind";
+import { readOpenLedger, updateLedger } from "../src/main/workbench/task-ledger-store";
 import {
   appendThreadRecord,
   assertProjectFiles,
@@ -749,6 +750,77 @@ describe("清单新增工具", () => {
       ).isError,
     ).toBe(true);
     expect(selfClosed).toEqual(["B"]);
+  });
+});
+
+describe("状态当场更新（2026-12-23）", () => {
+  async function seedTask(root: string, id: string, assignee?: string): Promise<void> {
+    await updateLedger(root, (open) => ({
+      tasks: [
+        ...open,
+        {
+          id,
+          title: `任务 ${id}`,
+          detail: "",
+          acceptance: "验收",
+          status: assignee === undefined ? "todo" : "doing",
+          createdAt: 1,
+          updatedAt: 1,
+          createdBy: { windowId: "A", title: "总管", role: "manager" },
+          ...(assignee !== undefined
+            ? { assignee: { windowId: assignee, title: "子", role: "worker" } }
+            : {}),
+          events: [],
+        },
+      ],
+    }));
+  }
+
+  it("名下有任务时，汇报 done 不带 taskId 被退回并列出任务；带上就当场记成待检查", async () => {
+    const root = tempDir();
+    const { deps } = harness(root);
+    await seedTask(root, "FEAT-1", "B");
+    const bare = await call(deps, "B", "ffpane_report", {
+      status: "done",
+      summary: "做完了",
+      checks: [{ command: "pnpm test", result: "pass" }],
+    });
+    expect(bare.isError).toBe(true);
+    expect(bare.text).toContain("FEAT-1");
+    const named = await call(deps, "B", "ffpane_report", {
+      status: "done",
+      summary: "做完了",
+      taskId: "FEAT-1",
+      checks: [{ command: "pnpm test", result: "pass" }],
+    });
+    expect(named.isError).toBe(false);
+    const { tasks } = await readOpenLedger(root);
+    expect(tasks[0]?.status).toBe("submitted");
+    // progress 不要求带 taskId
+    expect(
+      (await call(deps, "B", "ffpane_report", { status: "progress", summary: "在做" })).isError,
+    ).toBe(false);
+  });
+
+  it("管理者 send_message 带 taskId：任务标成开发中、负责人是收件窗口；别人不能带", async () => {
+    const root = tempDir();
+    const { deps } = harness(root);
+    await seedTask(root, "BUG-3");
+    const sent = await call(deps, "A", "ffpane_send_message", {
+      windowId: "B",
+      text: "去修 BUG-3",
+      taskId: "BUG-3",
+    });
+    expect(sent.isError).toBe(false);
+    const { tasks } = await readOpenLedger(root);
+    expect(tasks[0]?.status).toBe("doing");
+    expect(tasks[0]?.assignee?.windowId).toBe("B");
+    const byWorker = await call(deps, "B", "ffpane_send_message", {
+      windowId: "C",
+      text: "帮我",
+      taskId: "BUG-3",
+    });
+    expect(byWorker.isError).toBe(true);
   });
 });
 

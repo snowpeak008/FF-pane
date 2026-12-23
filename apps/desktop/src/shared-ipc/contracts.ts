@@ -59,7 +59,11 @@ import type {
   WorkbenchRoleManualId,
   WorkbenchWindow,
 } from "@ff-pane/shared";
-import type { TaskBoardDetail, TaskBoardItem } from "../shared/workbench/task-board";
+import type {
+  TaskBoardDetail,
+  TaskBoardItem,
+  TaskBoardPriority,
+} from "../shared/workbench/task-board";
 
 /** 项目级请求基：一律携带项目根路径，主进程据此 resolveProjectLayout。 */
 export interface ProjectScopedRequest {
@@ -2532,6 +2536,17 @@ export interface IpcInvokeContracts {
     request: { readonly projectId: ProjectId; readonly taskId: string };
     response: { readonly detail: TaskBoardDetail | null };
   };
+  /**
+   * 用户在任务清单里改优先级（2026-12-23）。记进时间线，记作「用户」。找不到或已结束的任务 ok 为 false。
+   */
+  "workbench:set-task-priority": {
+    request: {
+      readonly projectId: ProjectId;
+      readonly taskId: string;
+      readonly priority: TaskBoardPriority;
+    };
+    response: { readonly ok: boolean };
+  };
   /** 画板待检查数（T11.0c）。画板按钮一出来就取一次，之后跟着 workbench:canvas-pending 变。 */
   "workbench:get-canvas-pending": {
     request: { readonly projectId: ProjectId };
@@ -3245,6 +3260,7 @@ export const INVOKE_CHANNELS = [
   "workbench:get-canvas-pending",
   "workbench:get-task-board",
   "workbench:get-task-detail",
+  "workbench:set-task-priority",
   "workbench:canvas-edit",
   "workbench:save-canvas-marked",
   "workbench:remove-canvas-image",

@@ -502,21 +502,24 @@
       "unassigned": "还没派出去",
       "subtaskOf": "属于 {{id}}",
       "group": {
-        "doing": "进行中（{{count}}）",
+        "doing": "开发中（{{count}}）",
         "review": "待检查（{{count}}）",
         "todo": "待做（{{count}}）",
         "stuck": "卡住（{{count}}）",
-        "done": "已完成（{{count}}）"
+        "done": "已完成（{{count}}）",
+        "paused": "暂停（{{count}}）"
       },
       "status": {
         "todo": "待做",
-        "doing": "进行中",
+        "doing": "开发中",
         "submitted": "待检查",
         "rework": "返工",
         "blocked": "卡住",
         "failed": "失败",
         "done": "已完成",
-        "cancelled": "已取消"
+        "cancelled": "已取消",
+        "paused": "暂停",
+        "incomplete": "未完成"
       },
       "age": {
         "now": "刚刚",
@@ -535,7 +538,8 @@
         "status": "状态",
         "progress": "执行情况",
         "assignee": "执行人",
-        "updated": "更新"
+        "updated": "更新",
+        "priority": "优先级"
       },
       "type": {
         "all": "全部类型",
@@ -569,8 +573,21 @@
           "rework": "返工",
           "waived": "免检"
         },
-        "verdictText": "{{result}}：{{reason}}"
-      }
+        "verdictText": "{{result}}：{{reason}}",
+        "from": "从哪条来",
+        "pausedReason": "暂停原因"
+      },
+      "priority": {
+        "all": "全部优先级",
+        "urgent": "立即",
+        "high": "高",
+        "medium": "中",
+        "low": "低"
+      },
+      "priorityFilter": "按优先级筛",
+      "priorityFailed": "优先级没改成，任务可能已经结束了。",
+      "fromTask": "从 {{id}} 来",
+      "pausedBecause": "暂停：{{reason}}"
     },
     "drawer": {
       "noProject": "先选一个项目，再打开工作台面板。",

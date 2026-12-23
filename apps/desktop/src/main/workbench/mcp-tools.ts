@@ -107,7 +107,13 @@ import {
   statusPageProblem,
 } from "./status-handoff";
 import { parseTaskId, TASK_TYPES, taskTypeOf } from "./task-ledger";
-import { bookAssignment, bookReport, executeTasksTool, summarizeForManager } from "./task-tools";
+import {
+  bookAssignment,
+  bookReport,
+  executeTasksTool,
+  openTasksAssignedTo,
+  summarizeForManager,
+} from "./task-tools";
 import {
   appendThreadRecord,
   assertProjectFiles,
@@ -1403,7 +1409,26 @@ async function sendMessage(
   if (gated.kind === "silent") {
     return fail(`没有送出，管理者没被叫醒。${statusPageProblem(gated.reason)}`);
   }
-  const deliveredText = gated.kind === "wake" ? gated.text : text;
+  // 带 taskId 派给已有窗口（2026-12-23）：只有现任管理者能记账；这类活的已知坑附在消息后面。
+  const messageTaskId = typeof args["taskId"] === "string" ? args["taskId"].trim() : "";
+  const canBook =
+    messageTaskId !== "" && caller.role === "manager" && deps.isManagerGranted(caller.id);
+  if (messageTaskId !== "" && !canBook) {
+    return fail("只有现任管理者派活时能带 taskId。");
+  }
+  let deliveredText = gated.kind === "wake" ? gated.text : text;
+  if (canBook && deps.memoryServe !== undefined) {
+    const type = parseTaskId(messageTaskId)?.type;
+    const pitfalls = await deps.memoryServe
+      .serve(caller.projectRoot, { moment: "assign", types: type === undefined ? [] : [type] })
+      .catch(() => undefined);
+    if (pitfalls !== undefined) {
+      deliveredText =
+        deliveredText.trim() === ""
+          ? pitfalls
+          : `${deliveredText}\n\n${pitfalls}`;
+    }
+  }
   const deliveredBrief = gated.kind === "wake" ? gated.statusPath : brief.path;
   const record = await persist(
     caller,
@@ -1426,11 +1451,23 @@ async function sendMessage(
     waitSubmit,
   );
   await publishUnread(target, deps);
+  const booked = canBook
+    ? await bookAssignment({
+        projectRoot: caller.projectRoot,
+        taskId: messageTaskId,
+        assignee: { windowId: target.id, title: target.title, role: target.role },
+        ...(deliveredBrief !== undefined ? { briefPath: deliveredBrief } : {}),
+        byTitle: caller.title,
+        now: deps.now,
+        ...(deps.isWindowRunning !== undefined ? { isWindowRunning: deps.isWindowRunning } : {}),
+      })
+    : undefined;
   return ok({
     id: record.id,
     threadFile: record.threadFile,
     delivery,
     deliveryNote: remindDeliveryText(delivery),
+    ...(booked?.note !== undefined ? { taskNote: booked.note } : {}),
   });
 }
 
@@ -1447,6 +1484,16 @@ async function report(
   const summary = args["summary"];
   if (typeof summary !== "string" || summary.trim() === "") {
     return fail("ffpane_report 需要 summary。");
+  }
+  // 名下有任务时，做完、卡住、失败要说是哪一条，账本才能当场更新（2026-12-23）。名下只有一条也不替它猜。
+  const givenTaskId = typeof args["taskId"] === "string" ? args["taskId"].trim() : "";
+  if (status !== "progress" && givenTaskId === "") {
+    const mine = await openTasksAssignedTo(caller.projectRoot, caller.id);
+    if (mine.length > 0) {
+      return fail(
+        `你名下有任务：${mine.map((task) => `${task.id}「${task.title}」（${task.status}）`).join("、")}。汇报 ${status} 要带 taskId 说明是哪一条。这次没有送出，补上 taskId 再报。`,
+      );
+    }
   }
   if (Buffer.byteLength(summary, "utf8") > MESSAGE_MAX_BYTES) {
     return tooLong();

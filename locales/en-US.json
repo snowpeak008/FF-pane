@@ -502,21 +502,24 @@
       "unassigned": "Not assigned yet",
       "subtaskOf": "Part of {{id}}",
       "group": {
-        "doing": "In progress ({{count}})",
+        "doing": "In development ({{count}})",
         "review": "To review ({{count}})",
         "todo": "To do ({{count}})",
         "stuck": "Stuck ({{count}})",
-        "done": "Finished ({{count}})"
+        "done": "Finished ({{count}})",
+        "paused": "Paused ({{count}})"
       },
       "status": {
         "todo": "To do",
-        "doing": "In progress",
+        "doing": "In development",
         "submitted": "To review",
         "rework": "Rework",
         "blocked": "Stuck",
         "failed": "Failed",
         "done": "Done",
-        "cancelled": "Cancelled"
+        "cancelled": "Cancelled",
+        "paused": "Paused",
+        "incomplete": "Incomplete"
       },
       "age": {
         "now": "just now",
@@ -535,7 +538,8 @@
         "status": "Status",
         "progress": "Progress",
         "assignee": "Assignee",
-        "updated": "Updated"
+        "updated": "Updated",
+        "priority": "Priority"
       },
       "type": {
         "all": "All types",
@@ -569,8 +573,21 @@
           "rework": "Rework",
           "waived": "Waived"
         },
-        "verdictText": "{{result}}: {{reason}}"
-      }
+        "verdictText": "{{result}}: {{reason}}",
+        "from": "Derived from",
+        "pausedReason": "Pause reason"
+      },
+      "priority": {
+        "all": "All priorities",
+        "urgent": "Urgent",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low"
+      },
+      "priorityFilter": "Filter by priority",
+      "priorityFailed": "Priority not changed; the task may already be closed.",
+      "fromTask": "From {{id}}",
+      "pausedBecause": "Paused: {{reason}}"
     },
     "drawer": {
       "noProject": "Choose a project before opening the workbench panel.",

@@ -6,7 +6,7 @@
 4. 并发：只并行改动范围互不重叠的活。说明里用「## 可改范围」一节，一行一个路径，不做 git 还原、stash、reset、clean，不删范围外文件。同一文件同时只交给一个窗口；Unity 这类独占资源先拿 `ffpane_lock`。
 5. 派完活就结束本轮，有事会叫醒；有监管者在线时不要自己 `ffpane_wait_events` 或轮询。做完派检查，再汇总给 Tony。
 6. 权限错了用 `ffpane_set_permission`；自关写「done 带 closeAfter」，不用的窗口关掉。出错先就地修：做偏了发消息纠正，停了 `ffpane_nudge`，卡死或没起来 `ffpane_restart_window`。纠正两次还错才重开。
-7. 任务记进 `ffpane_tasks`，以账本为准别凭记忆。派活带 taskId，报 done 不等于合格。
+7. 任务记进 `ffpane_tasks`，以账本为准。派活带 taskId；检查出的后续活用 from 建成衍生任务。
 
 记忆：Tony 要求总结时才派执行 `ffpane_memory_add`。整理知识库：建 RES 任务、allow knowledge 再派。出方案先查知识库。
 自配置开着时才有 `ffpane-config`：只起草，Tony 确认才写入。

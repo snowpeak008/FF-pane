@@ -3,11 +3,18 @@
  * 不碰磁盘，存储见 task-ledger-store.ts。账本用户看不到，只给管理者后台用。
  */
 
+/**
+ * 状态（2026-12-23 按行业做法分大类，docs/任务优先级状态与衍生任务计划.md）：
+ * 没开始 = todo 待做、paused 暂停；在做 = doing 开发中、submitted 待检查、rework 返工、
+ * incomplete 未完成（主体做完、子任务或衍生任务没做完）、blocked 卡住、failed 失败；结束 = done、cancelled。
+ */
 export const TASK_STATUSES = [
   "todo",
+  "paused",
   "doing",
   "submitted",
   "rework",
+  "incomplete",
   "blocked",
   "failed",
   "done",
@@ -24,6 +31,49 @@ export function isTaskStatus(value: unknown): value is TaskStatus {
 
 export function isTaskOpen(status: TaskStatus): boolean {
   return !TASK_CLOSED_STATUSES.includes(status);
+}
+
+/**
+ * 优先级（Tony 2026-12-23 定，按行业做法和状态分开）：
+ * urgent 立即、high 高、medium 中（缺省）、low 低。「停滞」是状态（paused），不是优先级。
+ */
+export const TASK_PRIORITIES = ["urgent", "high", "medium", "low"] as const;
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+export const DEFAULT_TASK_PRIORITY: TaskPriority = "medium";
+
+export function isTaskPriority(value: unknown): value is TaskPriority {
+  return typeof value === "string" && (TASK_PRIORITIES as readonly string[]).includes(value);
+}
+
+const PRIORITY_ZH: Readonly<Record<string, TaskPriority>> = {
+  立即: "urgent",
+  高: "high",
+  中: "medium",
+  低: "low",
+};
+
+/** 读优先级参数：英文或中文（立即、高、中、低）都认。认不出返回 undefined。 */
+export function taskPriorityOf(value: unknown): TaskPriority | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const raw = value.trim().toLowerCase();
+  return isTaskPriority(raw) ? raw : PRIORITY_ZH[raw];
+}
+
+/** 工具说明和报错里用的一句话。 */
+export const PRIORITY_GUIDE = "urgent（立即）、high（高）、medium（中，缺省）、low（低）";
+
+export function priorityOf(task: { readonly priority?: TaskPriority }): TaskPriority {
+  return task.priority ?? DEFAULT_TASK_PRIORITY;
+}
+
+/** 开发中超过这么久没有任何动静（汇报、进度、改状态），标「很久没动」（Tony 定 48 小时）。 */
+export const TASK_STALE_MS = 48 * 60 * 60 * 1000;
+
+/** 开发中、很久没动。只标出来，不改状态。 */
+export function isTaskStale(task: LedgerTask, now: number): boolean {
+  return task.status === "doing" && now - task.updatedAt > TASK_STALE_MS;
 }
 
 export interface TaskParty {
@@ -68,6 +118,15 @@ export interface LedgerTask {
   readonly verdict?: TaskVerdict;
   /** 前一条任务的 id，没 done 就不派这一条。 */
   readonly after?: string;
+  /** 优先级，缺省按 medium（中）。 */
+  readonly priority?: TaskPriority;
+  /**
+   * 从哪条任务做出来的（检查、复检、执行中发现的后续活）。原任务还有没结束的衍生任务就不能结束，
+   * 只能标成 incomplete（未完成）。衍生任务不受「只拆一层」限制。
+   */
+  readonly from?: string;
+  /** 暂停的原因（paused 时必填：等拍板、先放一放、排到后一批……）。 */
+  readonly pausedReason?: string;
   /** 外链任务（assignee.role 为 link）被领走后的租期；过期没回报就收回待领取。 */
   readonly lease?: TaskLease;
   /** 外链最近一次按固定格式的回报（不可信输入，只供检查和判定参考）。 */
@@ -120,11 +179,13 @@ export function isLinkAssignee(task: LedgerTask, linkId?: string): boolean {
 }
 
 const TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
-  todo: ["doing", "blocked", "cancelled"],
-  doing: ["submitted", "blocked", "failed", "todo", "cancelled"],
-  submitted: ["done", "rework", "cancelled"],
-  rework: ["doing", "blocked", "cancelled"],
-  blocked: ["doing", "todo", "failed", "cancelled"],
+  todo: ["doing", "blocked", "paused", "cancelled"],
+  paused: ["todo", "doing", "cancelled"],
+  doing: ["submitted", "blocked", "failed", "todo", "paused", "cancelled"],
+  submitted: ["done", "rework", "incomplete", "cancelled"],
+  rework: ["doing", "blocked", "paused", "cancelled"],
+  incomplete: ["submitted", "rework", "doing", "cancelled"],
+  blocked: ["doing", "todo", "failed", "paused", "cancelled"],
   failed: ["todo", "doing", "cancelled"],
   done: [],
   cancelled: [],
@@ -240,22 +301,43 @@ const MANAGER_RANK: Readonly<Record<TaskStatus, number>> = {
   blocked: 1,
   submitted: 2,
   rework: 3,
-  doing: 4,
-  todo: 5,
-  done: 6,
-  cancelled: 7,
+  incomplete: 4,
+  doing: 5,
+  todo: 6,
+  paused: 7,
+  done: 8,
+  cancelled: 9,
 };
 
-/** 管理者看的顺序：最该处理的在前，同级里更新得早的在前。 */
+const PRIORITY_RANK: Readonly<Record<TaskPriority, number>> = {
+  urgent: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+/**
+ * 管理者看的顺序：先按优先级，同一档里最该处理的状态在前，再按更新得早的在前。
+ * 暂停的不论优先级都排最后（没开始，也不该派）。
+ */
 export function sortForManager(tasks: readonly LedgerTask[]): LedgerTask[] {
   return [...tasks].sort(
-    (a, b) => MANAGER_RANK[a.status] - MANAGER_RANK[b.status] || a.updatedAt - b.updatedAt,
+    (a, b) =>
+      Number(a.status === "paused") - Number(b.status === "paused") ||
+      PRIORITY_RANK[priorityOf(a)] - PRIORITY_RANK[priorityOf(b)] ||
+      MANAGER_RANK[a.status] - MANAGER_RANK[b.status] ||
+      a.updatedAt - b.updatedAt,
   );
 }
 
+/** 有人在做的状态：开发中、待检查、返工、未完成。 */
+const ACTIVE_WORK: readonly TaskStatus[] = ["doing", "submitted", "rework", "incomplete"];
+
 /**
  * 大任务的状态由子任务汇总（取消的不算）：有失败 → failed，有卡住 → blocked，
- * 全部 done → submitted（交给管理者判定），全部 todo → todo，其余 → doing。没有子任务返回 undefined。
+ * 全部 done → submitted（交给管理者判定），有子任务在做（开发中、待检查、返工、未完成）→ doing，
+ * 剩下的是待做、暂停和完成：还有待做的 → todo，只剩暂停的 → paused。没有子任务返回 undefined。
+ * 2026-12-23 修：以前只要不是全待做、全完成就算 doing，没人在做也显示进行中（FEAT-47 现场）。
  */
 export function rollupParentStatus(children: readonly LedgerTask[]): TaskStatus | undefined {
   const live = children.filter((child) => child.status !== "cancelled");
@@ -271,10 +353,55 @@ export function rollupParentStatus(children: readonly LedgerTask[]): TaskStatus 
   if (live.every((child) => child.status === "done")) {
     return "submitted";
   }
-  if (live.every((child) => child.status === "todo")) {
+  if (live.some((child) => ACTIVE_WORK.includes(child.status))) {
+    return "doing";
+  }
+  if (live.some((child) => child.status === "todo")) {
     return "todo";
   }
-  return "doing";
+  return "paused";
+}
+
+/**
+ * 每次写账本前由平台整理一遍（task-ledger-store 的 updateLedger 调）：
+ * - 大任务的状态由子任务汇总；
+ * - 未完成（incomplete）的任务：子任务、衍生任务都结束了，放回待检查，等管理者确认完成；
+ *   还有没结束的，保持未完成（不被汇总改掉）。
+ * 直接改状态、记一笔「平台」，不走转换表（这是汇总，不是谁的操作）。
+ */
+export function settleLedger(tasks: readonly LedgerTask[], now: number): LedgerTask[] {
+  return tasks.map((task) => {
+    if (!isTaskOpen(task.status)) {
+      return task;
+    }
+    let next: TaskStatus | undefined;
+    let note = "由子任务汇总";
+    if (task.status === "incomplete") {
+      if (openDependents(task, tasks).length > 0) {
+        return task;
+      }
+      next = "submitted";
+      note = "子任务、衍生任务都结束了，交管理者确认完成";
+    } else {
+      const kids = tasks.filter((item) => item.parentId === task.id);
+      next = kids.length > 0 ? rollupParentStatus(kids) : undefined;
+    }
+    if (next === undefined || next === task.status) {
+      return task;
+    }
+    const event: TaskEvent = { at: now, by: "平台", from: task.status, to: next, note };
+    return { ...task, status: next, updatedAt: now, events: [...task.events, event] };
+  });
+}
+
+/** 这条任务还没结束的子任务和衍生任务（只看传进来的这批，一般是 active 账本）。 */
+export function openDependents(task: LedgerTask, tasks: readonly LedgerTask[]): LedgerTask[] {
+  return tasks.filter(
+    (item) =>
+      item.id !== task.id &&
+      (item.parentId === task.id || (item.from !== undefined && sameTaskId(item.from, task.id))) &&
+      isTaskOpen(item.status),
+  );
 }
 
 function grams(text: string): Set<string> {

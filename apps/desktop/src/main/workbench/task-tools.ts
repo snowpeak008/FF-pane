@@ -8,21 +8,27 @@ import { type MemoryServe, readCheckAnswers, renderMustChecklist } from "./memor
 import {
   applyTransition,
   canonicalTaskId,
+  DEFAULT_TASK_PRIORITY,
   findOverlapping,
   isTaskOpen,
+  isTaskStale,
   type LedgerTask,
   LINK_ROLE,
   linkWindowId,
+  openDependents,
+  PRIORITY_GUIDE,
   parseTaskId,
-  rollupParentStatus,
+  priorityOf,
   sameTaskId,
   sortForManager,
   TASK_TYPE_GUIDE,
   type TaskAllow,
   type TaskParty,
+  type TaskPriority,
   type TaskStatus,
   type TaskType,
   type TaskVerdict,
+  taskPriorityOf,
   taskTypeOf,
 } from "./task-ledger";
 import { readOpenLedger, type TaskIdIssuer, updateLedger } from "./task-ledger-store";
@@ -36,6 +42,10 @@ export const TASK_ACTIONS = [
   "close",
   "cancel",
   "allow",
+  "prioritize",
+  "pause",
+  "resume",
+  "detach",
 ] as const;
 type TaskAction = (typeof TASK_ACTIONS)[number];
 
@@ -124,7 +134,18 @@ type Outcome = { readonly tasks: LedgerTask[]; readonly result: unknown };
 
 class TaskError extends Error {}
 
-const WRITE_ACTIONS: readonly TaskAction[] = ["add", "split", "assign", "close", "cancel", "allow"];
+const WRITE_ACTIONS: readonly TaskAction[] = [
+  "add",
+  "split",
+  "assign",
+  "close",
+  "cancel",
+  "allow",
+  "prioritize",
+  "pause",
+  "resume",
+  "detach",
+];
 /** 免检直接结束时，先补走到待检查的几步。 */
 const TO_SUBMITTED: Partial<Record<TaskStatus, readonly TaskStatus[]>> = {
   submitted: [],
@@ -164,6 +185,18 @@ function typeArg(value: unknown, name: string): TaskType {
   return type;
 }
 
+/** 优先级参数：不写返回 undefined；写了但认不出就报错。 */
+function priorityArg(value: unknown): TaskPriority | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const priority = taskPriorityOf(value);
+  if (priority === undefined) {
+    throw new TaskError(`priority 只能是 ${PRIORITY_GUIDE}。`);
+  }
+  return priority;
+}
+
 function partyOf(who: { id: string; title: string; role: string }): TaskParty {
   return { windowId: who.id, title: who.title, role: who.role };
 }
@@ -195,18 +228,9 @@ function step(
   return moved.task;
 }
 
-/** 大任务的状态由子任务汇总。 */
-function withRollup(tasks: readonly LedgerTask[], now: number): LedgerTask[] {
-  return tasks.map((parent) => {
-    const kids = tasks.filter((task) => task.parentId === parent.id);
-    const next =
-      kids.length > 0 && isTaskOpen(parent.status) ? rollupParentStatus(kids) : undefined;
-    if (next === undefined || next === parent.status) {
-      return parent;
-    }
-    const event = { at: now, by: "平台", from: parent.status, to: next, note: "由子任务汇总" };
-    return { ...parent, status: next, updatedAt: now, events: [...parent.events, event] };
-  });
+/** 大任务汇总、未完成放回待检查都由 updateLedger 统一做（task-ledger.ts settleLedger）。 */
+function withRollup(tasks: readonly LedgerTask[], _now: number): LedgerTask[] {
+  return [...tasks];
 }
 
 function blank(
@@ -219,10 +243,14 @@ function blank(
   parentId: string | undefined,
   after: string | undefined,
   source: string | undefined,
+  priority: TaskPriority,
+  from: string | undefined,
 ): LedgerTask {
   return {
     id,
     ...(parentId !== undefined ? { parentId } : {}),
+    ...(priority !== DEFAULT_TASK_PRIORITY ? { priority } : {}),
+    ...(from !== undefined ? { from } : {}),
     title,
     detail,
     acceptance,
@@ -241,7 +269,10 @@ function view(task: LedgerTask): Record<string, unknown> {
     id: task.id,
     title: task.title,
     status: task.status,
+    priority: priorityOf(task),
     ...(task.parentId !== undefined ? { parentId: task.parentId } : {}),
+    ...(task.from !== undefined ? { from: task.from } : {}),
+    ...(task.pausedReason !== undefined ? { pausedReason: task.pausedReason } : {}),
     detail: task.detail,
     acceptance: task.acceptance,
     ...(task.assignee !== undefined
@@ -332,11 +363,22 @@ function add(
   const acceptance = need(text(args["acceptance"], 500), "acceptance（验收标准）");
   const parentArg = idArg(args["parentId"]);
   const parentId = parentArg === undefined ? undefined : pick(open, parentArg).id;
+  // 衍生任务（检查、复检、执行中发现的后续活）：写清从哪条来。原任务可以已经结束（归档了）。
+  const fromArg = idArg(args["from"]);
+  const origin =
+    fromArg === undefined ? undefined : open.find((task) => sameTaskId(task.id, fromArg));
+  const from = origin?.id ?? fromArg;
+  const priority =
+    priorityArg(args["priority"]) ??
+    (parentId !== undefined ? priorityOf(pick(open, parentId)) : undefined) ??
+    (origin !== undefined ? priorityOf(origin) : DEFAULT_TASK_PRIORITY);
   if (parentId !== undefined) {
     if (pick(open, parentId).parentId !== undefined) {
-      throw new TaskError("只拆一层：子任务下面不能再挂子任务。");
+      throw new TaskError(
+        "只拆一层：子任务下面不能再挂子任务。要挂在某条子任务名下的后续活，用 from 写成它的衍生任务。",
+      );
     }
-  } else if (args["force"] !== true) {
+  } else if (from === undefined && args["force"] !== true) {
     const same = findOverlapping(open, title, detail);
     if (same.length > 0) {
       const names = same.map((task) => `${task.id}「${task.title}」`).join("、");
@@ -355,8 +397,18 @@ function add(
     parentId,
     idArg(args["after"]),
     text(args["source"], 60),
+    priority,
+    from,
   );
-  return { tasks: [...open, task], result: { created: task.id, title } };
+  return {
+    tasks: [...open, task],
+    result: {
+      created: task.id,
+      title,
+      priority,
+      ...(from !== undefined ? { from } : {}),
+    },
+  };
 }
 
 function split(
@@ -373,10 +425,11 @@ function split(
   }
   // 子任务的类型：每条自己写的 > 这次统一写的 > 父任务的（老编号的父任务没有类型，就必须写）。
   const fallbackType = taskTypeOf(args["type"]) ?? parseTaskId(parentId)?.type;
+  const fallbackPriority = priorityArg(args["priority"]) ?? priorityOf(parent);
   const subs = args["subtasks"];
   if (!Array.isArray(subs) || subs.length < 2 || subs.length > 10) {
     throw new TaskError(
-      "subtasks 要 2 到 10 条，每条写 title、acceptance，可选 type、detail、after（第几条之后，从 1 数）。",
+      "subtasks 要 2 到 10 条，每条写 title、acceptance，可选 type、priority、detail、after（第几条之后，从 1 数）。",
     );
   }
   const made: LedgerTask[] = [];
@@ -400,6 +453,8 @@ function split(
         acceptance,
         parentId,
         prior?.id,
+        undefined,
+        priorityArg(sub["priority"]) ?? fallbackPriority,
         undefined,
       ),
     );
@@ -427,6 +482,11 @@ function assign(
   if (prior !== undefined) {
     throw new TaskError(`要等「${prior.title}」（${prior.id}）做完才能派这一条。`);
   }
+  if (task.status === "paused") {
+    throw new TaskError(
+      `${task.id} 暂停着（${task.pausedReason ?? "没写原因"}），先 resume 改回待做再派。`,
+    );
+  }
   const brief = text(args["brief"], 300);
   const reassigned = reassignTask(task, target, caller.title, now, isWindowRunning);
   if (reassigned !== undefined && !reassigned.ok) {
@@ -435,9 +495,19 @@ function assign(
   const moved =
     reassigned?.task ?? step(task, "doing", caller.title, `派给「${target.title}」`, now);
   const next = { ...moved, assignee: target, ...(brief !== undefined ? { brief } : {}) };
+  const higher = higherPriorityWaiting(task, open);
   return {
     tasks: replace(open, next),
-    result: { taskId: task.id, assignee: target.title, status: "doing" },
+    result: {
+      taskId: task.id,
+      assignee: target.title,
+      status: "doing",
+      ...(higher.length > 0
+        ? {
+            priorityNote: `还有更高优先级的待做没派：${higher.map((item) => `${item.id}（${priorityOf(item)}）`).join("、")}`,
+          }
+        : {}),
+    },
   };
 }
 
@@ -517,14 +587,185 @@ function verdict(
     to: task.status,
     note: `通过：${reason}`,
   };
+  const pending = result === "pass" ? openDependents(task, open) : [];
   const base =
     result === "rework"
       ? step(task, "rework", caller.title, reason, now, given)
-      : { ...task, verdict: given, updatedAt: now, events: [...task.events, event] };
+      : pending.length > 0
+        ? step(
+            task,
+            "incomplete",
+            caller.title,
+            `通过：${reason}；${pendingNote(pending)}`,
+            now,
+            given,
+          )
+        : { ...task, verdict: given, updatedAt: now, events: [...task.events, event] };
   return {
     tasks: replace(open, { ...base, reviewedBy: partyOf(caller) }),
-    result: { taskId: task.id, verdict: result },
+    result: {
+      taskId: task.id,
+      verdict: result,
+      ...(pending.length > 0
+        ? {
+            status: "incomplete",
+            waitingFor: pending.map((item) => `${item.id}（${item.status}）`),
+          }
+        : {}),
+    },
   };
+}
+
+/** 「还有 N 条没做完：…」 */
+function pendingNote(pending: readonly LedgerTask[]): string {
+  return `还有 ${pending.length} 条子任务或衍生任务没做完：${pending.map((item) => `${item.id}（${item.status}）`).join("、")}`;
+}
+
+const PRIORITY_ORDER: Readonly<Record<TaskPriority, number>> = {
+  urgent: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+/** 同类型里比这条优先级高、还没派出去的待做（只提醒，不拦）。 */
+function higherPriorityWaiting(task: LedgerTask, open: readonly LedgerTask[]): LedgerTask[] {
+  const type = parseTaskId(task.id)?.type;
+  const rank = PRIORITY_ORDER[priorityOf(task)];
+  return open.filter(
+    (item) =>
+      item.id !== task.id &&
+      item.status === "todo" &&
+      !open.some((kid) => kid.parentId === item.id) &&
+      PRIORITY_ORDER[priorityOf(item)] < rank &&
+      (type === undefined || parseTaskId(item.id)?.type === type),
+  );
+}
+
+/** 改优先级：taskId 或 taskIds（最多 20 条），写 priority，可写 reason。记进时间线。 */
+function prioritize(
+  caller: TaskToolCaller,
+  args: Args,
+  open: readonly LedgerTask[],
+  now: number,
+): Outcome {
+  const priority = priorityArg(args["priority"]);
+  if (priority === undefined) {
+    throw new TaskError(`要写 priority：${PRIORITY_GUIDE}。`);
+  }
+  const raw = Array.isArray(args["taskIds"]) ? args["taskIds"] : [args["taskId"]];
+  const ids = raw
+    .map(idArg)
+    .filter((id): id is string => id !== undefined)
+    .slice(0, 20);
+  if (ids.length === 0) {
+    throw new TaskError("要写 taskId（或 taskIds）。");
+  }
+  const reason = text(args["reason"], 300);
+  let tasks = [...open];
+  const changed: string[] = [];
+  for (const id of ids) {
+    const task = pick(tasks, id);
+    if (priorityOf(task) === priority) {
+      continue;
+    }
+    const note = `优先级 ${priorityOf(task)} → ${priority}${reason !== undefined ? `：${reason}` : ""}`;
+    const { priority: _old, ...rest } = task;
+    const next: LedgerTask = {
+      ...rest,
+      ...(priority !== DEFAULT_TASK_PRIORITY ? { priority } : {}),
+      updatedAt: now,
+      events: [...task.events, { at: now, by: caller.title, to: task.status, note }],
+    };
+    tasks = replace(tasks, next);
+    changed.push(task.id);
+  }
+  return { tasks, result: { priority, changed } };
+}
+
+/** 暂停：Tony 说先放一放、等拍板、排到后一批。必须写原因；暂停的不能派。 */
+function pause(
+  caller: TaskToolCaller,
+  args: Args,
+  open: readonly LedgerTask[],
+  now: number,
+): Outcome {
+  const task = pick(open, need(idArg(args["taskId"]), "taskId"));
+  const reason = need(
+    text(args["reason"], 300),
+    "reason（暂停原因：等拍板、先放一放、排到哪一批之后……）",
+  );
+  if (open.some((item) => item.parentId === task.id)) {
+    throw new TaskError("大任务的状态由子任务汇总，暂停它的子任务。");
+  }
+  const moved = step(task, "paused", caller.title, `暂停：${reason}`, now);
+  return {
+    tasks: replace(open, { ...moved, pausedReason: reason }),
+    result: { taskId: task.id, status: "paused", reason },
+  };
+}
+
+/** 恢复：暂停的改回待做。 */
+function resume(
+  caller: TaskToolCaller,
+  args: Args,
+  open: readonly LedgerTask[],
+  now: number,
+): Outcome {
+  const task = pick(open, need(idArg(args["taskId"]), "taskId"));
+  if (task.status !== "paused") {
+    throw new TaskError(`${task.id} 现在是 ${task.status}，不是暂停。`);
+  }
+  const moved = step(task, "todo", caller.title, text(args["reason"], 300) ?? "恢复", now);
+  const { pausedReason: _reason, ...rest } = moved;
+  return { tasks: replace(open, rest), result: { taskId: task.id, status: "todo" } };
+}
+
+/** 拆出去：衍生任务不再挡住原任务结束（明确的决定，要写理由，两边时间线都记一笔）。 */
+function detach(
+  caller: TaskToolCaller,
+  args: Args,
+  open: readonly LedgerTask[],
+  now: number,
+): Outcome {
+  const task = pick(open, need(idArg(args["taskId"]), "taskId"));
+  const reason = need(text(args["reason"], 300), "reason（为什么分开做）");
+  if (task.from === undefined) {
+    throw new TaskError(`${task.id} 不是衍生任务（没有 from），不用拆。`);
+  }
+  const originId = task.from;
+  const { from: _from, ...rest } = task;
+  let tasks = replace(open, {
+    ...rest,
+    source: task.source ?? `从 ${originId} 拆出`,
+    updatedAt: now,
+    events: [
+      ...task.events,
+      {
+        at: now,
+        by: caller.title,
+        to: task.status,
+        note: `从 ${originId} 拆出，单独做：${reason}`,
+      },
+    ],
+  });
+  const origin = tasks.find((item) => sameTaskId(item.id, originId));
+  if (origin !== undefined) {
+    tasks = replace(tasks, {
+      ...origin,
+      updatedAt: now,
+      events: [
+        ...origin.events,
+        {
+          at: now,
+          by: caller.title,
+          to: origin.status,
+          note: `衍生任务 ${task.id} 拆出去单独做：${reason}`,
+        },
+      ],
+    });
+  }
+  return { tasks, result: { taskId: task.id, detachedFrom: originId } };
 }
 
 function close(
@@ -535,8 +776,27 @@ function close(
 ): Outcome {
   const task = pick(open, need(idArg(args["taskId"]), "taskId"));
   const reason = text(args["reason"], 500);
-  if (open.some((item) => item.parentId === task.id && isTaskOpen(item.status))) {
-    throw new TaskError("它还有没做完的子任务。");
+  // 不让结束：还有没结束的子任务、衍生任务时，待检查的标成未完成（Tony 2026-12-23），其余直接拒。
+  const pending = openDependents(task, open);
+  if (pending.length > 0) {
+    if (task.status === "submitted" || task.status === "incomplete") {
+      const marked =
+        task.status === "incomplete"
+          ? task
+          : step(task, "incomplete", caller.title, pendingNote(pending), now);
+      return {
+        tasks: replace(open, marked),
+        result: {
+          taskId: task.id,
+          status: "incomplete",
+          waitingFor: pending.map((item) => `${item.id}（${item.status}）`),
+          note: "还有子任务或衍生任务没做完，不能结束，已标成未完成。都结束后平台放回待检查，再来确认完成；确定要分开做，用 detach 把衍生任务拆出去并写理由。",
+        },
+      };
+    }
+    throw new TaskError(
+      `它还有没做完的子任务或衍生任务：${pending.map((item) => `${item.id}（${item.status}）`).join("、")}。`,
+    );
   }
   let current = task;
   let waived: TaskVerdict | undefined;
@@ -582,16 +842,21 @@ function typesOfTask(id: string): string[] {
   return type === undefined ? [] : [type];
 }
 
-async function list(caller: TaskToolCaller, deps: TaskToolDeps): Promise<unknown> {
+async function list(caller: TaskToolCaller, deps: TaskToolDeps, args: Args): Promise<unknown> {
   const { tasks, recovered } = await readOpenLedger(caller.projectRoot);
   const open = tasks.filter((task) => isTaskOpen(task.status));
-  const mine =
+  const all =
     caller.role === "worker" ? open.filter((task) => task.assignee?.windowId === caller.id) : open;
+  // 暂停的默认只报个数，免得每次把一堆以后的事背进上下文。
+  const includePaused = args["includePaused"] === true;
+  const pausedCount = all.filter((task) => task.status === "paused").length;
+  const mine = includePaused ? all : all.filter((task) => task.status !== "paused");
+  const now = deps.now();
   // 检查的人一眼看到待检查任务的必查清单，写结论时逐条回答。
   const showChecks = caller.role === "reviewer" || caller.role === "manager";
   const views: Record<string, unknown>[] = [];
   for (const task of sortForManager(mine)) {
-    const base = view(task);
+    const base = { ...view(task), ...attentionOf(task, open, now, deps) };
     if (showChecks && task.status === "submitted" && deps.memoryServe !== undefined) {
       const required = await deps.memoryServe.mustChecks(caller.projectRoot, typesOfTask(task.id));
       if (required.length > 0) {
@@ -604,8 +869,42 @@ async function list(caller: TaskToolCaller, deps: TaskToolDeps): Promise<unknown
   return {
     count: mine.length,
     tasks: views,
+    ...(pausedCount > 0 && !includePaused
+      ? { paused: `另有 ${pausedCount} 条暂停的没列出，要看传 includePaused: true` }
+      : {}),
     ...(recovered ? { note: "账本文件坏了，已用最近一份备份恢复，先核对一遍。" } : {}),
   };
+}
+
+/**
+ * 要管理者留意的：开发中却没人在做（没负责人、负责窗口不在了）、开发中 48 小时没动静、
+ * 未完成在等哪几条。只标出来，不改状态。
+ */
+function attentionOf(
+  task: LedgerTask,
+  open: readonly LedgerTask[],
+  now: number,
+  deps: TaskToolDeps,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (task.status === "doing" && !open.some((item) => item.parentId === task.id)) {
+    const assignee = task.assignee;
+    const gone =
+      assignee === undefined ||
+      (assignee.role !== LINK_ROLE &&
+        deps.isWindowRunning !== undefined &&
+        !deps.isWindowRunning(assignee.windowId));
+    if (gone) {
+      out["attention"] = "没人在做：没有负责窗口，或负责窗口已经不在了。改派、退回待做或暂停。";
+    } else if (isTaskStale(task, now)) {
+      out["attention"] =
+        `很久没动：${Math.floor((now - task.updatedAt) / 3_600_000)} 小时没有汇报和进度。`;
+    }
+  }
+  if (task.status === "incomplete") {
+    out["waitingFor"] = openDependents(task, open).map((item) => `${item.id}（${item.status}）`);
+  }
+  return out;
 }
 
 /**
@@ -703,6 +1002,10 @@ async function change(
         close: () => close(caller, args, open, now),
         cancel: () => cancel(caller, args, open, now),
         allow: () => allowTask(caller, args, open, now),
+        prioritize: () => prioritize(caller, args, open, now),
+        pause: () => pause(caller, args, open, now),
+        resume: () => resume(caller, args, open, now),
+        detach: () => detach(caller, args, open, now),
       };
       const done = (handlers[action] ?? (() => ({ tasks: [...open], result: {} })))();
       outcome.value = done.result;
@@ -757,7 +1060,7 @@ export async function executeTasksTool(
   }
   try {
     return ok(
-      named === "list" ? await list(caller, deps) : await change(named, caller, args, deps),
+      named === "list" ? await list(caller, deps, args) : await change(named, caller, args, deps),
     );
   } catch (error) {
     if (error instanceof TaskError) {
@@ -940,6 +1243,66 @@ export async function bookAssignment(input: {
     note = `任务记账失败：${error instanceof Error ? error.message : String(error)}`;
   }
   return note === undefined ? { ok: true } : { ok: false, note };
+}
+
+/**
+ * 这个窗口名下还没结束的任务（暂停的不算）。汇报做完、卡住、失败时要对上其中一条（2026-12-23：
+ * 4443 条汇报里只有约四分之一提到任务编号，账本就跟不上）。读不了账本当作没有。
+ */
+export async function openTasksAssignedTo(
+  projectRoot: string,
+  windowId: string,
+): Promise<readonly LedgerTask[]> {
+  try {
+    const { tasks } = await readOpenLedger(projectRoot);
+    return tasks.filter(
+      (task) =>
+        isTaskOpen(task.status) && task.status !== "paused" && task.assignee?.windowId === windowId,
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** 用户在任务清单里改优先级（记作「用户」）。找不到、已结束或写错优先级返回 false。 */
+export async function setTaskPriorityByUser(
+  projectRoot: string,
+  taskId: string,
+  priority: unknown,
+  now: () => number,
+): Promise<boolean> {
+  const wanted = taskPriorityOf(priority);
+  if (wanted === undefined) {
+    return false;
+  }
+  let changed = false;
+  await updateLedger(
+    projectRoot,
+    (open) => {
+      const task = open.find((item) => sameTaskId(item.id, taskId));
+      if (task === undefined) {
+        return { tasks: [...open] };
+      }
+      changed = true;
+      if (priorityOf(task) === wanted) {
+        return { tasks: [...open] };
+      }
+      const at = now();
+      const { priority: _old, ...rest } = task;
+      const next: LedgerTask = {
+        ...rest,
+        ...(wanted !== DEFAULT_TASK_PRIORITY ? { priority: wanted } : {}),
+        updatedAt: at,
+        events: [
+          ...task.events,
+          { at, by: "用户", to: task.status, note: `优先级 ${priorityOf(task)} → ${wanted}` },
+        ],
+      };
+      return { tasks: replace(open, next) };
+    },
+    now,
+  );
+  return changed;
 }
 
 /** 管理者每轮开始时看的一行：未完成几条、有几条要它处理。 */

@@ -5,7 +5,8 @@
  * - 一行一条：编号、标题、状态、执行情况、执行人、更新时间。编号点一下复制：Tony 直接说编号，管理者就知道是哪条。
  * - 按状态分组（已完成默认折起来），能按类型筛、按编号或标题搜。子任务缩进挂在同组的父任务下面。
  * - 点一行在右边看详情：任务说明、验收标准、检查结论和完整记录（时间线）。详情只在点开时向主进程要这一条。
- * - 只是显示，不能在这里改任务。账本变了跟着更新（workbench:tasks-changed），不弹窗、不抢焦点。
+ * - 只能在详情里改优先级（2026-12-23），别的不在这里改。账本变了跟着更新（workbench:tasks-changed），不弹窗、不抢焦点。
+ * - 有优先级列，能按优先级筛；暂停的单独一组、默认折起来；衍生任务写「从 X 来」。
  */
 
 import type { ProjectId } from "@ff-pane/shared";
@@ -13,15 +14,19 @@ import { type ReactElement, useCallback, useEffect, useRef, useState } from "rea
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
+  boardPriorityOf,
   filterTaskBoard,
   groupTaskBoard,
+  isTaskBoardPriority,
   isTaskStale,
   nestTaskGroup,
+  TASK_BOARD_PRIORITIES,
   TASK_BOARD_TYPES,
   type TaskAge,
   type TaskBoardDetail,
   type TaskBoardGroupKey,
   type TaskBoardItem,
+  type TaskBoardPriority,
   type TaskBoardType,
   taskAgeOf,
 } from "../../../../shared/workbench/task-board";
@@ -36,7 +41,16 @@ const GROUP_DOT: Readonly<Record<TaskBoardGroupKey, string>> = {
   review: "bg-warning",
   todo: "bg-border-strong",
   stuck: "bg-danger",
+  paused: "bg-fg-subtle",
   done: "bg-success",
+};
+
+/** 优先级的样子：立即、高醒目，中、低淡一些。 */
+const PRIORITY_STYLE: Readonly<Record<TaskBoardPriority, string>> = {
+  urgent: "border-danger-border bg-danger-surface text-danger-text",
+  high: "border-warning-border bg-warning-surface text-warning-text",
+  medium: "border-border text-fg-muted",
+  low: "border-border text-fg-subtle",
 };
 
 /** 「几分钟前」每分钟刷新一次。 */
@@ -79,8 +93,11 @@ function TaskBoard({ projectId }: { readonly projectId: ProjectId }): ReactEleme
   const projectRef = useRef(projectId);
   projectRef.current = projectId;
   /** 折起来的组；已完成默认折起来。 */
-  const [folded, setFolded] = useState<ReadonlySet<TaskBoardGroupKey>>(() => new Set(["done"]));
+  const [folded, setFolded] = useState<ReadonlySet<TaskBoardGroupKey>>(
+    () => new Set(["done", "paused"]),
+  );
   const [typeFilter, setTypeFilter] = useState<TaskBoardType | undefined>(undefined);
+  const [priorityFilter, setPriorityFilter] = useState<TaskBoardPriority | undefined>(undefined);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const now = useNow();
@@ -140,9 +157,9 @@ function TaskBoard({ projectId }: { readonly projectId: ProjectId }): ReactEleme
 
   const all = items ?? [];
   const openCount = groupTaskBoard(all)
-    .filter((group) => group.key !== "done")
+    .filter((group) => group.key !== "done" && group.key !== "paused")
     .reduce((sum, group) => sum + group.items.length, 0);
-  const groups = groupTaskBoard(filterTaskBoard(all, typeFilter, query));
+  const groups = groupTaskBoard(filterTaskBoard(all, typeFilter, query, priorityFilter));
   const shownCount = groups.reduce((sum, group) => sum + group.items.length, 0);
 
   const ageText = (age: TaskAge): string =>
@@ -199,7 +216,28 @@ function TaskBoard({ projectId }: { readonly projectId: ProjectId }): ReactEleme
                 {t("workbench.taskBoard.subtaskOf", { id: item.parentId })}
               </span>
             ) : null}
+            {item.from !== undefined ? (
+              <span className="block truncate text-[11px] text-fg-muted" data-testid="task-from">
+                {t("workbench.taskBoard.fromTask", { id: item.from })}
+              </span>
+            ) : null}
+            {item.status === "paused" && item.pausedReason !== undefined ? (
+              <span className="block truncate text-[11px] text-fg-muted" title={item.pausedReason}>
+                {t("workbench.taskBoard.pausedBecause", { reason: item.pausedReason })}
+              </span>
+            ) : null}
           </button>
+        </td>
+        <td className="px-2 py-1.5">
+          <span
+            className={cn(
+              "inline-block rounded-sm border px-1.5 py-0.5 text-[11px]",
+              PRIORITY_STYLE[boardPriorityOf(item)],
+            )}
+            data-testid="task-priority"
+          >
+            {t(`workbench.taskBoard.priority.${boardPriorityOf(item)}`)}
+          </span>
         </td>
         <td className="whitespace-nowrap px-2 py-1.5 text-[12px]" data-testid="task-status">
           {t(`workbench.taskBoard.status.${item.status}`)}
@@ -263,6 +301,24 @@ function TaskBoard({ projectId }: { readonly projectId: ProjectId }): ReactEleme
           {TASK_BOARD_TYPES.map((type) => (
             <option key={type} value={type}>
               {t(`workbench.taskBoard.type.${type}`)}
+            </option>
+          ))}
+        </select>
+        <select
+          className="h-8 rounded-md border border-border bg-surface px-2 text-sm"
+          aria-label={t("workbench.taskBoard.priorityFilter")}
+          data-testid="task-priority-filter"
+          value={priorityFilter ?? ""}
+          onChange={(event) =>
+            setPriorityFilter(
+              isTaskBoardPriority(event.target.value) ? event.target.value : undefined,
+            )
+          }
+        >
+          <option value="">{t("workbench.taskBoard.priority.all")}</option>
+          {TASK_BOARD_PRIORITIES.map((priority) => (
+            <option key={priority} value={priority}>
+              {t(`workbench.taskBoard.priority.${priority}`)}
             </option>
           ))}
         </select>
@@ -337,6 +393,7 @@ function TaskBoard({ projectId }: { readonly projectId: ProjectId }): ReactEleme
                         <colgroup>
                           <col className="w-28" />
                           <col />
+                          <col className="w-14" />
                           <col className="w-20" />
                           <col className="w-[30%]" />
                           <col className="w-36" />
@@ -349,6 +406,9 @@ function TaskBoard({ projectId }: { readonly projectId: ProjectId }): ReactEleme
                             </th>
                             <th className="px-2 py-1 font-normal">
                               {t("workbench.taskBoard.column.title")}
+                            </th>
+                            <th className="px-2 py-1 font-normal">
+                              {t("workbench.taskBoard.column.priority")}
                             </th>
                             <th className="px-2 py-1 font-normal">
                               {t("workbench.taskBoard.column.status")}
@@ -428,6 +488,17 @@ function TaskDetailPane({
 
   const time = (at: number): string => new Date(at).toLocaleString();
   const status = (value: string): string => t(`workbench.taskBoard.status.${value}`);
+  // 用户改优先级：写进账本，账本一变清单和详情自己会重读。
+  const changePriority = async (priority: TaskBoardPriority): Promise<void> => {
+    const settled = await invokeQuery("workbench:set-task-priority", {
+      projectId,
+      taskId,
+      priority,
+    });
+    if (settled.status === "error" || !settled.data.ok) {
+      toast.error(t("workbench.taskBoard.priorityFailed"));
+    }
+  };
   const field = (label: string, value: string | undefined, testId?: string): ReactElement | null =>
     value === undefined || value === "" ? null : (
       <div className="flex gap-2">
@@ -486,6 +557,34 @@ function TaskDetailPane({
             </h3>
             <dl className="flex flex-col gap-1 text-[12px]">
               {field(t("workbench.taskBoard.column.status"), status(detail.status))}
+              <div className="flex items-center gap-2">
+                <dt className="w-20 shrink-0 text-fg-muted">
+                  {t("workbench.taskBoard.column.priority")}
+                </dt>
+                <dd>
+                  <select
+                    className="h-7 rounded-md border border-border bg-surface px-2 text-[12px]"
+                    aria-label={t("workbench.taskBoard.column.priority")}
+                    data-testid="task-detail-priority"
+                    value={boardPriorityOf(detail)}
+                    disabled={detail.status === "done" || detail.status === "cancelled"}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      if (isTaskBoardPriority(next)) {
+                        void changePriority(next);
+                      }
+                    }}
+                  >
+                    {TASK_BOARD_PRIORITIES.map((priority) => (
+                      <option key={priority} value={priority}>
+                        {t(`workbench.taskBoard.priority.${priority}`)}
+                      </option>
+                    ))}
+                  </select>
+                </dd>
+              </div>
+              {field(t("workbench.taskBoard.detail.from"), detail.from)}
+              {field(t("workbench.taskBoard.detail.pausedReason"), detail.pausedReason)}
               {field(
                 t("workbench.taskBoard.column.assignee"),
                 detail.assignee ?? t("workbench.taskBoard.unassigned"),

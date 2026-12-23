@@ -136,16 +136,23 @@ describe("父任务由子任务汇总", () => {
     ).toBe("blocked");
   });
 
-  it("全部 done → submitted，全部 todo → todo，其余 → doing", () => {
+  it("全部 done → submitted，全部 todo → todo；有子任务在做才 doing，没人在做的是 todo（2026-12-23）", () => {
     expect(rollupParentStatus([task({ status: "done" }), task({ id: "x", status: "done" })])).toBe(
       "submitted",
     );
     expect(rollupParentStatus([task({ status: "todo" }), task({ id: "x", status: "todo" })])).toBe(
       "todo",
     );
+    // 一条完成、一条待做：没人在做，算待做（FEAT-47 现场：以前显示进行中）。
     expect(rollupParentStatus([task({ status: "done" }), task({ id: "x", status: "todo" })])).toBe(
-      "doing",
+      "todo",
     );
+    expect(
+      rollupParentStatus([task({ status: "submitted" }), task({ id: "x", status: "todo" })]),
+    ).toBe("doing");
+    expect(
+      rollupParentStatus([task({ status: "paused" }), task({ id: "x", status: "done" })]),
+    ).toBe("paused");
     // 取消的子任务不拖后腿
     expect(
       rollupParentStatus([task({ status: "done" }), task({ id: "x", status: "cancelled" })]),

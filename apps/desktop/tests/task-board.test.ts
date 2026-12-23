@@ -76,6 +76,26 @@ const item = (id: string, status: TaskBoardItem["status"], updatedAt = 1): TaskB
   updatedAt,
 });
 
+describe("优先级、暂停、未完成（2026-12-23）", () => {
+  it("组里先按优先级、再按更新；能按优先级筛；未完成算开发中，暂停单独一组且不算很久没动", () => {
+    const groups = groupTaskBoard([
+      { ...item("a", "doing", 9), priority: "low" },
+      { ...item("b", "doing", 1), priority: "urgent" },
+      item("c", "incomplete", 5),
+      item("p", "paused", 0),
+    ]);
+    expect(groups[0]?.items.map((entry) => entry.id)).toEqual(["b", "c", "a"]);
+    expect(groups.find((group) => group.key === "paused")?.items.map((entry) => entry.id)).toEqual([
+      "p",
+    ]);
+    const all = [{ ...item("a", "todo"), priority: "high" as const }, item("b", "todo")];
+    expect(filterTaskBoard(all, undefined, "", "high").map((entry) => entry.id)).toEqual(["a"]);
+    expect(filterTaskBoard(all, undefined, "", "medium").map((entry) => entry.id)).toEqual(["b"]);
+    expect(isTaskStale(item("p", "paused", 0), TASK_STALE_MS * 10)).toBe(false);
+    expect(isTaskStale(item("d", "doing", 0), TASK_STALE_MS * 10)).toBe(true);
+  });
+});
+
 describe("分组", () => {
   it("返工算进行中，失败算卡住，取消算已完成", () => {
     expect(taskGroupOf("rework")).toBe("doing");
@@ -91,16 +111,23 @@ describe("分组", () => {
       item("c", "rework", 9),
       item("d", "done", 3),
     ]);
-    expect(groups.map((group) => group.key)).toEqual(["doing", "review", "todo", "stuck", "done"]);
+    expect(groups.map((group) => group.key)).toEqual([
+      "doing",
+      "review",
+      "todo",
+      "stuck",
+      "paused",
+      "done",
+    ]);
     expect(groups[0]?.items.map((entry) => entry.id)).toEqual(["c", "a", "b"]);
     expect(groups[1]?.items).toEqual([]);
-    expect(groups[4]?.items.map((entry) => entry.id)).toEqual(["d"]);
+    expect(groups[5]?.items.map((entry) => entry.id)).toEqual(["d"]);
   });
 
   it("同一编号两边都有，留更新晚的那条", () => {
     const groups = groupTaskBoard([item("x", "doing", 1), item("x", "done", 2)]);
     expect(groups[0]?.items).toEqual([]);
-    expect(groups[4]?.items.map((entry) => entry.status)).toEqual(["done"]);
+    expect(groups[5]?.items.map((entry) => entry.status)).toEqual(["done"]);
   });
 });
 
