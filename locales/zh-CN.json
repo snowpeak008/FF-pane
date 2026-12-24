@@ -1,9 +1,5 @@
 {
   "app": {
-    "loading": "正在获取应用信息…",
-    "loadError": "应用信息获取失败：{{message}}",
-    "version": "版本 {{version}}",
-    "runtime": "Electron {{electron}} · Chromium {{chrome}} · Node {{node}}",
     "memoryWarning": {
       "main": "FF-pane 后台进程占了 {{mb}}MB 内存。建议找个空档关掉重开，窗口会续接。",
       "renderer": "界面占了 {{mb}}MB 内存。建议找个空档关掉重开，窗口会续接。",
@@ -26,13 +22,6 @@
       "quitDetail": "停掉所有终端，对话下次可以续接",
       "quitIdle": "关掉软件",
       "remember": "以后都这样，不再问"
-    }
-  },
-  "capability": {
-    "level": {
-      "yes": "支持",
-      "partial": "部分支持",
-      "no": "不支持"
     }
   },
   "command": {
@@ -98,7 +87,7 @@
       },
       "nav-memory": {
         "title": "转到记忆页",
-        "keywords": "memory habits 记忆 习惯 候选"
+        "keywords": "memory 记忆 候选"
       },
       "nav-knowledge": {
         "title": "转到知识库页",
@@ -178,8 +167,6 @@
     "cancel": "取消",
     "confirm": "确认",
     "close": "关闭",
-    "yes": "是",
-    "no": "否",
     "retry": "重试",
     "copy": "复制",
     "copied": "已复制",
@@ -1092,14 +1079,6 @@
       "loadError": "读取失败",
       "error": "保存 AI 输出语言失败"
     },
-    "contextWarn": {
-      "title": "上下文阈值提醒",
-      "label": "提醒阈值",
-      "hint": "会话上下文用量达到模型窗口的该比例时，会话页横幅建议轻装重开。",
-      "optionPercent": "{{percent}}%",
-      "loadError": "读取失败",
-      "error": "保存上下文阈值失败"
-    },
     "workbenchLimit": {
       "title": "工作台窗口",
       "label": "同时运行上限",
@@ -1241,101 +1220,6 @@
         "createTitle": "新建配置"
       }
     },
-    "profiles": {
-      "title": "Agent Profile",
-      "subtitle": "先选本地 CLI 或中转网址，再选 Runtime、角色与权限。",
-      "new": "新建 Profile",
-      "empty": "还没有 Profile。新建一个以绑定角色与模型（需先在上方建好 Provider）。",
-      "loadError": "读取 Profile 列表失败",
-      "saved": "已保存「{{name}}」",
-      "removed": "已删除「{{name}}」",
-      "removeError": "删除 Profile 失败",
-      "editLabel": "编辑「{{name}}」",
-      "removeLabel": "删除「{{name}}」",
-      "role": {
-        "planner": "规划者",
-        "worker": "执行者",
-        "reviewer": "审查者"
-      },
-      "edit": {
-        "title": "编辑 Profile",
-        "description": "落盘前会校验 Provider 引用、模型、角色与权限。"
-      },
-      "field": {
-        "name": "名称",
-        "connectionMode": "连法",
-        "connectionModeHint": "本地 CLI 走本机登录；中转走你单独配好的网址。DeepSeek 只有中转。",
-        "selectConnection": "选择连法",
-        "connectionLocal": "本地 CLI",
-        "connectionRelay": "中转网址",
-        "runtime": "Runtime",
-        "selectRuntime": "选择 Runtime",
-        "provider": "中转来源",
-        "selectProvider": "选择带网址的来源",
-        "providerRelayHint": "只列出填了独立网址的来源。DeepSeek 在这里选。",
-        "providerLocalHint": "本机登录，不填网址。保存时自动绑定。",
-        "providerLocalValue": "本机 CLI 登录",
-        "model": "模型",
-        "modelDefault": "（用 Provider 默认）",
-        "modelCliDefault": "（用 CLI 默认模型）",
-        "modelCliDefaultHint": "留空使用 CLI 默认模型（派发时不传模型参数）。",
-        "defaultRole": "默认角色",
-        "outputLanguage": "输出语言",
-        "outputFollowGlobal": "跟随全局",
-        "permission": "权限预设",
-        "reasoningEffort": "推理强度",
-        "reasoningEffortHint": "空 = 不传，跟随 CLI 或本机配置。只有显式选择才会下发。",
-        "reasoningEffortUnset": "（未设置，跟随 CLI）",
-        "reasoningEffortLevel": {
-          "none": "none",
-          "minimal": "minimal",
-          "low": "low",
-          "medium": "medium",
-          "high": "high",
-          "xhigh": "xhigh",
-          "max": "max"
-        },
-        "contextWindow": "上下文窗口约 {{tokens}} token（来路：{{source}}）",
-        "contextWindowSource": {
-          "model": "模型公开规格",
-          "runtime": "Runtime 默认（估算）",
-          "fallback": "保守默认（估算）"
-        }
-      },
-      "genericExec": {
-        "title": "通用命令配置",
-        "command": "命令",
-        "commandHint": "可执行文件名或绝对路径；不做 {task} 替换。",
-        "delivery": "任务投递方式",
-        "deliveryHint": "argv 替换参数里的 {task}；stdin 经标准输入传入（长文本用它）。",
-        "deliveryOption": {
-          "argv": "argv（参数占位符）",
-          "stdin": "stdin（标准输入）"
-        },
-        "args": "参数模板",
-        "argsHint": "一行一个参数；argv 模式须含 {task} 占位符。"
-      }
-    },
-    "permission": {
-      "readPaths": "可读路径",
-      "writePaths": "可写路径",
-      "pathsHint": "相对项目根的 glob，一行一条；空 = 无该项权限。",
-      "shell": "Shell 命令",
-      "shellPolicy": {
-        "forbidden": "禁止",
-        "allowed": "允许（危险操作除外）",
-        "verify_only": "仅验证命令"
-      },
-      "network": "允许网络",
-      "dangerousOpsNote": "危险操作（删除越界、git push、发布部署等）恒需逐次确认，不可关闭。",
-      "layeringNote": "此为上限；每轮实际范围 = 各层交集，任务合同由 Planner 派发时进一步收窄。"
-    },
-    "defaultPermission": {
-      "title": "默认权限预设",
-      "subtitle": "新建 Profile 时预填的权限信封。",
-      "saved": "默认权限预设已保存",
-      "error": "保存默认权限预设失败"
-    },
     "theme": {
       "label": "主题",
       "resolved": "当前生效：{{theme}}",
@@ -1354,38 +1238,6 @@
       "enabledNote": "已打开。该项目的管理者窗口会带上这套工具，写入须经你确认。",
       "needProject": "请先选择一个项目——此开关按项目生效。",
       "saveError": "开关保存失败"
-    },
-    "roles": {
-      "title": "自定义角色",
-      "subtitle": "内置规划者/执行者/审查者之外的角色：名称 + 角色提示词 + 权限预设。",
-      "new": "新建角色",
-      "empty": "还没有自定义角色。新建一个并在 Profile 里绑定即可使用。",
-      "loadError": "读取自定义角色列表失败",
-      "saved": "已保存「{{name}}」",
-      "removed": "已删除「{{name}}」",
-      "removeError": "删除自定义角色失败",
-      "editLabel": "编辑「{{name}}」",
-      "removeLabel": "删除「{{name}}」",
-      "edit": {
-        "title": "编辑角色",
-        "description": "角色提示词是该角色系统提示的第 1 层；权限预设是其默认权限上界，危险操作确认不可关闭。"
-      },
-      "field": {
-        "name": "名称",
-        "systemPrompt": "角色提示词",
-        "systemPromptHint": "发给 Agent 的角色定义原文（进 Prompt 第 1 层，不随界面语言变化）。",
-        "permission": "权限预设"
-      },
-      "template": {
-        "label": "从模板预填",
-        "blank": "空白起点",
-        "hint": "选一套即填入名称、提示词与权限，仍可改。回到空白起点会清空表单。",
-        "planner": "规划者",
-        "worker": "执行者",
-        "reviewer": "审查者",
-        "docs-writer": "文档写手",
-        "test-engineer": "测试工程师"
-      }
     },
     "skills": {
       "title": "技能库",
@@ -1468,7 +1320,6 @@
     "searchPlaceholder": "搜索关键词，或用一句话描述要找的记忆…",
     "emptyProject": "这个项目还没有记忆。会话与任务验收后会沉淀出来。",
     "emptyCandidates": "没有待审核的候选。",
-    "sharedPlaceholder": "共享记忆（用户习惯）在 Phase 5 接入。",
     "approve": "通过",
     "edit": "编辑",
     "reject": "拒绝",
@@ -1481,7 +1332,6 @@
     "restoreError": "撤销失败",
     "tab": {
       "project": "项目记忆",
-      "shared": "共享记忆",
       "candidates": "候选"
     },
     "category": {
@@ -1621,65 +1471,6 @@
       "nav-toggle-secondary-panel": "收起/展开次级侧栏（B 栏）"
     }
   },
-  "habit": {
-    "intro": "已通过并且还启用的习惯，会在打开 Claude 或 Codex 窗口时写进该窗口的角色提示。停用、待审核、已删除的不会带上。不会根据纠正自动生成候选。",
-    "add": "新增习惯",
-    "create": "新增",
-    "edit": "编辑",
-    "delete": "删除",
-    "disable": "停用",
-    "enable": "启用",
-    "disabled": "已停用",
-    "approve": "通过",
-    "empty": "还没有共享习惯。点「新增习惯」记录你的做事偏好。",
-    "loadError": "读取习惯失败",
-    "toggleError": "切换启用状态失败",
-    "approveError": "通过失败",
-    "deleteError": "删除失败",
-    "approved": "已通过习惯",
-    "deleted": "已删除习惯",
-    "nearLimit": "习惯已达 {{count}} 条，接近上限（80）。建议合并或归档，不会自动淘汰。",
-    "candidatesHeading": "待审核候选",
-    "importanceLabel": "重要度 {{value}}",
-    "category": {
-      "workflow": "流程",
-      "tech": "技术偏好",
-      "communication": "沟通偏好",
-      "environment": "环境经验"
-    },
-    "source": {
-      "user_manual": "手写",
-      "distilled": "提炼",
-      "observed": "观察"
-    },
-    "editDialog": {
-      "createTitle": "新增习惯",
-      "editTitle": "编辑习惯",
-      "description": "已通过且启用后，会写进之后打开的 Claude / Codex 窗口的角色提示。请写成通用、可长期遵守的一句话。",
-      "distillTitle": "提炼为共享习惯",
-      "distillDescription": "把这条项目记忆提炼成跨项目通用的习惯，请去掉项目专有信息后确认。"
-    },
-    "field": {
-      "category": "分类",
-      "content": "习惯内容",
-      "contentHint": "一句话，通用可复用（如「改动前先跑现有测试」）。",
-      "importance": "重要度（0–100）",
-      "distillHint": "去掉项目名 / 路径 / 模块名等专有信息，写成通用可复用的一句话。"
-    },
-    "conflict": {
-      "description": "发现相近的既有习惯，请选择替代其一，或都保留。",
-      "similarity": "相似度 {{percent}}%",
-      "replace": "替代此条",
-      "back": "返回编辑",
-      "keepBoth": "都保留并新增"
-    },
-    "distill": "提炼到共享记忆",
-    "distilled": "已提炼到共享记忆（去共享记忆标签查看）",
-    "observed": {
-      "toast": "检测到你多次（{{count}} 次）提到「{{content}}」，要固化成长期习惯吗？",
-      "review": "去确认"
-    }
-  },
   "knowledge": {
     "loadError": "知识库读取失败",
     "tab": {
@@ -1726,7 +1517,6 @@
     "context": "上下文 {{count}} 块",
     "selectHit": "选择「{{title}}」的这条命中",
     "copyCitation": "复制引用",
-    "sentToSession": "已加入会话输入框",
     "citationSource": "来源：",
     "importFiles": "导入文件",
     "importDirectory": "导入文件夹",
@@ -1782,11 +1572,6 @@
       "embedding": "正在生成向量",
       "done": "完成"
     },
-    "insertFromKnowledge": "从知识库插入",
-    "insertTitle": "从知识库插入",
-    "insertDescription": "选中的内容会带出处引用一并加入输入框。",
-    "insert": "插入",
-    "inserted": "已插入引用",
     "agentTool": {
       "label": "窗口里的 AI 也能查这里的资料",
       "tierHybrid": "工作台的每个窗口都能用 ffpane_knowledge 查。现在按关键词加意思查（{{provider}} 的 {{model}}）。",

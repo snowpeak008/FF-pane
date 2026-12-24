@@ -3,7 +3,7 @@
  * `knowledge:*` handlers，并把导入进度推到窗口。
  *
  * 作用域是**全局**（§10.1：知识库与索引都在 `~/.aiworkbench` 下），故本层的
- * 请求一律不带 projectRoot——它与 habits 一样是跨项目共享的资产。
+ * 请求一律不带 projectRoot——它是跨项目共享的资产。
  *
  * 几处装配上的决定：
  *

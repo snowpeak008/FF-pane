@@ -43,7 +43,6 @@ import {
   createProviderStore,
   createWorkbenchLayoutStore,
   initGlobalLayout,
-  listHabits,
   loadEntry,
   resolveProjectLayout,
   writeJsonAtomic,
@@ -2093,12 +2092,6 @@ export async function createWorkbenchCliLayer(
       } catch {
         outputLanguage = undefined;
       }
-      let habits: Awaited<ReturnType<typeof listHabits>>["entries"] = [];
-      try {
-        habits = (await listHabits(layout)).entries;
-      } catch {
-        habits = [];
-      }
       // 记忆按时机送达：开场只放一份目录（每条一行），正文到时机由平台附上或自己查。
       let memoryCatalog: string | undefined;
       if (projectId !== undefined) {
@@ -2111,7 +2104,6 @@ export async function createWorkbenchCliLayer(
       const baseText = composeLaunchRolePrompt({
         rolePrompt: roleText,
         ...(outputLanguage !== undefined ? { outputLanguage } : {}),
-        habits,
       });
       // 远程主机第三期：项目挂了远程工作区时，告诉它怎么在对方电脑上干活。
       let remoteNote: string | undefined;

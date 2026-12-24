@@ -56,9 +56,6 @@ export type RunId = Brand<string, "RunId">;
 /** 设计文档 §8.1 —— 项目记忆条目的内部唯一 ID。 */
 export type MemoryEntryId = Brand<string, "MemoryEntryId">;
 
-/** 设计文档 §8.2 —— 共享记忆（习惯）条目的内部唯一 ID。 */
-export type HabitEntryId = Brand<string, "HabitEntryId">;
-
 /** 设计文档 §8.3 —— 知识库条目（文档级）的内部唯一 ID。 */
 export type KnowledgeEntryId = Brand<string, "KnowledgeEntryId">;
 

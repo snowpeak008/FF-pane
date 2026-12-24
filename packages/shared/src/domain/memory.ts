@@ -4,14 +4,7 @@
  * 注入策略与 Prompt 组装属 T4.1 / T5.2，冲突检测属 T5.1，不在本文件。
  */
 
-import type {
-  EpochMillis,
-  HabitEntryId,
-  MemoryEntryId,
-  PlanVersion,
-  ProjectId,
-  TaskId,
-} from "./common.js";
+import type { EpochMillis, MemoryEntryId, PlanVersion, TaskId } from "./common.js";
 import { createLiteralGuard } from "./common.js";
 import type { WorkbenchRole } from "./workbench-role.js";
 
@@ -229,73 +222,4 @@ export function memoryUsageHints(
       now - lastUsed > MEMORY_STALE_DAYS * 24 * 60 * 60 * 1000,
     violations,
   };
-}
-
-/** 设计文档 §8.2.1 —— 习惯条目分类（4 类）。 */
-export const HABIT_CATEGORIES = ["workflow", "tech", "communication", "environment"] as const;
-
-/**
- * 设计文档 §8.2.1 —— 习惯分类：
- * workflow 做事顺序与流程习惯；tech 技术偏好；communication 沟通偏好；
- * environment 环境经验。不收架构决定（归项目记忆）、任务状态、资料（归知识库）。
- */
-export type HabitCategory = (typeof HABIT_CATEGORIES)[number];
-
-/** HabitCategory 运行时守卫。 */
-export const isHabitCategory = createLiteralGuard(HABIT_CATEGORIES);
-
-/** 设计文档 §8.2.4 —— 习惯的三种来源类别。 */
-export const HABIT_SOURCE_KINDS = ["user_manual", "distilled", "observed"] as const;
-
-/** HabitSourceKind 运行时守卫。 */
-export const isHabitSourceKind = createLiteralGuard(HABIT_SOURCE_KINDS);
-
-/**
- * 设计文档 §8.2.4 —— 习惯来源：
- * user_manual 用户手写（来源一）；distilled 从项目记忆提炼（来源二，
- * 保留溯源字段 source_project + source_entry_id）；observed 系统观察建议（来源三）。
- */
-export type HabitSource =
-  | { readonly kind: "user_manual" }
-  | {
-      readonly kind: "distilled";
-      /** 设计文档 §8.2.4 —— source_project 溯源：提炼自哪个项目。 */
-      readonly sourceProject: ProjectId;
-      /** 设计文档 §8.2.4 —— source_entry_id 溯源：提炼自哪条项目记忆。 */
-      readonly sourceEntryId: MemoryEntryId;
-    }
-  | { readonly kind: "observed" };
-
-/** 设计文档 §8.2.5 —— 全量注入上限缺省值：80 条，接近上限时提示合并或归档，不自动淘汰。 */
-export const HABIT_ENTRY_SOFT_LIMIT = 80;
-
-/**
- * 设计文档 §8.2 —— 共享记忆（用户习惯）条目。跨项目生效，直接参与 Prompt 组装。
- * 任何来源的习惯条目都必须经用户确认才能 active（§8.2.4），状态复用 MemoryStatus。
- */
-export interface HabitEntry {
-  /** 内部唯一 ID。 */
-  readonly id: HabitEntryId;
-  /** 设计文档 §8.2.1 —— 分类。 */
-  readonly category: HabitCategory;
-  /** 习惯指令文本（编译进习惯档案的原文，§8.2.2）。 */
-  readonly content: string;
-  /** 设计文档 §8.1 / §8.2.4 —— 状态（candidate | active | archived）。 */
-  readonly status: MemoryStatus;
-  /**
-   * 设计文档 §8.2.4 —— 单条停用开关（"全程可见、可编辑、可单条停用"）。
-   * false = 暂不参与 Prompt 组装但保留条目；与 archived 的语义区分见 W1.1 报告。
-   */
-  readonly enabled: boolean;
-  /** 设计文档 §8.2.4 —— 来源（三种，附提炼溯源）。 */
-  readonly source: HabitSource;
-  /**
-   * 设计文档 §8.2.2 —— 重要度：习惯档案编译时的排序依据（值大者先渲染），
-   * 用户可调整；同值按 updatedAt 排序（编译逻辑属 T5.2）。
-   */
-  readonly importance: number;
-  /** 创建时间（epoch 毫秒）。 */
-  readonly createdAt: EpochMillis;
-  /** 更新时间（epoch 毫秒；变更触发习惯档案自动重编译，§8.2.2）。 */
-  readonly updatedAt: EpochMillis;
 }

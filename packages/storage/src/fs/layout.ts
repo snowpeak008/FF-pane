@@ -10,8 +10,7 @@
  */
 
 import { join } from "node:path";
-import type { HabitCategory, MemoryCategory } from "@ff-pane/shared";
-import { HABIT_CATEGORIES } from "@ff-pane/shared";
+import type { MemoryCategory } from "@ff-pane/shared";
 import { ensureDir } from "./atomic.js";
 
 /**
@@ -49,12 +48,6 @@ export interface GlobalLayout {
   readonly configsFile: string;
   /** roles.json —— 自定义角色列表（T8.4，§3.1「一段角色提示词 + 一套默认权限」）。 */
   readonly rolesFile: string;
-  /** habits/ —— 共享记忆（用户习惯）根目录，一条一文件。 */
-  readonly habitsDir: string;
-  /** habits/ 下的四分类子目录（workflow / tech / communication / environment）。 */
-  readonly habitCategoryDirs: Readonly<Record<HabitCategory, string>>;
-  /** observations.json —— 跨会话「纠正观察」记录（来源三累计依据，§8.2.4）。 */
-  readonly observationsFile: string;
   /**
    * workbench-layouts.json —— 各项目工作台标签页 / 分屏树 / 窗口元数据（T10.2）。
    * 不含终端输出；损坏时回退空布局。
@@ -66,7 +59,7 @@ export interface GlobalLayout {
   readonly knowledgeSourcesDir: string;
   /** knowledge/notes/ —— 手动新建与会话收录的条目。 */
   readonly knowledgeNotesDir: string;
-  /** index.sqlite —— 习惯 + 知识库索引（可重建）。创建归 W1.3a。 */
+  /** index.sqlite —— 知识库索引（可重建）。创建归 W1.3a。 */
   readonly indexDbFile: string;
 }
 
@@ -116,11 +109,7 @@ export interface ProjectLayout {
 
 /** 解析全局数据布局（纯函数，不触碰文件系统）。 */
 export function resolveGlobalLayout(rootDir: string): GlobalLayout {
-  const habitsDir = join(rootDir, "habits");
   const knowledgeDir = join(rootDir, "knowledge");
-  const habitCategoryDirs = Object.fromEntries(
-    HABIT_CATEGORIES.map((category) => [category, join(habitsDir, category)]),
-  ) as Record<HabitCategory, string>;
   return {
     rootDir,
     configFile: join(rootDir, "config.json"),
@@ -129,9 +118,6 @@ export function resolveGlobalLayout(rootDir: string): GlobalLayout {
     profilesFile: join(rootDir, "profiles.json"),
     configsFile: join(rootDir, "configs.json"),
     rolesFile: join(rootDir, "roles.json"),
-    habitsDir,
-    habitCategoryDirs,
-    observationsFile: join(rootDir, "observations.json"),
     workbenchLayoutsFile: join(rootDir, "workbench-layouts.json"),
     knowledgeDir,
     knowledgeSourcesDir: join(knowledgeDir, "sources"),
@@ -179,8 +165,6 @@ export async function initGlobalLayout(rootDir: string): Promise<GlobalLayout> {
   const layout = resolveGlobalLayout(rootDir);
   const dirs = [
     layout.rootDir,
-    layout.habitsDir,
-    ...Object.values(layout.habitCategoryDirs),
     layout.knowledgeDir,
     layout.knowledgeSourcesDir,
     layout.knowledgeNotesDir,

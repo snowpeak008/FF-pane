@@ -2,7 +2,7 @@
  * 冒烟 10：多项目并存（T7.4，§11.1）。
  *
  * 两件事在这里同时取证，因为它们本就是同一个场景的两面：
- * 1. 项目间数据隔离——项目记忆互不可见；知识库与共享记忆（习惯）确为全局。
+ * 1. 项目间数据隔离——项目记忆互不可见；知识库确为全局。
  *    磁盘上可以留着旧计划 / 任务 / Run / 会话文件，摘要和卡片不把它们显示出来。
  * 2. 项目卡片只报告数据目录在不在。缺目录如实降级。
  *
@@ -147,7 +147,7 @@ test.afterAll(async () => {
   }
 });
 
-test("两项目并存：项目记忆互不可见，旧文件留在各自目录，知识库与共享记忆是全局的", async () => {
+test("两项目并存：项目记忆互不可见，旧文件留在各自目录，知识库是全局的", async () => {
   const { page, dataRoot } = launched;
 
   // 三个项目都经 projects:create 登记（顺带生成各自的 .workbench/ 全套目录）
@@ -181,17 +181,7 @@ test("两项目并存：项目记忆互不可见，旧文件留在各自目录�
       const alpha = dirs[0] as string;
       const beta = dirs[1] as string;
 
-      // 共享记忆（习惯）与知识库都是全局通道——请求里根本没有 projectRoot 可填
-      await invoke("habits:create", {
-        draft: {
-          category: "workflow",
-          content: "跨项目共享的习惯：改动前先看验收标准。",
-          importance: 80,
-          status: "active",
-          enabled: true,
-          source: { kind: "user_manual" },
-        },
-      });
+      // 知识库是全局通道——请求里根本没有 projectRoot 可填
       await invoke("knowledge:create-entry", {
         importId: "e2e-iso-note",
         title: "跨项目知识",
@@ -208,7 +198,6 @@ test("两项目并存：项目记忆互不可见，旧文件留在各自目录�
       return {
         alpha: await scoped(alpha),
         beta: await scoped(beta),
-        habits: (await invoke("habits:list")).map((habit: { content: string }) => habit.content),
         knowledge: (await invoke("knowledge:list")).entries.map(
           (view: { entry: { title: string } }) => view.entry.title,
         ),
@@ -222,8 +211,7 @@ test("两项目并存：项目记忆互不可见，旧文件留在各自目录�
   expect(result.alpha.memory).toEqual(["rule-alpha"]);
   expect(result.beta.memory).toEqual(["rule-beta"]);
 
-  // 共享记忆与知识库是全局的：同一份内容，两个项目都看得见（通道本身就不带项目作用域）
-  expect(result.habits).toContain("跨项目共享的习惯：改动前先看验收标准。");
+  // 知识库是全局的：同一份内容，两个项目都看得见（通道本身就不带项目作用域）
   expect(result.knowledge).toContain("跨项目知识");
 
   // 磁盘落点核对：项目数据在各自 .workbench/ 下，全局数据在数据根下，两边不交叉
@@ -245,9 +233,6 @@ test("两项目并存：项目记忆互不可见，旧文件留在各自目录�
   expect(namesIn(join(betaDir, ".workbench", "knowledge"))).toEqual([]);
   expect(existsSync(join(alphaDir, ".workbench", "index.sqlite"))).toBe(false);
   expect(existsSync(join(betaDir, ".workbench", "index.sqlite"))).toBe(false);
-
-  // 共享记忆落在全局 habits/ 下，不在任何项目里
-  expect(namesIn(join(dataRoot, "habits", "workflow")).length).toBe(1);
 
   // 派生摘要各算各的（T7.4）：Alpha 有计划有任务有活动，Beta 全空，Gamma 数据目录没了
   type SummaryView = {

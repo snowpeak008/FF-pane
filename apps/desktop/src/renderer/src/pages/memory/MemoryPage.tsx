@@ -14,8 +14,6 @@ import { useInvokeQuery } from "../../ipc/useInvokeQuery";
 import { PageHeader } from "../../layout/PageHeader";
 import { NoActiveProject } from "../NoActiveProject";
 import { EditCandidateDialog } from "./EditCandidateDialog";
-import { type HabitCreateSeed, HabitEditDialog } from "./HabitEditDialog";
-import { HabitsPanel } from "./HabitsPanel";
 import { MemoryEntryCard } from "./MemoryEntryCard";
 import { applyMemorySearch, groupByCategory, MEMORY_CATEGORY_ORDER } from "./memory-view";
 import { NewMemoryDialog } from "./NewMemoryDialog";
@@ -89,25 +87,7 @@ function MemoryView({
   const searchIds = useMemorySearch(projectRoot, search);
   const [editing, setEditing] = useState<MemoryEntry | null>(null);
   const [creating, setCreating] = useState(false);
-  // 来源二提炼（§8.2.4）：把选中的项目记忆提炼为共享习惯（distilled，带溯源）。
-  const [distilling, setDistilling] = useState<{ readonly seed: HabitCreateSeed } | null>(null);
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
-
-  const distill = useCallback(
-    (memEntry: MemoryEntry) => {
-      setDistilling({
-        seed: {
-          content: memEntry.title,
-          source: {
-            kind: "distilled",
-            sourceProject: projectId,
-            sourceEntryId: memEntry.id,
-          },
-        },
-      });
-    },
-    [projectId],
-  );
 
   const withBusy = useCallback(
     async (id: string, run: () => Promise<boolean>): Promise<boolean> => {
@@ -200,7 +180,6 @@ function MemoryView({
       <Tabs defaultValue="project" className="flex min-h-0 flex-1 flex-col">
         <TabsList>
           <TabsTrigger value="project">{t("memory.tab.project")}</TabsTrigger>
-          <TabsTrigger value="shared">{t("memory.tab.shared")}</TabsTrigger>
           <TabsTrigger value="candidates">
             {t("memory.tab.candidates")}
             {candidates.length > 0 ? (
@@ -238,19 +217,14 @@ function MemoryView({
                       now={now}
                       projectRoot={projectRoot}
                       actions={
-                        <>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            data-testid="memory-entry-set-when"
-                            onClick={() => setEditing(entry)}
-                          >
-                            {t("memory.setWhen")}
-                          </Button>
-                          <Button variant="ghost" size="sm" onClick={() => distill(entry)}>
-                            {t("habit.distill")}
-                          </Button>
-                        </>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-testid="memory-entry-set-when"
+                          onClick={() => setEditing(entry)}
+                        >
+                          {t("memory.setWhen")}
+                        </Button>
                       }
                     />
                   ))}
@@ -258,10 +232,6 @@ function MemoryView({
               ))}
             </div>
           )}
-        </TabsContent>
-
-        <TabsContent value="shared" className="min-h-0 flex-1 overflow-y-auto">
-          <HabitsPanel search={search} />
         </TabsContent>
 
         <TabsContent value="candidates" className="min-h-0 flex-1 overflow-y-auto">
@@ -334,22 +304,12 @@ function MemoryView({
         }}
         onSaved={refetch}
       />
-
-      <HabitEditDialog
-        editing={distilling === null ? null : { entry: null, seed: distilling.seed }}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDistilling(null);
-          }
-        }}
-        onSaved={() => toast.success(t("habit.distilled"))}
-      />
     </div>
   );
 }
 
 /**
- * 记忆页（W3.8 / §11.6「项目记住了什么」）：项目记忆 / 共享记忆（占位）/ 候选三标签，
+ * 记忆页（W3.8 / §11.6「项目记住了什么」）：项目记忆 / 候选两个标签，
  * 类别分组 + 搜索 + 候选审核（通过 / 编辑后通过 / 拒绝）。以当前项目为作用域。
  */
 export function MemoryPage(): ReactElement {

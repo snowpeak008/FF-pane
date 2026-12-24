@@ -19,12 +19,8 @@ import {
   createLiteralGuard,
   DANGEROUS_OPERATIONS,
   FALLBACK_UI_LANGUAGE,
-  HABIT_CATEGORIES,
-  HABIT_SOURCE_KINDS,
   isAiOutputLanguage,
   isCustomRoleId,
-  isHabitCategory,
-  isHabitSourceKind,
   isKnowledgeFormat,
   isMemoryCategory,
   isMemoryConfidence,
@@ -58,8 +54,6 @@ import {
 /** 全部字面量常量数组（用于共性检查：非空、无重复、守卫一致性）。 */
 const ALL_LITERAL_ARRAYS: ReadonlyArray<readonly string[]> = [
   AI_OUTPUT_LANGUAGES,
-  HABIT_CATEGORIES,
-  HABIT_SOURCE_KINDS,
   KNOWLEDGE_FORMATS,
   MEMORY_CATEGORIES,
   MEMORY_CONFIDENCES,
@@ -134,11 +128,6 @@ describe("常量数组 ↔ 设计文档定值对照", () => {
     ]);
   });
 
-  it("§8.2 习惯 4 类与三种来源", () => {
-    expect(HABIT_CATEGORIES).toEqual(["workflow", "tech", "communication", "environment"]);
-    expect(HABIT_SOURCE_KINDS).toEqual(["user_manual", "distilled", "observed"]);
-  });
-
   it("§8.3.2 知识库支持 6 种格式与 3 种导入方式", () => {
     expect(KNOWLEDGE_FORMATS).toEqual(["markdown", "text", "source_code", "pdf", "docx", "html"]);
     expect(KNOWLEDGE_ORIGIN_KINDS).toEqual(["file_import", "session_capture", "manual"]);
@@ -197,8 +186,6 @@ describe("类型守卫行为", () => {
     { name: "isMemoryStatus", guard: isMemoryStatus, values: MEMORY_STATUSES },
     { name: "isMemoryConfidence", guard: isMemoryConfidence, values: MEMORY_CONFIDENCES },
     { name: "isMemorySourceKind", guard: isMemorySourceKind, values: MEMORY_SOURCE_KINDS },
-    { name: "isHabitCategory", guard: isHabitCategory, values: HABIT_CATEGORIES },
-    { name: "isHabitSourceKind", guard: isHabitSourceKind, values: HABIT_SOURCE_KINDS },
     { name: "isKnowledgeFormat", guard: isKnowledgeFormat, values: KNOWLEDGE_FORMATS },
     { name: "isUiLanguage", guard: isUiLanguage, values: UI_LANGUAGES },
     { name: "isUiLanguageSetting", guard: isUiLanguageSetting, values: UI_LANGUAGE_SETTINGS },

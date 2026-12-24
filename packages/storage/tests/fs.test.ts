@@ -171,14 +171,6 @@ describe("目录布局 resolve / init", () => {
     expect(layout.providersFile).toBe(join(root, "providers.json"));
     expect(layout.profilesFile).toBe(join(root, "profiles.json"));
     expect(layout.configsFile).toBe(join(root, "configs.json"));
-    expect(layout.habitsDir).toBe(join(root, "habits"));
-    expect(layout.habitCategoryDirs).toEqual({
-      workflow: join(root, "habits", "workflow"),
-      tech: join(root, "habits", "tech"),
-      communication: join(root, "habits", "communication"),
-      environment: join(root, "habits", "environment"),
-    });
-    expect(layout.observationsFile).toBe(join(root, "observations.json"));
     expect(layout.workbenchLayoutsFile).toBe(join(root, "workbench-layouts.json"));
     expect(layout.knowledgeDir).toBe(join(root, "knowledge"));
     expect(layout.knowledgeSourcesDir).toBe(join(root, "knowledge", "sources"));
@@ -214,17 +206,12 @@ describe("目录布局 resolve / init", () => {
     const second = await initGlobalLayout(root);
     expect(second).toEqual(first);
 
-    const expectedDirs = [
-      first.habitsDir,
-      ...Object.values(first.habitCategoryDirs),
-      first.knowledgeSourcesDir,
-      first.knowledgeNotesDir,
-    ];
+    const expectedDirs = [first.knowledgeSourcesDir, first.knowledgeNotesDir];
     for (const dir of expectedDirs) {
       expect((await stat(dir)).isDirectory()).toBe(true);
     }
     // 文件（config.json / index.sqlite 等）归 W1.5a / W1.3a，init 不创建
-    expect((await readdir(root)).sort()).toEqual(["habits", "knowledge"]);
+    expect((await readdir(root)).sort()).toEqual(["knowledge"]);
   });
 
   it("initProjectLayout 幂等且不破坏既有数据", async () => {

@@ -1,9 +1,5 @@
 {
   "app": {
-    "loading": "Loading application info…",
-    "loadError": "Failed to load application info: {{message}}",
-    "version": "Version {{version}}",
-    "runtime": "Electron {{electron}} · Chromium {{chrome}} · Node {{node}}",
     "memoryWarning": {
       "main": "The FF-pane background process is using {{mb}} MB of memory. Restart FF-pane when convenient; windows will resume.",
       "renderer": "The interface is using {{mb}} MB of memory. Restart FF-pane when convenient; windows will resume.",
@@ -26,13 +22,6 @@
       "quitDetail": "Stops all terminals; conversations can be resumed next time",
       "quitIdle": "Closes the app",
       "remember": "Always do this, don't ask again"
-    }
-  },
-  "capability": {
-    "level": {
-      "yes": "Supported",
-      "partial": "Partial",
-      "no": "Unsupported"
     }
   },
   "command": {
@@ -98,7 +87,7 @@
       },
       "nav-memory": {
         "title": "Go to memory",
-        "keywords": "memory habits 记忆 习惯 候选"
+        "keywords": "memory 记忆 候选"
       },
       "nav-knowledge": {
         "title": "Go to knowledge base",
@@ -178,8 +167,6 @@
     "cancel": "Cancel",
     "confirm": "Confirm",
     "close": "Close",
-    "yes": "Yes",
-    "no": "No",
     "retry": "Retry",
     "copy": "Copy",
     "copied": "Copied",
@@ -1092,14 +1079,6 @@
       "loadError": "Failed to load",
       "error": "Failed to save AI output language"
     },
-    "contextWarn": {
-      "title": "Context threshold reminder",
-      "label": "Warn threshold",
-      "hint": "When a session's context usage reaches this share of the model window, the session page suggests a fresh restart.",
-      "optionPercent": "{{percent}}%",
-      "loadError": "Failed to load",
-      "error": "Failed to save context threshold"
-    },
     "workbenchLimit": {
       "title": "Workbench windows",
       "label": "Concurrent limit",
@@ -1241,101 +1220,6 @@
         "createTitle": "New config"
       }
     },
-    "profiles": {
-      "title": "Agent profiles",
-      "subtitle": "Choose local CLI or a relay URL, then runtime, role and permissions.",
-      "new": "New profile",
-      "empty": "No profile yet. Create one to bind a role and model (requires a provider from the section above).",
-      "loadError": "Failed to load the profile list",
-      "saved": "Saved \"{{name}}\"",
-      "removed": "Deleted \"{{name}}\"",
-      "removeError": "Failed to delete the profile",
-      "editLabel": "Edit \"{{name}}\"",
-      "removeLabel": "Delete \"{{name}}\"",
-      "role": {
-        "planner": "Planner",
-        "worker": "Worker",
-        "reviewer": "Reviewer"
-      },
-      "edit": {
-        "title": "Edit profile",
-        "description": "Provider reference, model, role and permissions are validated before saving."
-      },
-      "field": {
-        "name": "Name",
-        "connectionMode": "Connection",
-        "connectionModeHint": "Local CLI uses this machine's login. Relay uses a URL you configured separately. DeepSeek is relay-only.",
-        "selectConnection": "Select a connection",
-        "connectionLocal": "Local CLI",
-        "connectionRelay": "Relay URL",
-        "runtime": "Runtime",
-        "selectRuntime": "Select a runtime",
-        "provider": "Relay source",
-        "selectProvider": "Select a source with a URL",
-        "providerRelayHint": "Only sources with their own URL are listed. Pick DeepSeek here.",
-        "providerLocalHint": "Uses local CLI login. No URL. Bound automatically on save.",
-        "providerLocalValue": "Local CLI login",
-        "model": "Model",
-        "modelDefault": "(use provider default)",
-        "modelCliDefault": "(use CLI default model)",
-        "modelCliDefaultHint": "Leave empty to use the CLI default model (no model argument is passed on dispatch).",
-        "defaultRole": "Default role",
-        "outputLanguage": "Output language",
-        "outputFollowGlobal": "Follow global",
-        "permission": "Permission preset",
-        "reasoningEffort": "Reasoning effort",
-        "reasoningEffortHint": "Empty = do not pass; follow the CLI or local config. Only an explicit choice is sent.",
-        "reasoningEffortUnset": "(not set, follow CLI)",
-        "reasoningEffortLevel": {
-          "none": "none",
-          "minimal": "minimal",
-          "low": "low",
-          "medium": "medium",
-          "high": "high",
-          "xhigh": "xhigh",
-          "max": "max"
-        },
-        "contextWindow": "Context window ≈ {{tokens}} tokens (source: {{source}})",
-        "contextWindowSource": {
-          "model": "model spec",
-          "runtime": "runtime default (estimate)",
-          "fallback": "conservative default (estimate)"
-        }
-      },
-      "genericExec": {
-        "title": "Generic command config",
-        "command": "Command",
-        "commandHint": "Executable name or absolute path; {task} is not substituted here.",
-        "delivery": "Task delivery",
-        "deliveryHint": "argv substitutes {task} in args; stdin pipes the task text (use for long text).",
-        "deliveryOption": {
-          "argv": "argv (placeholder in args)",
-          "stdin": "stdin (standard input)"
-        },
-        "args": "Argument template",
-        "argsHint": "One argument per line; argv mode requires a {task} placeholder."
-      }
-    },
-    "permission": {
-      "readPaths": "Readable paths",
-      "writePaths": "Writable paths",
-      "pathsHint": "Globs relative to project root, one per line; empty = no access.",
-      "shell": "Shell commands",
-      "shellPolicy": {
-        "forbidden": "Forbidden",
-        "allowed": "Allowed (except dangerous ops)",
-        "verify_only": "Verify commands only"
-      },
-      "network": "Allow network",
-      "dangerousOpsNote": "Dangerous ops (delete out of scope, git push, deploy…) always require per-time confirmation and cannot be disabled.",
-      "layeringNote": "This is an upper bound; each turn's effective scope is the intersection of all layers, further narrowed by the task contract the Planner dispatches."
-    },
-    "defaultPermission": {
-      "title": "Default permission preset",
-      "subtitle": "The envelope pre-filled when creating a new profile.",
-      "saved": "Default permission preset saved",
-      "error": "Failed to save the default permission preset"
-    },
     "theme": {
       "label": "Theme",
       "resolved": "In effect: {{theme}}",
@@ -1354,38 +1238,6 @@
       "enabledNote": "On. Manager windows in this project get the tool. Writes need your confirmation.",
       "needProject": "Select a project first — this switch is per-project.",
       "saveError": "Could not save the switch"
-    },
-    "roles": {
-      "title": "Custom roles",
-      "subtitle": "Roles beyond the built-in Planner/Worker/Reviewer: name + role prompt + permission preset.",
-      "new": "New role",
-      "empty": "No custom roles yet. Create one and bind it in a Profile to use it.",
-      "loadError": "Failed to load custom roles",
-      "saved": "Saved \"{{name}}\"",
-      "removed": "Deleted \"{{name}}\"",
-      "removeError": "Failed to delete custom role",
-      "editLabel": "Edit \"{{name}}\"",
-      "removeLabel": "Delete \"{{name}}\"",
-      "edit": {
-        "title": "Edit role",
-        "description": "The role prompt is layer 1 of this role's system prompt; the permission preset is its default permission ceiling. Dangerous-operation confirmation cannot be disabled."
-      },
-      "field": {
-        "name": "Name",
-        "systemPrompt": "Role prompt",
-        "systemPromptHint": "The role definition sent to the agent verbatim (prompt layer 1; not affected by UI language).",
-        "permission": "Permission preset"
-      },
-      "template": {
-        "label": "Start from a template",
-        "blank": "Blank start",
-        "hint": "Choosing a template fills name, prompt, and permissions. You can still edit. Switching back to blank clears the form.",
-        "planner": "Planner",
-        "worker": "Worker",
-        "reviewer": "Reviewer",
-        "docs-writer": "Docs writer",
-        "test-engineer": "Test engineer"
-      }
     },
     "skills": {
       "title": "Skill library",
@@ -1468,7 +1320,6 @@
     "searchPlaceholder": "Type keywords, or describe the memory in a sentence…",
     "emptyProject": "This project has no memory yet. It accrues from sessions and accepted tasks.",
     "emptyCandidates": "No candidates awaiting review.",
-    "sharedPlaceholder": "Shared memory (user habits) arrives in Phase 5.",
     "approve": "Approve",
     "edit": "Edit",
     "reject": "Reject",
@@ -1481,7 +1332,6 @@
     "restoreError": "Failed to undo",
     "tab": {
       "project": "Project memory",
-      "shared": "Shared memory",
       "candidates": "Candidates"
     },
     "category": {
@@ -1621,65 +1471,6 @@
       "nav-toggle-secondary-panel": "Toggle secondary panel (rail B)"
     }
   },
-  "habit": {
-    "intro": "Habits you have approved and left enabled are written into each Claude or Codex window's role prompt when it starts. Disabled, pending, and deleted habits are left out. Corrections do not create habit candidates.",
-    "add": "Add habit",
-    "create": "Add",
-    "edit": "Edit",
-    "delete": "Delete",
-    "disable": "Disable",
-    "enable": "Enable",
-    "disabled": "Disabled",
-    "approve": "Approve",
-    "empty": "No shared habits yet. Click “Add habit” to record how you like to work.",
-    "loadError": "Failed to load habits",
-    "toggleError": "Failed to toggle",
-    "approveError": "Approve failed",
-    "deleteError": "Delete failed",
-    "approved": "Habit approved",
-    "deleted": "Habit deleted",
-    "nearLimit": "{{count}} habits — close to the limit (80). Consider merging or archiving; nothing is auto-evicted.",
-    "candidatesHeading": "Pending candidates",
-    "importanceLabel": "Importance {{value}}",
-    "category": {
-      "workflow": "Workflow",
-      "tech": "Tech",
-      "communication": "Communication",
-      "environment": "Environment"
-    },
-    "source": {
-      "user_manual": "Manual",
-      "distilled": "Distilled",
-      "observed": "Observed"
-    },
-    "editDialog": {
-      "createTitle": "Add habit",
-      "editTitle": "Edit habit",
-      "description": "Once approved and enabled, this is written into later Claude or Codex windows' role prompts. Phrase it as one general, lasting rule.",
-      "distillTitle": "Distill into a habit",
-      "distillDescription": "Turn this project memory into a cross-project habit — strip project-specific details, then confirm."
-    },
-    "field": {
-      "category": "Category",
-      "content": "Habit",
-      "contentHint": "One sentence, general and reusable (e.g. “Run existing tests before changes”).",
-      "importance": "Importance (0–100)",
-      "distillHint": "Remove project names / paths / module names — make it one general, reusable rule."
-    },
-    "conflict": {
-      "description": "Found similar existing habits. Replace one, or keep both.",
-      "similarity": "{{percent}}% similar",
-      "replace": "Replace",
-      "back": "Back",
-      "keepBoth": "Keep both & add"
-    },
-    "distill": "Distill to shared",
-    "distilled": "Distilled to shared memory (see the Shared tab)",
-    "observed": {
-      "toast": "You’ve said “{{content}}” {{count}} times — make it a lasting habit?",
-      "review": "Review"
-    }
-  },
   "knowledge": {
     "loadError": "Failed to load the knowledge base",
     "tab": {
@@ -1726,7 +1517,6 @@
     "context": "{{count}} context chunk(s)",
     "selectHit": "Select this hit from “{{title}}”",
     "copyCitation": "Copy citation",
-    "sentToSession": "Added to the session composer",
     "citationSource": "Source: ",
     "importFiles": "Import files",
     "importDirectory": "Import folder",
@@ -1782,11 +1572,6 @@
       "embedding": "Generating vectors",
       "done": "Done"
     },
-    "insertFromKnowledge": "Insert from knowledge base",
-    "insertTitle": "Insert from knowledge base",
-    "insertDescription": "The selected chunk is added to the composer with its source citation.",
-    "insert": "Insert",
-    "inserted": "Citation inserted",
     "agentTool": {
       "label": "AI windows can search this too",
       "tierHybrid": "Every workbench window can search it with ffpane_knowledge, by keyword and meaning ({{model}} from {{provider}}).",
