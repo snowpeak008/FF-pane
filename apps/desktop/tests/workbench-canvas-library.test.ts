@@ -123,8 +123,8 @@ describe("AI 删图", () => {
   it("没标「不要」：图不动，只挂申请；用户保留就撤掉，同意就进回收站", async () => {
     const root = project();
     const path = await addImage(root, "a.png");
-    const asked = await requestCanvasDelete(root, path, "执行 1", "不合格");
-    expect(asked).toEqual({ ok: true, status: "requested" });
+    const asked = await requestCanvasDelete(root, [path], "执行 1", "不合格");
+    expect(asked).toEqual({ ok: true, results: [{ path, status: "requested" }] });
     expect(existsSync(canvasFile(root, "a.png"))).toBe(true);
     expect((await loadCanvasBoard(root)).notes?.[path]?.deleteRequest?.by).toBe("执行 1");
 
@@ -132,7 +132,7 @@ describe("AI 删图", () => {
     expect((await loadCanvasBoard(root)).notes?.[path]?.deleteRequest).toBeUndefined();
     expect(existsSync(canvasFile(root, "a.png"))).toBe(true);
 
-    await requestCanvasDelete(root, path, "执行 1", "不合格");
+    await requestCanvasDelete(root, [path], "执行 1", "不合格");
     await resolveCanvasDeleteRequest(root, path, true);
     expect(existsSync(canvasFile(root, "a.png"))).toBe(false);
     const [entry] = await listCanvasTrash(root);
@@ -144,18 +144,45 @@ describe("AI 删图", () => {
     const root = project();
     const path = await addImage(root, "a.png");
     await markCanvasRejected(root, path, true);
-    expect(await requestCanvasDelete(root, path, "执行 1", "用户不要")).toEqual({
+    expect(await requestCanvasDelete(root, [path], "执行 1", "用户不要")).toEqual({
       ok: true,
-      status: "trashed",
+      results: [{ path, status: "trashed" }],
     });
     expect(existsSync(canvasFile(root, "a.png"))).toBe(false);
     expect(await listCanvasTrash(root)).toHaveLength(1);
   });
 
+  it("一次多张：标过不要的进回收站，其余挂申请，不存在的只报它自己", async () => {
+    const root = project();
+    const a = await addImage(root, "a.png");
+    const b = await addImage(root, "b.png");
+    const c = await addImage(root, "c.png");
+    await markCanvasRejected(root, b, true);
+    const gone = ".ffpane/canvas/gone.png";
+    const done = await requestCanvasDelete(root, [a, b, gone, c, a], "执行 1", "过期");
+    expect(
+      done.ok && done.results.map((item) => ("status" in item ? item.status : "失败")),
+    ).toEqual(["requested", "trashed", "失败", "requested"]);
+    // 夹在中间的那张进了回收站，前后两张的申请都要在盘上
+    const board = await loadCanvasBoard(root);
+    expect(board.notes?.[a]?.deleteRequest?.reason).toBe("过期");
+    expect(board.notes?.[c]?.deleteRequest?.reason).toBe("过期");
+    expect((await listCanvasTrash(root)).map((entry) => entry.originalPath)).toEqual([b]);
+    expect(existsSync(canvasFile(root, "a.png"))).toBe(true);
+  });
+
+  it("超过上限整批不收，一张都不动", async () => {
+    const root = project();
+    const path = await addImage(root, "a.png");
+    const paths = [path, ...Array.from({ length: 100 }, (_, i) => `.ffpane/canvas/x${i}.png`)];
+    expect((await requestCanvasDelete(root, paths, "执行 1", "过期")).ok).toBe(false);
+    expect((await loadCanvasBoard(root)).notes?.[path]?.deleteRequest).toBeUndefined();
+  });
+
   it("不写原因不行", async () => {
     const root = project();
     const path = await addImage(root, "a.png");
-    expect((await requestCanvasDelete(root, path, "执行 1", "  ")).ok).toBe(false);
+    expect((await requestCanvasDelete(root, [path], "执行 1", "  ")).ok).toBe(false);
   });
 });
 

@@ -4711,9 +4711,14 @@ export async function createWorkbenchCliLayer(
       }
       return result;
     },
-    deleteCanvasFile: async (caller, imagePath, reason) => {
-      const result = await requestCanvasDelete(caller.projectRoot, imagePath, caller.title, reason);
-      if (result.ok) {
+    deleteCanvasFiles: async (caller, imagePaths, reason) => {
+      const result = await requestCanvasDelete(
+        caller.projectRoot,
+        imagePaths,
+        caller.title,
+        reason,
+      );
+      if (result.ok && result.results.some((item) => "status" in item)) {
         publishCanvasChanged(caller.projectId);
       }
       return result;

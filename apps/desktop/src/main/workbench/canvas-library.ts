@@ -167,36 +167,79 @@ export async function trashCanvasImage(
   });
 }
 
+/** AI 一次最多申请删多少张。 */
+export const CANVAS_DELETE_MAX_IMAGES = 100;
+
+/** 一张图的处理结果：进了回收站、挂了申请，或者没成（原因）。 */
+export type CanvasDeleteOutcome =
+  | { readonly path: string; readonly status: "trashed" | "requested" }
+  | { readonly path: string; readonly error: string };
+
 /**
- * AI 窗口要删一张图。被用户标了「不要」就进回收站；没标就只挂申请，图不动。
+ * AI 窗口要删图，一次一张或多张，共用一个原因。
+ * 每张各按各的：被用户标了「不要」就进回收站；没标就只挂申请，图不动。某一张没成不影响别的。
  * 同一张图已经有申请时，用新的原因替换。
  */
 export async function requestCanvasDelete(
   projectRoot: string,
-  imagePath: string,
+  imagePaths: readonly string[],
   by: string,
   reason: string,
-): Promise<Result<{ readonly status: "trashed" | "requested" }>> {
+): Promise<Result<{ readonly results: readonly CanvasDeleteOutcome[] }>> {
   const why = cleanReason(reason);
   if (why === undefined) {
     return { ok: false, error: "删图要写原因（reason）。" };
   }
-  const resolved = await resolveCanvasImage(projectRoot, imagePath);
-  if (!resolved.ok) {
-    return resolved;
+  const wanted = [...new Set(imagePaths)];
+  if (wanted.length > CANVAS_DELETE_MAX_IMAGES) {
+    return {
+      ok: false,
+      error: `一次最多 ${CANVAS_DELETE_MAX_IMAGES} 张，这次给了 ${wanted.length} 张，分几次来。`,
+    };
   }
   return withCanvasLock(projectRoot, async () => {
-    const board = await readCanvasBoardFile(projectRoot);
-    if (board.notes?.[resolved.relative]?.rejected === true) {
-      await moveToTrash(projectRoot, board, resolved.relative, resolved.absolute, by, why);
-      return { ok: true as const, status: "trashed" as const };
+    const results: CanvasDeleteOutcome[] = [];
+    const at = new Date().toISOString();
+    let board = await readCanvasBoardFile(projectRoot);
+    let unsaved = false;
+    for (const path of wanted) {
+      const resolved = await resolveCanvasImage(projectRoot, path);
+      if (!resolved.ok) {
+        results.push({ path, error: resolved.error });
+        continue;
+      }
+      if (board.notes?.[resolved.relative]?.rejected === true) {
+        try {
+          // 会把画板写下去，前面攒着的申请也一起写了
+          board = await moveToTrash(
+            projectRoot,
+            board,
+            resolved.relative,
+            resolved.absolute,
+            by,
+            why,
+          );
+          unsaved = false;
+          results.push({ path, status: "trashed" });
+        } catch (error) {
+          results.push({
+            path,
+            error: `没移进回收站：${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
+        continue;
+      }
+      board = setImageNote(board, resolved.relative, (note) => ({
+        ...note,
+        deleteRequest: { by, reason: why, at },
+      }));
+      unsaved = true;
+      results.push({ path, status: "requested" });
     }
-    const next = setImageNote(board, resolved.relative, (note) => ({
-      ...note,
-      deleteRequest: { by, reason: why, at: new Date().toISOString() },
-    }));
-    await writeCanvasBoardFile(projectRoot, next);
-    return { ok: true as const, status: "requested" as const };
+    if (unsaved) {
+      await writeCanvasBoardFile(projectRoot, board);
+    }
+    return { ok: true as const, results };
   });
 }
 

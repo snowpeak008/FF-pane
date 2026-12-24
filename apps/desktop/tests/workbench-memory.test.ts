@@ -136,7 +136,7 @@ function harness(
     openPanel: () => undefined,
     openCanvas: async () => ({ ok: true as const, relativePath: ".ffpane/canvas/a.png" }),
     reviewCanvasImage: async () => ({ ok: true as const, path: ".ffpane/canvas/a.png" }),
-    deleteCanvasFile: async () => ({ ok: true as const, status: "requested" as const }),
+    deleteCanvasFiles: async () => ({ ok: true as const, results: [] }),
     exportCanvasImage: async () => ({ ok: true as const, targetPath: "art/a.png" }),
     searchProjectMemory: async (projectRoot, query) => {
       searched.push({ root: projectRoot, query });

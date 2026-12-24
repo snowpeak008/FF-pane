@@ -752,20 +752,26 @@ const TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: "ffpane_delete_canvas_file",
     description:
-      "申请删掉画板上的一张图。画板是项目图库：用户标过「不要」的图会移到画板回收站；没标的不会删，只在图上挂一条申请，等用户确认。图不会从磁盘直接删掉。要把图放进项目目录请用 ffpane_export_canvas_image，不要「复制再删」。",
+      "申请删掉画板上的图。多张用 imagePaths 一次给全，不要一张一张调。画板是项目图库：用户标过「不要」的图会移到画板回收站；没标的不会删，只在图上挂一条申请，等用户确认。图不会从磁盘直接删掉。要把图放进项目目录请用 ffpane_export_canvas_image，不要「复制再删」。",
     inputSchema: {
       type: "object",
       properties: {
         imagePath: {
           type: "string",
-          description: "要删的图片，路径必须在 .ffpane/canvas/ 内。",
+          description: "要删的一张图，路径必须在 .ffpane/canvas/ 内。",
+        },
+        imagePaths: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: 100,
+          description: "要删的多张图，一次最多 100 张，共用一个原因。",
         },
         reason: {
           type: "string",
           description: "为什么要删（用户会在画板上看到）。",
         },
       },
-      required: ["imagePath", "reason"],
+      required: ["reason"],
       additionalProperties: false,
     },
   },

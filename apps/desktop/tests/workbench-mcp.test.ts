@@ -206,7 +206,7 @@ function harness(
     },
     openCanvas: async () => ({ ok: true as const, relativePath: ".ffpane/canvas/a.png" }),
     reviewCanvasImage: async () => ({ ok: true as const, path: ".ffpane/canvas/a.png" }),
-    deleteCanvasFile: async () => ({ ok: true as const, status: "requested" as const }),
+    deleteCanvasFiles: async () => ({ ok: true as const, results: [] }),
     exportCanvasImage: async () => ({ ok: true as const, targetPath: "art/a.png" }),
     searchProjectMemory: async () => [],
     addProjectMemory: async () => undefined,
@@ -601,9 +601,16 @@ describe("工具授权", () => {
     const seen: string[] = [];
     const watched: WorkbenchToolDeps = {
       ...deps,
-      deleteCanvasFile: async (caller, imagePath, reason) => {
-        seen.push(`${caller.title}:${imagePath}:${reason}`);
-        return { ok: true, status: "requested" };
+      deleteCanvasFiles: async (caller, imagePaths, reason) => {
+        seen.push(`${caller.title}:${imagePaths.join("+")}:${reason}`);
+        return {
+          ok: true,
+          results: imagePaths.map((path) =>
+            path.includes("missing")
+              ? { path, error: "找不到图片文件。" }
+              : { path, status: path.includes("bad") ? "trashed" : "requested" },
+          ),
+        };
       },
     };
     const noReason = await call(watched, "B", "ffpane_delete_canvas_file", {
@@ -617,6 +624,35 @@ describe("工具授权", () => {
     });
     expect(asked.json).toMatchObject({ ok: true, status: "requested" });
     expect(seen).toEqual(["子:.ffpane/canvas/a.png:不合格"]);
+
+    // 一次多张：一次调用办完，各自的结果分开数，没成的写明是哪张
+    const many = await call(watched, "B", "ffpane_delete_canvas_file", {
+      imagePaths: ["a.png", " b.png ", "bad.png", "missing.png"],
+      reason: "过期",
+    });
+    expect(seen.at(-1)).toBe("子:a.png+b.png+bad.png+missing.png:过期");
+    expect(many.json).toMatchObject({
+      ok: true,
+      trashed: 1,
+      requested: 2,
+      failed: [{ path: "missing.png", error: "找不到图片文件。" }],
+    });
+
+    // 全没成要算失败；列表里混了不是路径的东西，一张都不动
+    const none = await call(watched, "B", "ffpane_delete_canvas_file", {
+      imagePaths: ["missing1.png", "missing2.png"],
+      reason: "过期",
+    });
+    expect(none.isError).toBe(true);
+    const before = seen.length;
+    for (const imagePaths of [[], ["a.png", 3], ["a.png", ""], "a.png"]) {
+      const bad = await call(watched, "B", "ffpane_delete_canvas_file", {
+        imagePaths,
+        reason: "过期",
+      });
+      expect(bad.isError).toBe(true);
+    }
+    expect(seen).toHaveLength(before);
   });
 });
 

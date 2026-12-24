@@ -46,6 +46,7 @@ import {
   writeStatusFile,
 } from "./brief-files";
 import type { CanvasRevisionForTool } from "./canvas-files";
+import type { CanvasDeleteOutcome } from "./canvas-library";
 import { type CloseDescendantDeps, closeDescendantWindow } from "./close-descendant";
 import { ROTATE_HANDOFF_MAX_CHARS } from "./conversation-rotate";
 import { executeKnowledgeTool } from "./knowledge-tool";
@@ -376,12 +377,12 @@ export interface WorkbenchToolDeps {
     { readonly ok: true; readonly path: string } | { readonly ok: false; readonly error: string }
   >;
   /** AI 删图：用户标了「不要」就进回收站，否则只挂申请等用户确认。 */
-  readonly deleteCanvasFile: (
+  readonly deleteCanvasFiles: (
     caller: ToolWindowView,
-    imagePath: string,
+    imagePaths: readonly string[],
     reason: string,
   ) => Promise<
-    | { readonly ok: true; readonly status: "trashed" | "requested" }
+    | { readonly ok: true; readonly results: readonly CanvasDeleteOutcome[] }
     | { readonly ok: false; readonly error: string }
   >;
   /** 把画板上的图复制到项目里，原图留在画板。 */
@@ -2245,30 +2246,77 @@ async function reviewCanvasTool(
   });
 }
 
+/** imagePath 一张，或 imagePaths 多张；两个都给就合在一起。有一项不是路径就整个不收。 */
+function deletePathsOf(args: Readonly<Record<string, unknown>>): readonly string[] | undefined {
+  const list = args["imagePaths"] ?? [];
+  if (!Array.isArray(list)) {
+    return undefined;
+  }
+  const all: readonly unknown[] = [
+    ...(args["imagePath"] !== undefined ? [args["imagePath"]] : []),
+    ...list,
+  ];
+  const paths = all.flatMap((item) =>
+    typeof item === "string" && item.trim() !== "" ? [item.trim()] : [],
+  );
+  return paths.length === 0 || paths.length !== all.length ? undefined : paths;
+}
+
+const DELETE_REQUESTED_TEXT =
+  "已申请删除，等用户在画板上确认；在那之前图还在画板上。不要再换别的办法删。";
+
 async function deleteCanvasFileTool(
   caller: ToolWindowView,
   args: Readonly<Record<string, unknown>>,
   deps: WorkbenchToolDeps,
 ): Promise<ToolTextResult> {
-  const imagePath = args["imagePath"];
-  if (typeof imagePath !== "string" || imagePath.trim() === "") {
-    return fail("ffpane_delete_canvas_file 需要 imagePath。");
+  const paths = deletePathsOf(args);
+  if (paths === undefined) {
+    return fail(
+      "ffpane_delete_canvas_file 需要 imagePath（一张）或 imagePaths（多张的路径列表）。",
+    );
   }
   const reason = args["reason"];
   if (typeof reason !== "string" || reason.trim() === "") {
     return fail("ffpane_delete_canvas_file 需要 reason（为什么要删）。");
   }
-  const deleted = await deps.deleteCanvasFile(caller, imagePath.trim(), reason);
+  const deleted = await deps.deleteCanvasFiles(caller, paths, reason);
   if (!deleted.ok) {
     return fail(deleted.error);
   }
+  const only = deleted.results.length === 1 ? deleted.results[0] : undefined;
+  if (only !== undefined) {
+    return "error" in only
+      ? fail(only.error)
+      : ok({
+          ok: true,
+          status: only.status,
+          message:
+            only.status === "trashed"
+              ? "用户标过这张图不要，已移到画板回收站。"
+              : DELETE_REQUESTED_TEXT,
+        });
+  }
+  const failed = deleted.results.flatMap((item) => ("error" in item ? [item] : []));
+  if (failed.length === deleted.results.length) {
+    return fail(
+      `${failed.length} 张都没成：${failed.map((item) => `${item.path}（${item.error}）`).join("；")}`,
+    );
+  }
+  const trashed = deleted.results.filter(
+    (item) => "status" in item && item.status === "trashed",
+  ).length;
+  const requested = deleted.results.length - failed.length - trashed;
   return ok({
     ok: true,
-    status: deleted.status,
-    message:
-      deleted.status === "trashed"
-        ? "用户标过这张图不要，已移到画板回收站。"
-        : "已申请删除，等用户在画板上确认；在那之前图还在画板上。不要再换别的办法删。",
+    trashed,
+    requested,
+    ...(failed.length > 0 ? { failed } : {}),
+    message: [
+      ...(trashed > 0 ? [`${trashed} 张用户标过不要，已移到画板回收站。`] : []),
+      ...(requested > 0 ? [`${requested} 张${DELETE_REQUESTED_TEXT}`] : []),
+      ...(failed.length > 0 ? [`${failed.length} 张没成，原因见 failed。`] : []),
+    ].join(""),
   });
 }
 
