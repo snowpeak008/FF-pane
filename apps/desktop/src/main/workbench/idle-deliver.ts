@@ -39,6 +39,8 @@
  * - 输入框里有用户的字就不投（T11.0）。上次确认框是空的之后用户按过键（或正在用输入法选词），
  *   才去看屏幕：框里有字就等用户发完；看不出框里有没有字时，用户 60 秒内按过键也先等着。
  *   用户没按过键时框里不可能有用户的字，照常当场投递，不用看屏幕。
+ * - 用户从独立输入框发话（user-send.ts）时平台让路：发的过程中占住终端（holdForUser），
+ *   还有用户排着的话时先不投平台的（setUserWaiting）。两边不会交叉打字。
  */
 
 export const DEFAULT_OUTPUT_QUIET_MS = 1500;
@@ -250,6 +252,13 @@ export interface IdleDeliverQueue {
   hadTurn(terminalId: string): boolean;
   /** 平台正在这个终端里按键（比如 /model 选择器）：暂停自动投递。 */
   setPaused(terminalId: string, paused: boolean): void;
+  /**
+   * 用户从独立输入框发话前占住终端，占住期间平台不打字。返回放开的函数；
+   * 平台正在打字、核对或按键时占不到，返回 undefined，调用方过一会儿再试。
+   */
+  holdForUser(terminalId: string): (() => void) | undefined;
+  /** 用户有话排着等空闲：平台的提醒先不投。 */
+  setUserWaiting(terminalId: string, waiting: boolean): void;
   pendingCount(terminalId: string): number;
   /** 排着的里面有几条是新消息提醒（其余是平台自己的提醒：投递失败、继续、状态……）。 */
   pendingInboxCount(terminalId: string): number;
@@ -288,6 +297,10 @@ interface Session {
   /** 提交过回车或收到过回合信号。 */
   hadTurn: boolean;
   paused: boolean;
+  /** 用户正从独立输入框往这个终端发话。 */
+  userHold: boolean;
+  /** 用户有话排着等空闲。 */
+  userWaiting: boolean;
   bracketedPaste: boolean;
   clearInput?: string;
   /** 有可靠的「一轮开始」信号来源。 */
@@ -390,6 +403,8 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
       lastTurnStartAt: 0,
       hadTurn: false,
       paused: false,
+      userHold: false,
+      userWaiting: false,
       bracketedPaste: false,
       lastCleanAt: 0,
       composingSince: 0,
@@ -481,6 +496,9 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
     const phaseOk =
       session.phase === "idle" || (session.phase === "unknown" && item.allowUnknown === true);
     if (!phaseOk || session.paused || permissionOutstanding(session) > 0) {
+      return false;
+    }
+    if (session.userHold || session.userWaiting) {
       return false;
     }
     if (session.lastInputAt !== 0 && deps.now() - session.lastInputAt < inputQuietMs) {
@@ -1069,7 +1087,7 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
         }
         return { status: "refused", reason: "blocked" };
       }
-      if (session.phase === "busy") {
+      if (session.phase === "busy" || session.userHold) {
         return { status: "refused", reason: "busy" };
       }
       if (!deps.isAlive(terminalId)) {
@@ -1183,6 +1201,29 @@ export function createIdleDeliverQueue(deps: IdleDeliverDeps): IdleDeliverQueue 
       session.paused = paused;
       if (!paused && session.queue.length > 0) {
         pump(terminalId, true);
+      }
+    },
+    holdForUser(terminalId) {
+      const session = ensure(terminalId);
+      if (session.userHold || session.paused || session.cancelSubmit !== undefined) {
+        return undefined;
+      }
+      session.userHold = true;
+      return () => {
+        session.userHold = false;
+        if (sessions.get(terminalId) === session && session.queue.length > 0) {
+          arm(terminalId);
+        }
+      };
+    },
+    setUserWaiting(terminalId, waiting) {
+      const session = sessions.get(terminalId);
+      if (session === undefined || session.userWaiting === waiting) {
+        return;
+      }
+      session.userWaiting = waiting;
+      if (!waiting && session.queue.length > 0) {
+        arm(terminalId);
       }
     },
     dropInbox(terminalId) {

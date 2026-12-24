@@ -28,6 +28,7 @@ import { CliKindIcon } from "../../components/icons/CliKindIcon";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { Tooltip } from "../../components/ui/Tooltip";
+import { Composer } from "../../composer/Composer";
 import { invokeQuery } from "../../ipc/query";
 import { useSubscription } from "../../ipc/useSubscription";
 import { cn } from "../../lib/cn";
@@ -36,6 +37,7 @@ import { useWorkbenchRuntimeStore } from "../../stores/workbench-runtime";
 import { type ConversationLaunchPlan, planConversationLaunch } from "./conversation-launch";
 import { needsSensitiveLaunchConfirm, rememberSensitiveLaunchConfirm } from "./sensitive-launch";
 import { TerminalView } from "./TerminalView";
+import { useTerminalComposerChannel } from "./terminal-composer-channel";
 import { reportKey, WindowDetails } from "./WindowDetails";
 import { WindowMenu } from "./WindowMenu";
 import {
@@ -325,6 +327,29 @@ export function WindowPane({
       : undefined;
 
   const lastReport = inbox?.lastReportStatus;
+
+  const resumeCurrent = (): void => {
+    queueConversationPlan(
+      planConversationLaunch({
+        action: "resume-current",
+        ...(window.nativeSessionId !== undefined ? { currentId: window.nativeSessionId } : {}),
+        unidentified: window.sessionUnidentified === true,
+      }),
+    );
+  };
+  const composerChannel = useTerminalComposerChannel({
+    windowId: window.id,
+    projectId: window.projectId,
+    kind: window.kind,
+    stopped: lifecycle === "exited" || lifecycle === "stopped",
+    resume: async () => {
+      const accepted = await askSensitiveLaunch();
+      if (accepted) {
+        resumeCurrent();
+      }
+      return accepted;
+    },
+  });
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: pane focus-on-click
@@ -849,17 +874,7 @@ export function WindowPane({
                       : {}),
                   ...(initialPrompt !== undefined ? { initialPrompt } : {}),
                 },
-                onResume: () => {
-                  queueConversationPlan(
-                    planConversationLaunch({
-                      action: "resume-current",
-                      ...(window.nativeSessionId !== undefined
-                        ? { currentId: window.nativeSessionId }
-                        : {}),
-                      unidentified: window.sessionUnidentified === true,
-                    }),
-                  );
-                },
+                onResume: resumeCurrent,
                 onRestartFresh: () => {
                   queueConversationPlan({ kind: "fresh" });
                 },
@@ -907,6 +922,7 @@ export function WindowPane({
             : {})}
           beforeUserRelaunch={askSensitiveLaunch}
         />
+        {isCli ? <Composer id={window.id} channel={composerChannel} /> : null}
       </div>
       <ConfirmDialog
         open={sensitiveOpen}

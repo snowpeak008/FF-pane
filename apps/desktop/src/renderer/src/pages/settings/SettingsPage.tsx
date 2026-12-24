@@ -13,6 +13,7 @@ import {
 import { useUiStore } from "../../stores/ui";
 import { AppearanceSection } from "./AppearanceSection";
 import { ClaudeSandboxSection } from "./ClaudeSandboxSection";
+import { ComposerSection } from "./ComposerSection";
 import { ConfigToolSection } from "./ConfigToolSection";
 import { ConfigsSection } from "./configs/ConfigsSection";
 import { ExternalLinksSection } from "./ExternalLinksSection";
@@ -30,6 +31,7 @@ const GROUP_SECTIONS: Record<SettingsGroup, readonly (() => ReactNode)[]> = {
   general: [() => <AppearanceSection />, () => <LanguageSection />],
   workbench: [
     () => <WorkbenchLimitSection />,
+    () => <ComposerSection />,
     () => <WorkbenchDefaultPermissionSection />,
     () => <ClaudeSandboxSection />,
     () => <WorkbenchRoleManualsSection />,

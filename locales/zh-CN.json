@@ -825,6 +825,38 @@
       "confirm": "停掉并关闭"
     }
   },
+  "composer": {
+    "label": "输入框",
+    "placeholder": "写给这个窗口。回车发送，Shift+回车换行",
+    "placeholderSingle": "写给这个窗口。回车发送",
+    "send": "发送",
+    "resumeAndSend": "续接并发送",
+    "queueHint": "排队：等它空闲再发",
+    "expand": "展开输入框",
+    "collapse": "收起输入框",
+    "removeAttachment": "去掉附件 {{name}}",
+    "queue": {
+      "held": "没自动发",
+      "sendNow": "立即发",
+      "edit": "改",
+      "remove": "删"
+    },
+    "outcome": {
+      "unconfirmed": "没看到它提交成功。看一眼终端，字还在框里就在终端里按回车。",
+      "not-submitted": "没提交成功，字放回来了，可以再发一次。",
+      "menu": "终端里现在没有可用的输入框：可能在等你确认、在选菜单，或者还没启动好。先处理完再发。",
+      "draft": "终端自己的输入框里还有没发出的字。先在终端里发掉或清空。",
+      "platform-typing": "平台正在往这个终端打字，稍等再发。",
+      "stopped": "窗口没在运行，没有发出。",
+      "multiline": "这种窗口还不能发多行，请写成一行。",
+      "too-long": "太长了，一次最多 2 万字。写成文件再把路径发过去。"
+    },
+    "transform": {
+      "review": "已处理，看一眼没问题就再按一次回车发出。",
+      "restore": "还原成原文",
+      "failed": "「{{name}}」没处理成功，原文没动，也没有发出：{{reason}}"
+    }
+  },
   "projects": {
     "new": "新建项目",
     "empty": "还没有项目。选一个目录，创建第一个项目。",
@@ -1070,6 +1102,11 @@
       "diskHint": "项目盘或临时目录盘的可用空间低于这个数时，不开新窗口。",
       "noCheck": "不检查",
       "gb": "{{gb}} GB"
+    },
+    "composer": {
+      "title": "独立输入框",
+      "label": "默认显示",
+      "hint": "AI 窗口的终端下面显示一个输入框，写好后送进终端。单个窗口可以自己收起或展开。"
     },
     "workbenchPermission": {
       "title": "工作台权限",

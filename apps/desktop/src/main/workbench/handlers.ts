@@ -46,6 +46,7 @@ import {
   listHabits,
   loadEntry,
   resolveProjectLayout,
+  writeJsonAtomic,
 } from "@ff-pane/storage";
 import { app, type BrowserWindow, shell } from "electron";
 import { type McpToolResult, toolImagesOf } from "../../mcp/protocol";
@@ -125,6 +126,7 @@ import {
   codexThreadHasRollout,
   tailCodexRollout,
 } from "./codex-rollout-watch";
+import { readComposerQueue, saveComposerImage } from "./composer-files";
 import { createWorkbenchConfigDraftActions } from "./config-draft-apply";
 import { isConfigToolAuthorized, shouldAttachConfigTool } from "./config-tool-attach";
 import {
@@ -271,6 +273,7 @@ import {
   teamFileSlug,
   USER_PARTY_ID,
 } from "./thread-store";
+import { createUserSender, QUEUE_TICK_MS } from "./user-send";
 
 export interface WorkbenchCliLayer {
   readonly handlers: Pick<
@@ -280,6 +283,10 @@ export interface WorkbenchCliLayer {
     | "workbench:set-permission"
     | "workbench:deliver-now"
     | "workbench:deliver-cancel"
+    | "composer:send"
+    | "composer:queue"
+    | "composer:queue-action"
+    | "composer:save-image"
     | "workbench:model-effort-settled"
     | "workbench:model-effort-confirm"
     | "workbench:list-role-manuals"
@@ -1545,6 +1552,65 @@ export async function createWorkbenchCliLayer(
     void promptWatch.tick().catch(() => undefined);
   }, 1000);
   promptTimer.unref?.();
+
+  // ---------- 独立输入框（docs/独立输入框与文本插件计划.md §4） ----------
+  const composerQueueFile = join(layout.rootDir, "composer-queue.json");
+  let composerQueueSaving: Promise<void> = Promise.resolve();
+  const userSender = createUserSender({
+    target: (windowId) => {
+      const terminalId = findLiveTerminalId(windowId);
+      const record = terminalId === undefined ? undefined : options.manager.get(terminalId);
+      if (terminalId === undefined || record === undefined) {
+        return undefined;
+      }
+      const runtime = promptRuntimeOf(record.metadata);
+      return {
+        terminalId,
+        lastOutputAt: record.lastOutputAt,
+        ...(runtime !== undefined ? { runtime } : {}),
+      };
+    },
+    write: (terminalId, data) => {
+      options.manager.write(terminalId, data);
+    },
+    screen: (terminalId, solid) => renderTail(terminalId, solid),
+    phaseOf: (terminalId) => idleQueue.phaseOf(terminalId),
+    hold: (terminalId) => idleQueue.holdForUser(terminalId),
+    setUserWaiting: (terminalId, waiting) => {
+      idleQueue.setUserWaiting(terminalId, waiting);
+    },
+    noteSubmit: (terminalId) => {
+      idleQueue.noteInput(terminalId);
+      idleQueue.noteSubmit(terminalId);
+    },
+    isWaitingEvents: (windowId) => onlineHub.isWaiting(windowId),
+    newId: () => randomUUID(),
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+    onQueueChanged: (windowId, items) => {
+      const window = options.getWindow();
+      if (window !== null && !window.isDestroyed()) {
+        publishEvent(window.webContents, "composer:queue-changed", { windowId, items });
+      }
+      composerQueueSaving = composerQueueSaving
+        .then(() => writeJsonAtomic(composerQueueFile, userSender.snapshot()))
+        .catch((error: unknown) => {
+          console.error("[composer] queue not saved", error);
+        });
+    },
+  });
+  userSender.restore(
+    await readComposerQueue(
+      composerQueueFile,
+      Object.values(await layouts.readAll()).flatMap((entry) => Object.keys(entry.windows)),
+    ),
+  );
+  const composerTimer = setInterval(() => {
+    void userSender.tick().catch((error: unknown) => {
+      console.error("[composer] queue tick failed", error);
+    });
+  }, QUEUE_TICK_MS);
+  composerTimer.unref?.();
 
   const control = await createWorkbenchControlServer({
     tokens: tokenRegistry,
@@ -3154,6 +3220,31 @@ export async function createWorkbenchCliLayer(
       }
       return { ok: true as const };
     },
+    "composer:send": async (request) => ({
+      outcome:
+        request.mode === "queue"
+          ? userSender.enqueue(request.windowId, request.text)
+          : await userSender.send(request.windowId, request.text),
+    }),
+    "composer:queue": (request) => ({
+      windowId: request.windowId,
+      items: userSender.queue(request.windowId),
+    }),
+    "composer:queue-action": async (request) => {
+      if (request.action === "send") {
+        return { outcome: await userSender.sendQueued(request.windowId, request.id) };
+      }
+      userSender.remove(request.windowId, request.id);
+      return { outcome: "empty" as const };
+    },
+    "composer:save-image": async (request) => ({
+      path: await saveComposerImage(
+        await projectRootOf(request.projectId),
+        request.mime,
+        request.data,
+        Date.now(),
+      ),
+    }),
     "workbench:model-effort-confirm": (request) => {
       modelEffort.confirm(request.windowId, request.accepted);
       return { ok: true as const };
@@ -4686,6 +4777,8 @@ export async function createWorkbenchCliLayer(
       skillMounts.releaseAllSync();
       clearInterval(stallTimer);
       clearInterval(promptTimer);
+      clearInterval(composerTimer);
+      await composerQueueSaving;
       apiErrors.dispose();
       onlineHub.dispose();
       for (const windowId of [...codexTails.keys()]) {

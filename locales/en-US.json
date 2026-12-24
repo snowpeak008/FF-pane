@@ -825,6 +825,38 @@
       "confirm": "Stop and close"
     }
   },
+  "composer": {
+    "label": "Message box",
+    "placeholder": "Write to this window. Enter sends, Shift+Enter adds a line",
+    "placeholderSingle": "Write to this window. Enter sends",
+    "send": "Send",
+    "resumeAndSend": "Resume and send",
+    "queueHint": "Queue: send when it is idle",
+    "expand": "Show message box",
+    "collapse": "Hide message box",
+    "removeAttachment": "Remove attachment {{name}}",
+    "queue": {
+      "held": "Not sent automatically",
+      "sendNow": "Send now",
+      "edit": "Edit",
+      "remove": "Delete"
+    },
+    "outcome": {
+      "unconfirmed": "Could not confirm it was submitted. Check the terminal; if the text is still in its box, press Enter there.",
+      "not-submitted": "It was not submitted. The text is back here; you can send it again.",
+      "menu": "The terminal has no usable input box right now: it may be waiting for your confirmation, showing a menu, or still starting. Finish that first.",
+      "draft": "The terminal's own input box still has unsent text. Send or clear it there first.",
+      "platform-typing": "The platform is typing into this terminal. Try again in a moment.",
+      "stopped": "The window is not running. Nothing was sent.",
+      "multiline": "This kind of window cannot take multiple lines yet. Please use one line.",
+      "too-long": "Too long: the limit is 20,000 characters. Put it in a file and send the path."
+    },
+    "transform": {
+      "review": "Processed. Check it, then press Enter again to send.",
+      "restore": "Restore original",
+      "failed": "\"{{name}}\" failed. Your text is unchanged and was not sent: {{reason}}"
+    }
+  },
   "projects": {
     "new": "New project",
     "empty": "No project yet. Pick a directory to create your first one.",
@@ -1070,6 +1102,11 @@
       "diskHint": "No new window opens when the project or temp drive has less space than this.",
       "noCheck": "Do not check",
       "gb": "{{gb}} GB"
+    },
+    "composer": {
+      "title": "Message box",
+      "label": "Show by default",
+      "hint": "Shows a message box under the terminal of AI windows; what you write is sent to the terminal. Each window can hide or show its own."
     },
     "workbenchPermission": {
       "title": "Workbench permissions",

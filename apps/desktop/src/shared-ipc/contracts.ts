@@ -518,6 +518,59 @@ export type DeliverWorkbenchPendingResponse =
       readonly reason: "blocked" | "busy" | "empty" | "draft" | "unknown-window";
     };
 
+/** 独立输入框发话（docs/独立输入框与文本插件计划.md §4）。queue = 等空闲再发。 */
+export interface ComposerSendRequest {
+  readonly windowId: string;
+  readonly text: string;
+  readonly mode: "now" | "queue";
+}
+
+/** 含义见 main/workbench/user-send.ts 的 UserSendOutcome。 */
+export type ComposerSendOutcome =
+  | "sent"
+  | "queued"
+  | "unconfirmed"
+  | "not-submitted"
+  | "menu"
+  | "draft"
+  | "platform-typing"
+  | "stopped"
+  | "multiline"
+  | "too-long"
+  | "empty";
+
+export interface ComposerSendResponse {
+  readonly outcome: ComposerSendOutcome;
+}
+
+/** 排着等空闲的一句话。held = 不自动发，等用户点。 */
+export interface ComposerQueueItem {
+  readonly id: string;
+  readonly text: string;
+  readonly held: boolean;
+}
+
+export interface ComposerQueueRequest {
+  readonly windowId: string;
+}
+
+export interface ComposerQueueView {
+  readonly windowId: string;
+  readonly items: readonly ComposerQueueItem[];
+}
+
+export interface ComposerQueueActionRequest {
+  readonly windowId: string;
+  readonly id: string;
+  readonly action: "remove" | "send";
+}
+
+export interface ComposerSaveImageRequest {
+  readonly projectId: ProjectId;
+  readonly mime: string;
+  readonly data: Uint8Array;
+}
+
 /** 管理者开出的子窗口已经在主进程启动，渲染端把它放进当前布局。 */
 export interface WorkbenchChildWindowEvent {
   readonly projectId: ProjectId;
@@ -2483,6 +2536,18 @@ export interface IpcInvokeContracts {
     request: DeliverWorkbenchPendingRequest;
     response: { readonly ok: true };
   };
+  /** 独立输入框：把用户的话打进这个窗口的终端，或排上等空闲。 */
+  "composer:send": { request: ComposerSendRequest; response: ComposerSendResponse };
+  "composer:queue": { request: ComposerQueueRequest; response: ComposerQueueView };
+  "composer:queue-action": {
+    request: ComposerQueueActionRequest;
+    response: ComposerSendResponse;
+  };
+  /** 粘贴的截图存进项目，返回绝对路径。 */
+  "composer:save-image": {
+    request: ComposerSaveImageRequest;
+    response: { readonly path: string };
+  };
   /** 模型 / 强度自动续接的结果。失败不自动重试。 */
   "workbench:model-effort-settled": {
     request: ModelEffortSettledRequest;
@@ -3236,6 +3301,8 @@ export interface IpcEventContracts {
   /** 待投递条数变化（T10.6'）。 */
   "workbench:role-notice": { payload: WorkbenchRoleNoticeEvent };
   "workbench:deliver-pending": { payload: WorkbenchDeliverPendingEvent };
+  /** 独立输入框排着的话变了。 */
+  "composer:queue-changed": { payload: ComposerQueueView };
   "workbench:model-effort": { payload: WorkbenchModelEffortEvent };
   "workbench:child-window": { payload: WorkbenchChildWindowEvent };
   "workbench:terminal-replaced": { payload: WorkbenchTerminalReplacedEvent };
@@ -3314,6 +3381,10 @@ export const INVOKE_CHANNELS = [
   "workbench:set-permission",
   "workbench:deliver-now",
   "workbench:deliver-cancel",
+  "composer:send",
+  "composer:queue",
+  "composer:queue-action",
+  "composer:save-image",
   "workbench:model-effort-settled",
   "workbench:model-effort-confirm",
   "workbench:list-role-manuals",
@@ -3506,6 +3577,7 @@ export const EVENT_CHANNELS = [
   "workbench:conversation-touch",
   "workbench:role-notice",
   "workbench:deliver-pending",
+  "composer:queue-changed",
   "workbench:model-effort",
   "workbench:child-window",
   "workbench:terminal-replaced",

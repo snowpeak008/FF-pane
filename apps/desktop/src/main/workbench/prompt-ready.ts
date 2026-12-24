@@ -293,6 +293,44 @@ export function inputHasText(screen: string, runtime: PromptRuntime): boolean | 
   return body === undefined ? undefined : body !== "";
 }
 
+/** 横线夹着的输入框，下沿横线下面最多有这么多行字（状态行、提示）。再多就是弹了菜单。 */
+const RULED_BOX_BELOW: Readonly<Record<PromptRuntime, number>> = {
+  "claude-code": 8,
+  codex: 5,
+  agy: 1,
+};
+
+/**
+ * 上下两条横线夹着的输入框里的字（去掉提示符，折行拼起来，空行也认，不限高度）。
+ * 看不到这样的框返回 undefined：权限确认、选择菜单，或者旧版 Codex 没有横线。
+ * 给独立输入框用：用户的话可以有很多行、有空行，readInputBody 遇到空行就停、最多看 8 行。
+ * 真机核对：Claude Code 2.1.330、codex-cli 0.179.0、agy 1.6.1（2026-12-24）。
+ */
+export function readRuledInput(screen: string, runtime: PromptRuntime): string | undefined {
+  const lines = screen.split("\n").map((line) => line.replace(/\s+$/, ""));
+  let lower = lines.length - 1;
+  let below = 0;
+  while (lower >= 0 && !RULE.test(lines[lower] ?? "")) {
+    if ((lines[lower] ?? "") !== "") {
+      below += 1;
+    }
+    lower -= 1;
+  }
+  if (lower < 0 || below > RULED_BOX_BELOW[runtime]) {
+    return undefined;
+  }
+  let upper = lower - 1;
+  while (upper >= 0 && !RULE.test(lines[upper] ?? "")) {
+    upper -= 1;
+  }
+  const first = lines[upper + 1] ?? "";
+  const marker = runtime === "codex" ? /^›(\s|$)/ : CLAUDE_PROMPT;
+  if (upper < 0 || !marker.test(first) || CHOICE_LINE.test(first)) {
+    return undefined;
+  }
+  return [first.slice(1), ...lines.slice(upper + 2, lower)].map((part) => part.trim()).join("");
+}
+
 /** 屏幕最下面那个输入框里的文字（去掉提示符，折行拼起来）。看不到输入框返回 undefined。 */
 function readInputBody(text: string, runtime: PromptRuntime): string | undefined {
   const lines = text.split("\n").map((line) => line.replace(/\s+$/, ""));
