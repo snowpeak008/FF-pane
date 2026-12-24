@@ -2,7 +2,8 @@
  * 工作台 MCP sidecar（T10.7a）。
  * 手写 stdio JSON-RPC，协议层复用 protocol.ts。
  * 启动时读取 FF_PANE_WINDOW_TOKEN 与 FF_PANE_WB_PIPE。
- * 令牌缺失或仍是字面量 ${FF_PANE_WINDOW_TOKEN} 时，每次工具调用都返回明确错误。
+ * 令牌仍是字面量 ${FF_PANE_WINDOW_TOKEN}、或只到了一半时，每次工具调用都返回明确错误。
+ * 两个都没有：不是 FF-pane 开的窗口（见 launchedOutsideFfPane），直接退出。
  * 工具本身转发到主进程控制通道，本进程不做授权判断。
  */
 
@@ -46,6 +47,19 @@ export function workbenchToolCallTimeoutMs(
     return RELAUNCH_CALL_TIMEOUT_MS;
   }
   return RELAUNCH_TOOLS.has(name) ? RELAUNCH_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS;
+}
+
+/**
+ * 不在 FF-pane 的窗口里：令牌和管道名一个都没有。
+ * agy 的插件是全局的，Antigravity 桌面版、用户自己在终端里开的 agy 也会把它拉起来。在那里每个工具都用不了，
+ * 却一直占着内存和 FF-pane.exe，装新版本时安装程序说「FF-pane 正在运行」（2026-12-24 现场）。
+ *
+ * 要一启动就退，不能先握手报「没有工具」再退：agy 会据此删掉公共目录
+ * `~/.gemini/antigravity-cli/mcp/` 里的工具说明，正开着的 FF-pane agy 窗口就用不了工具了
+ * （2026-12-24 实测 agy 1.6.4；一启动就退的不删，也不会反复拉起）。
+ */
+export function launchedOutsideFfPane(env: NodeJS.ProcessEnv): boolean {
+  return (env[FF_PANE_WINDOW_TOKEN_ENV] ?? "") === "" && (env[FF_PANE_WB_PIPE_ENV] ?? "") === "";
 }
 
 export function workbenchCredentialError(env: NodeJS.ProcessEnv): string | undefined {
@@ -170,6 +184,10 @@ function invokedDirectly(): boolean {
 }
 
 function main(): void {
+  if (launchedOutsideFfPane(process.env)) {
+    process.stderr.write("FF-pane tools only work in windows opened by FF-pane; exiting.\n");
+    process.exit(0);
+  }
   const options = createWorkbenchMcpOptions(process.env);
   const rl = createInterface({ input: process.stdin });
   let queue: Promise<void> = Promise.resolve();
