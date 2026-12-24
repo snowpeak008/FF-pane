@@ -22,6 +22,9 @@
       IfFileExists "$R8\ffpane-owner.json" 0 ffpane_agy_plugin_done
         RMDir /r "$R8"
     ffpane_agy_plugin_done:
+    ;; 添加插件时放在数据目录里的工具小程序。bin 目录空了才删，别的数据一概不动。
+    Delete "$PROFILE\.aiworkbench\bin\ffpane-tools.exe"
+    RMDir "$PROFILE\.aiworkbench\bin"
 ;; 外链工具插件 ffpane-links（2.10.16 起不再有，清掉更早版本装的）：同样只认固定名字 + 归属标记。
     StrCpy $R8 "$PROFILE\.gemini\config\plugins\ffpane-links"
     IfFileExists "$R8\ffpane-owner.json" 0 ffpane_links_plugin_done

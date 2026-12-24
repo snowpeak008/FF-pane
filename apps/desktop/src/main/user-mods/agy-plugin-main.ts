@@ -4,7 +4,8 @@
  */
 
 import { execFile } from "node:child_process";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, readFile, rename, rm, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { writeTextAtomic } from "@ff-pane/storage";
@@ -20,6 +21,7 @@ import {
   type AgyPluginResult,
   type AgyPluginSpec,
   type AgyPluginStatus,
+  type AgyToolsHelper,
   autoUpdateAgyPlugin,
   getAgyPluginStatus,
   hasOwnerMarker,
@@ -39,6 +41,27 @@ const RETIRED_LINKS_FILES = [
   "external-links-egress.log",
 ] as const;
 const READ_NAMES = ["plugin.json", "mcp_config.json", AGY_PLUGIN_OWNER_FILE] as const;
+
+export const AGY_TOOLS_EXE_NAME = "ffpane-tools.exe";
+
+/** 小程序在哪：随包的一份，放给 agy 用的一份在数据目录的 bin 下（安装目录之外，不挡安装）。只有 Windows 有。 */
+export function agyToolsHelper(input: {
+  readonly platform: NodeJS.Platform;
+  readonly isPackaged: boolean;
+  readonly resourcesPath: string;
+  readonly appPath: string;
+  readonly globalRoot: string;
+}): AgyToolsHelper | undefined {
+  if (input.platform !== "win32") {
+    return undefined;
+  }
+  return {
+    bundled: input.isPackaged
+      ? join(input.resourcesPath, AGY_TOOLS_EXE_NAME)
+      : join(input.appPath, "resources", AGY_TOOLS_EXE_NAME),
+    target: join(input.globalRoot, "bin", AGY_TOOLS_EXE_NAME),
+  };
+}
 
 export interface AgyPluginMainOptions {
   readonly spec: AgyPluginSpec;
@@ -139,6 +162,46 @@ export function createAgyPluginDeps(options: AgyPluginMainOptions): AgyPluginDep
         throw new Error("refusing to remove a plugin without the FF-pane marker");
       }
       await rm(dir, { recursive: true, force: true });
+    },
+    helperDigest: async (file) => {
+      try {
+        return createHash("sha256")
+          .update(await readFile(file))
+          .digest("hex");
+      } catch {
+        return undefined;
+      }
+    },
+    placeHelper: async (helper) => {
+      await mkdir(dirname(helper.target), { recursive: true });
+      const next = `${helper.target}.new`;
+      try {
+        await copyFile(helper.bundled, next);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          throw new Error(
+            "安装目录里的 ffpane-tools.exe 不见了，可能被杀毒软件拦了。放行后重装 FF-pane。",
+          );
+        }
+        throw error;
+      }
+      try {
+        await rename(next, helper.target);
+      } catch (error) {
+        await rm(next, { force: true });
+        const code = (error as NodeJS.ErrnoException).code;
+        throw code === "EPERM" || code === "EBUSY" || code === "EACCES"
+          ? new Error("旧的那份正在用。把 agy 窗口都关了再试。")
+          : error;
+      }
+    },
+    removeHelper: async (file) => {
+      try {
+        await rm(file, { force: true });
+        await rmdir(dirname(file));
+      } catch {
+        // 还有 agy 窗口在用，或目录里有别的东西：下次启动发现没装插件会再删
+      }
     },
     pluginsDir: () => pluginsDir,
     agyWindowsRunning: options.agyWindowsRunning,

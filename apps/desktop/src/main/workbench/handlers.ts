@@ -161,6 +161,7 @@ import {
   WorkbenchMcpTempRegistry,
 } from "./launch-cli";
 import { decideManagerGrantRestore } from "./manager-grant";
+import { answerForwardedMcp } from "./mcp-forward";
 import { createWorkbenchMcpHttpServer, type WorkbenchMcpHttpServer } from "./mcp-http";
 import { cleanupStaleWorkbenchMcpDirs } from "./mcp-temp";
 import {
@@ -1613,6 +1614,48 @@ export async function createWorkbenchCliLayer(
     },
   });
 
+  /** 替一个窗口调一次工具：共用的 HTTP 服务和 ffpane-tools.exe 转来的请求都走这里。超时照 stdio 小进程的规矩。 */
+  const callWindowTool = async (
+    windowId: string,
+    name: string,
+    args: Readonly<Record<string, unknown>>,
+  ): Promise<McpToolResult> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<McpToolResult>((resolve) => {
+      timer = setTimeout(
+        () => {
+          resolve({ text: "控制通道超时。请稍后重试。", isError: true });
+        },
+        workbenchToolCallTimeoutMs(name, args),
+      );
+    });
+    const call = Promise.resolve(
+      onTool({ windowId, type: "tool", body: { name, arguments: args } }),
+    ).then((decided): McpToolResult => {
+      if (!decided.ok) {
+        return { text: "控制通道拒绝了这次工具调用。", isError: true };
+      }
+      const result = decided.result as {
+        readonly text?: unknown;
+        readonly isError?: unknown;
+        readonly images?: unknown;
+      };
+      const text = typeof result?.text === "string" ? result.text : "";
+      // 十二：远程截窗口回的图跟着带过去
+      const images = toolImagesOf(result?.images);
+      return {
+        text: text.length > 0 ? text : "工具没有返回内容。",
+        ...(result?.isError === true ? { isError: true } : {}),
+        ...(images.length > 0 ? { images } : {}),
+      };
+    });
+    try {
+      return await Promise.race([call, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   // T11.19：工作台 MCP 的 HTTP 服务，Claude / Codex 窗口共用，不再每个窗口开一个小进程。
   // 工具走和控制通道同一段分发（onTool），超时照 stdio 小进程的规矩。起不来就全部退回小进程。
   let mcpHttp: WorkbenchMcpHttpServer | undefined;
@@ -1641,42 +1684,7 @@ export async function createWorkbenchCliLayer(
           (await outsideProgramsOf(view.projectId)).programs.length > 0;
         return workbenchToolsFor({ remote, runOutside, role: view.role });
       },
-      execute: async (windowId, name, args) => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<McpToolResult>((resolve) => {
-          timer = setTimeout(
-            () => {
-              resolve({ text: "控制通道超时。请稍后重试。", isError: true });
-            },
-            workbenchToolCallTimeoutMs(name, args),
-          );
-        });
-        const call = Promise.resolve(
-          onTool({ windowId, type: "tool", body: { name, arguments: args } }),
-        ).then((decided): McpToolResult => {
-          if (!decided.ok) {
-            return { text: "控制通道拒绝了这次工具调用。", isError: true };
-          }
-          const result = decided.result as {
-            readonly text?: unknown;
-            readonly isError?: unknown;
-            readonly images?: unknown;
-          };
-          const text = typeof result?.text === "string" ? result.text : "";
-          // 十二：远程截窗口回的图跟着带过去
-          const images = toolImagesOf(result?.images);
-          return {
-            text: text.length > 0 ? text : "工具没有返回内容。",
-            ...(result?.isError === true ? { isError: true } : {}),
-            ...(images.length > 0 ? { images } : {}),
-          };
-        });
-        try {
-          return await Promise.race([call, timeout]);
-        } finally {
-          clearTimeout(timer);
-        }
-      },
+      execute: callWindowTool,
       log: (message) => {
         console.error(`[wb-mcp-http] ${message}`);
       },
@@ -3785,6 +3793,11 @@ export async function createWorkbenchCliLayer(
         midTurnAnnounced.set(context.windowId, taken.announceId);
       }
       return { ok: true, result: { text: taken.text } };
+    }
+    if (context.type === "mcp") {
+      return answerForwardedMcp(context.body["message"], (name, args) =>
+        callWindowTool(context.windowId, name, args),
+      );
     }
     if (context.type !== "tool") {
       return { ok: false, error: "unsupported" };

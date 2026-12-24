@@ -94,6 +94,9 @@ extraResources:
   # Grok 的 command 只能是这一个没有参数的程序。
   - from: resources/ffpane-grok-hook.exe
     to: ffpane-grok-hook.exe
+  # agy 插件里登记的工具小程序；用户添加插件时才复制到数据目录的 bin 下。
+  - from: resources/ffpane-tools.exe
+    to: ffpane-tools.exe
 
 win:
   # 安装包、安装后的 exe、窗口和任务栏都用它（打包后窗口默认取 exe 自带图标）。

@@ -27,6 +27,11 @@ import {
 
 const SPEC = { execPath: "C:\\Apps\\FF-pane\\FF-pane.exe", moduleDir: "C:\\Apps\\FF-pane\\out" };
 const MOVED = { execPath: "D:\\New\\FF-pane.exe", moduleDir: "D:\\New\\out" };
+const HELPER = {
+  bundled: "C:\\Apps\\FF-pane\\resources\\ffpane-tools.exe",
+  target: "C:\\Users\\u\\.aiworkbench\\bin\\ffpane-tools.exe",
+};
+const WITH_HELPER = { ...SPEC, helper: HELPER };
 const PLUGINS_DIR = "C:\\Users\\u\\.gemini\\config\\plugins";
 const PLUGIN_DIR = `${PLUGINS_DIR}\\${AGY_PLUGIN_NAME}`;
 const FOREIGN: AgyPluginFiles = { "plugin.json": "{}", "mcp_config.json": "{}" };
@@ -41,6 +46,9 @@ interface Fake {
   failUninstall: boolean;
   readonly calls: string[];
   readonly removedDirs: string[];
+  /** 小程序文件：路径 → 内容摘要。 */
+  readonly files: Map<string, string>;
+  helperBusy: boolean;
 }
 
 function fake(): Fake {
@@ -53,6 +61,8 @@ function fake(): Fake {
     failUninstall: false,
     calls: [] as string[],
     removedDirs: [] as string[],
+    files: new Map([[HELPER.bundled, "v2"]]),
+    helperBusy: false,
   };
   let staged: AgyPluginFiles | undefined;
   const deps: AgyPluginDeps = {
@@ -97,6 +107,20 @@ function fake(): Fake {
     removeDir: async (dir) => {
       state.removedDirs.push(dir);
       state.installed = undefined;
+    },
+    helperDigest: async (file) => state.files.get(file),
+    placeHelper: async (helper) => {
+      const bundled = state.files.get(helper.bundled);
+      if (state.helperBusy || bundled === undefined) {
+        throw new Error(state.helperBusy ? "正在用" : "不见了");
+      }
+      state.calls.push("place helper");
+      state.files.set(helper.target, bundled);
+    },
+    removeHelper: async (file) => {
+      if (!state.helperBusy) {
+        state.files.delete(file);
+      }
     },
     pluginsDir: () => PLUGINS_DIR,
     agyWindowsRunning: () => state.windows,
@@ -298,6 +322,79 @@ describe("自动更新：只更新已装的，没装的绝不补装", () => {
     f.installed = { files: FOREIGN, enabled: true };
     expect(await autoUpdateAgyPlugin(f.deps, SPEC)).toMatchObject({ action: "none" });
     expect(f.calls.some((c) => c.startsWith("plugin install"))).toBe(false);
+  });
+});
+
+describe("工具小程序（Windows）", () => {
+  const command = (files: AgyPluginFiles | undefined) =>
+    (
+      JSON.parse(files?.["mcp_config.json"] ?? "{}") as {
+        mcpServers: Record<string, { command: string }>;
+      }
+    ).mcpServers["ffpane-workbench"]?.command;
+
+  it("插件里只登记小程序，不出现 FF-pane.exe；装到别处内容也不变", () => {
+    const files = buildAgyPluginFiles(WITH_HELPER);
+    expect(command(files)).toBe(HELPER.target);
+    expect(files["mcp_config.json"]).not.toMatch(/FF-pane\.exe|ELECTRON|TOKEN|PIPE/);
+    expect(agyPluginDigest(files)).toBe(
+      agyPluginDigest(buildAgyPluginFiles({ ...MOVED, helper: HELPER })),
+    );
+  });
+
+  it("老用户升级：登记 FF-pane.exe 的旧插件算过期，启动时先放小程序再换插件", async () => {
+    const f = fake();
+    await installAgyPlugin(f.deps, SPEC);
+    f.calls.length = 0;
+    expect(await getAgyPluginStatus(f.deps, WITH_HELPER)).toMatchObject({ current: false });
+    expect(await autoUpdateAgyPlugin(f.deps, WITH_HELPER)).toEqual({ action: "updated" });
+    expect(command(f.installed?.files)).toBe(HELPER.target);
+    expect(f.files.get(HELPER.target)).toBe("v2");
+    const placed = f.calls.indexOf("place helper");
+    expect(placed).toBeGreaterThan(-1);
+    expect(placed).toBeLessThan(f.calls.findIndex((c) => c.startsWith("plugin install")));
+  });
+
+  it("小程序旧了或丢了都算过期，会换上；没变就不动", async () => {
+    const f = fake();
+    await installAgyPlugin(f.deps, WITH_HELPER);
+    expect(await autoUpdateAgyPlugin(f.deps, WITH_HELPER)).toMatchObject({ action: "none" });
+    for (const broken of ["v1", undefined]) {
+      if (broken === undefined) {
+        f.files.delete(HELPER.target);
+      } else {
+        f.files.set(HELPER.target, broken);
+      }
+      expect(await autoUpdateAgyPlugin(f.deps, WITH_HELPER)).toEqual({ action: "updated" });
+      expect(f.files.get(HELPER.target)).toBe("v2");
+    }
+  });
+
+  it("放不了：插件一点不动，原因记下来", async () => {
+    const f = fake();
+    f.files.delete(HELPER.bundled);
+    const added = await installAgyPlugin(f.deps, WITH_HELPER);
+    expect(added.ok ? "" : added.error).toContain("不见了");
+    expect(f.installed).toBeUndefined();
+
+    await installAgyPlugin(f.deps, SPEC);
+    f.helperBusy = true;
+    expect(await autoUpdateAgyPlugin(f.deps, WITH_HELPER)).toMatchObject({ action: "failed" });
+    expect(command(f.installed?.files)).toBe(SPEC.execPath);
+    expect(findEntry(f.ledger, "agy-plugin", AGY_PLUGIN_NAME)?.lastError).toContain("正在用");
+  });
+
+  it("没添加的不放；卸载时一起删，当时删不掉下次启动再删", async () => {
+    const f = fake();
+    await autoUpdateAgyPlugin(f.deps, WITH_HELPER);
+    expect(f.files.has(HELPER.target)).toBe(false);
+    await installAgyPlugin(f.deps, WITH_HELPER);
+    f.helperBusy = true;
+    expect((await uninstallAgyPlugin(f.deps, WITH_HELPER)).ok).toBe(true);
+    expect(f.files.has(HELPER.target)).toBe(true);
+    f.helperBusy = false;
+    await autoUpdateAgyPlugin(f.deps, WITH_HELPER);
+    expect(f.files.has(HELPER.target)).toBe(false);
   });
 });
 

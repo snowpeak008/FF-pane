@@ -13,6 +13,7 @@
  * 请求：
  * {"v":1,"type":"hook","token":"...","event":"Stop"|"PermissionRequest"|"UserPromptSubmit"|"SessionStart"|"Notification","hookEvent"?:string}
  * {"v":1,"type":"tool","token":"...","name":"ffpane_whoami","arguments":{}}
+ * {"v":1,"type":"mcp","token":"...","message":{一条 MCP 请求}}（ffpane-tools.exe 转来的，result 就是要回的那条，通知回 null）
  *
  * 限流仍是每条连接 30 条/秒。hook 与工具调用各自新建连接，这个上限挡不住跨连接的突发。
  * 工具调用另有按窗口每秒 30 次的计数（见 mcp-tools）。单条上限提到 1MB，以便 256KB 的 brief 能通过。
@@ -172,6 +173,8 @@ export function createWorkbenchControlServer(
   const sockets = new Set<net.Socket>();
   const server = net.createServer((socket) => {
     sockets.add(socket);
+    // 一段数据可能正好断在一个汉字中间，交给解码器接上，不能每段各解各的
+    socket.setEncoding("utf8");
     let buffer = "";
     let windowStart = Date.now();
     let count = 0;
@@ -202,7 +205,7 @@ export function createWorkbenchControlServer(
       if (closed) {
         return;
       }
-      buffer += chunk.toString("utf8");
+      buffer += chunk;
       if (buffer.length > maxBytes) {
         buffer = "";
         fail("oversize", true);

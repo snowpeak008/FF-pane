@@ -1730,7 +1730,7 @@
     "done": "完成。新开的 agy 窗口生效，已开着的窗口要重开。",
     "failed": "没有成功。",
     "confirmAddTitle": "给 agy 添加 ffpane 工具插件？",
-    "confirmAddBody": "会用 agy 自己的 plugin install 命令，在 ~/.gemini/config/plugins/ffpane-workbench 装一个插件，里面只有 FF-pane 工作台的 MCP 服务器配置，不含密钥。你可以随时在这里卸载。",
+    "confirmAddBody": "会用 agy 自己的 plugin install 命令，在 ~/.gemini/config/plugins/ffpane-workbench 装一个插件，里面只有 FF-pane 工作台的 MCP 服务器配置，不含密钥。Windows 上还会在 FF-pane 的数据目录（.aiworkbench/bin）放一个小程序 ffpane-tools.exe，agy 靠它调用工具；Antigravity 桌面版也会启动它，但它发现不是 FF-pane 的窗口就马上退出。你可以随时在这里卸载，小程序会一起删掉。",
     "confirmRemoveTitle": "卸载 agy 的 ffpane 工具插件？",
     "confirmRemoveBody": "卸载后，新开的 agy 窗口没有 ffpane 工具。已开着的窗口不受影响，直到重开。",
     "notice": "没有添加 ffpane 工具插件：这个窗口没有 ffpane 工具（汇报、收件箱等）。可以到 设置 → 模型 → Provider →「本机已登录」→ agy 里添加。",

@@ -10,6 +10,9 @@
  * - 只认「固定名字 + 归属标记文件」，不看版本，所以新版本能卸旧版本装的。
  * - 同名但没有我们标记的插件是用户自己的，不碰。
  *
+ * 插件里登记的程序（docs/agy工具小程序计划.md）：Windows 上是单独的 ffpane-tools.exe，放在 FF-pane 的数据目录。
+ * 不登记 FF-pane.exe：插件目录和 Antigravity 桌面版共用，它一打开就会把登记的程序拉起来。
+ *
  * 所有对外动作（跑 agy、读写目录、台账）都经 `AgyPluginDeps` 注入，本文件不直接碰文件系统。
  * 装和更新都走 `agy plugin install <暂存目录>`（整体替换，用户禁用的状态会保留）。
  */
@@ -39,11 +42,19 @@ const FILE_NAMES = [PLUGIN_JSON, MCP_JSON, AGY_PLUGIN_OWNER_FILE] as const;
 
 export type AgyPluginFiles = Readonly<Record<string, string>>;
 
+/** 工具小程序：随包的那份，和放给 agy 用的那份。 */
+export interface AgyToolsHelper {
+  readonly bundled: string;
+  readonly target: string;
+}
+
 export interface AgyPluginSpec {
   /** FF-pane 可执行文件（Electron）。 */
   readonly execPath: string;
   /** workbench-mcp.js 所在目录。 */
   readonly moduleDir: string;
+  /** Windows 才有。没有时（Mac、Linux）让 FF-pane 自己当 node 跑 workbench-mcp.js。 */
+  readonly helper?: AgyToolsHelper;
 }
 
 /** 一种 FF-pane 装进 agy 的插件：固定名字加生成内容。 */
@@ -52,7 +63,7 @@ export interface AgyPluginDef {
   readonly build: (spec: AgyPluginSpec) => AgyPluginFiles;
 }
 
-/** 生成插件的三个文件。内容只取决于安装位置，不带 FF-pane 版本，免得每次升级都算「过期」。 */
+/** 生成插件的三个文件。内容只取决于登记的程序在哪，不带 FF-pane 版本，免得每次升级都算「过期」。 */
 export function buildAgyPluginFiles(spec: AgyPluginSpec): AgyPluginFiles {
   const plugin = {
     name: AGY_PLUGIN_NAME,
@@ -62,12 +73,15 @@ export function buildAgyPluginFiles(spec: AgyPluginSpec): AgyPluginFiles {
   };
   const mcp = {
     mcpServers: {
-      [AGY_PLUGIN_SERVER_NAME]: {
-        command: spec.execPath,
-        args: [join(spec.moduleDir, "workbench-mcp.js")],
-        // 窗口令牌、管道名不写文件，由 agy 进程的环境变量继承给这个服务器进程。
-        env: { ELECTRON_RUN_AS_NODE: "1" },
-      },
+      // 窗口令牌、管道名不写文件，由 agy 进程的环境变量继承给这个服务器进程。
+      [AGY_PLUGIN_SERVER_NAME]:
+        spec.helper !== undefined
+          ? { command: spec.helper.target, args: [] }
+          : {
+              command: spec.execPath,
+              args: [join(spec.moduleDir, "workbench-mcp.js")],
+              env: { ELECTRON_RUN_AS_NODE: "1" },
+            },
     },
   };
   const owner = {
@@ -164,6 +178,12 @@ export interface AgyPluginDeps {
   readonly writeStage: (files: AgyPluginFiles, name: string) => Promise<string>;
   /** 只在 `agy plugin uninstall` 失败时兜底，调用前已确认有我们的标记。 */
   readonly removeDir: (dir: string) => Promise<void>;
+  /** 小程序的内容摘要；文件不在返回 undefined。 */
+  readonly helperDigest: (file: string) => Promise<string | undefined>;
+  /** 把随包的小程序放到位（替换旧的）。正在运行、放不了会抛。 */
+  readonly placeHelper: (helper: AgyToolsHelper) => Promise<void>;
+  /** 删掉放出去的小程序。正在运行删不掉时不抛，下次启动再删。 */
+  readonly removeHelper: (file: string) => Promise<void>;
   /** agy 的插件目录（`~/.gemini/config/plugins`）。 */
   readonly pluginsDir: () => string;
   /** 有没有开着的 agy 窗口（它们的服务器进程可能占着插件目录）。 */
@@ -215,6 +235,15 @@ function sameContent(installed: AgyPluginFiles, expected: AgyPluginFiles): boole
   );
 }
 
+/** 放出去的小程序和随包的是不是同一份。 */
+async function helperCurrent(deps: AgyPluginDeps, spec: AgyPluginSpec): Promise<boolean> {
+  if (spec.helper === undefined) {
+    return true;
+  }
+  const bundled = await deps.helperDigest(spec.helper.bundled);
+  return bundled !== undefined && bundled === (await deps.helperDigest(spec.helper.target));
+}
+
 /** 现在的状态。只读，不改任何东西。 */
 export async function getAgyPluginStatus(
   deps: AgyPluginDeps,
@@ -241,7 +270,7 @@ export async function getAgyPluginStatus(
   const entry = findEntry(await deps.readLedger(), "agy-plugin", def.name);
   return {
     state: "installed",
-    current: sameContent(installed ?? {}, def.build(spec)),
+    current: sameContent(installed ?? {}, def.build(spec)) && (await helperCurrent(deps, spec)),
     enabled: found.enabled,
     path: dir,
     ...(entry?.lastError !== undefined ? { lastError: entry.lastError } : {}),
@@ -299,6 +328,18 @@ export async function installAgyPlugin(
       status: before,
     };
   }
+  // 先放小程序再装插件：插件一装上，Antigravity 就可能去启动它
+  if (spec.helper !== undefined && !(await helperCurrent(deps, spec))) {
+    try {
+      await deps.placeHelper(spec.helper);
+    } catch (error) {
+      return {
+        ok: false,
+        error: `工具小程序 ffpane-tools.exe 没放好，插件没有动：${error instanceof Error ? error.message : String(error)}`,
+        status: before,
+      };
+    }
+  }
   const stage = await deps.writeStage(def.build(spec), def.name);
   const validated = await deps.runAgy(["plugin", "validate", stage]);
   if (validated.code !== 0) {
@@ -345,6 +386,9 @@ export async function uninstallAgyPlugin(
       return { ok: false, error: `没卸干净：${tail(done.output)}`, status: after };
     }
   }
+  if (spec.helper !== undefined) {
+    await deps.removeHelper(spec.helper.target);
+  }
   await deps.writeLedger(removeEntry(await deps.readLedger(), "agy-plugin", def.name));
   return { ok: true, status: await getAgyPluginStatus(deps, spec, def) };
 }
@@ -357,7 +401,7 @@ export type AgyPluginAutoUpdate =
 
 /**
  * 启动时调用：只更新「已装且过期」的。没装的什么都不做、不补装；
- * 台账里有、但已经不在 agy 里（用户自己卸了）的，只清台账。
+ * 台账里有、但已经不在 agy 里（用户自己卸了）的，只清台账和放出去的小程序。
  */
 export async function autoUpdateAgyPlugin(
   deps: AgyPluginDeps,
@@ -375,6 +419,9 @@ export async function autoUpdateAgyPlugin(
     const ledger = await deps.readLedger();
     if (findEntry(ledger, "agy-plugin", def.name) !== undefined) {
       await deps.writeLedger(removeEntry(ledger, "agy-plugin", def.name));
+    }
+    if (spec.helper !== undefined) {
+      await deps.removeHelper(spec.helper.target);
     }
     return { action: "none", reason: "没添加插件，不补装" };
   }

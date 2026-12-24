@@ -59,6 +59,7 @@ import {
 } from "./terminal";
 import {
   type AgyPluginMainOptions,
+  agyToolsHelper,
   createAgyPluginHandlers,
   createAgyPluginStatusReader,
   retireExternalLinks,
@@ -414,8 +415,19 @@ async function bootstrap(): Promise<void> {
   // Gemini 窗口（T11.23 §10）：agy 装没装、登没登录（读凭据管理器条目名），以及一键安装。
   registerInvokeHandlers(ipcMain, createGeminiAccountHandlers());
   // agy 的 ffpane 工具插件：用户在设置里自己添加/卸载；启动时只更新「已装且过期」的，没装的不补装。
+  const agyHelper = agyToolsHelper({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath(),
+    globalRoot: resolveGlobalRoot(),
+  });
   const agyPluginOptions: AgyPluginMainOptions = {
-    spec: { execPath: process.execPath, moduleDir },
+    spec: {
+      execPath: process.execPath,
+      moduleDir,
+      ...(agyHelper !== undefined ? { helper: agyHelper } : {}),
+    },
     appVersion: app.getVersion(),
     globalRoot: resolveGlobalRoot(),
     agyWindowsRunning: () =>

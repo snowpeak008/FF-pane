@@ -177,3 +177,5 @@ agy 的 PreToolUse 钩子对 `call_mcp_tool` 且服务器是 `ffpane-workbench_f
 **没验**：Antigravity 桌面版会不会反复拉起。它要登录才加载插件，没法隔离测，要 Tony 装好后看一眼。
 
 **外链插件 `ffpane-links`** 装了会一直在 Antigravity 里，有同样的问题。它 2.10.16 随外链功能一起删掉了。
+
+**2026-12-25 改了登记的程序**：Windows 上不再登记 `FF-pane.exe`，换成单独的 `ffpane-tools.exe`，见 [agy 工具小程序计划](./agy工具小程序计划.md)。

@@ -1730,7 +1730,7 @@
     "done": "Done. New agy windows pick it up; reopen windows that are already open.",
     "failed": "It did not work.",
     "confirmAddTitle": "Add the ffpane tools plugin to agy?",
-    "confirmAddBody": "Runs agy's own plugin install to put one plugin at ~/.gemini/config/plugins/ffpane-workbench. It only contains the FF-pane workbench MCP server entry, no secrets. You can remove it here at any time.",
+    "confirmAddBody": "Runs agy's own plugin install to put one plugin at ~/.gemini/config/plugins/ffpane-workbench. It only contains the FF-pane workbench MCP server entry, no secrets. On Windows it also puts a small program, ffpane-tools.exe, in FF-pane's data folder (.aiworkbench/bin); agy uses it to call the tools. The Antigravity desktop app starts it too, but it exits right away when the window is not an FF-pane one. You can remove both here at any time.",
     "confirmRemoveTitle": "Remove agy's ffpane tools plugin?",
     "confirmRemoveBody": "After removal, new agy windows have no ffpane tools. Windows that are already open are unaffected until reopened.",
     "notice": "The ffpane tools plugin is not added: this window has no ffpane tools (reports, inbox, etc.). Add it in Settings → Models → Provider → Local login → agy.",

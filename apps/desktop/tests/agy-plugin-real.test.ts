@@ -4,9 +4,10 @@
  * 本机没装 agy 就跳过。
  */
 
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   AGY_PLUGIN_NAME,
@@ -14,7 +15,11 @@ import {
   installAgyPlugin,
   uninstallAgyPlugin,
 } from "../src/main/user-mods/agy-plugin";
-import { createAgyPluginDeps, runAgyPluginAutoUpdate } from "../src/main/user-mods/agy-plugin-main";
+import {
+  agyToolsHelper,
+  createAgyPluginDeps,
+  runAgyPluginAutoUpdate,
+} from "../src/main/user-mods/agy-plugin-main";
 import { readLedger, USER_MODS_FILE_NAME } from "../src/main/user-mods/ledger";
 import { resolveAgyTarget } from "../src/main/workbench/agy-cli";
 
@@ -100,4 +105,56 @@ describe.skipIf(!hasAgy)("真实 agy：添加 → 过期 → 自动更新 → �
     // 真实用户目录一点没动
     expect(listReal()).toEqual(before);
   }, 120_000);
+
+  it.skipIf(process.platform !== "win32")(
+    "登记 FF-pane.exe 的旧插件换成小程序，卸载时一起删掉",
+    async () => {
+      const before = listReal();
+      const root = mkdtempSync(join(tmpdir(), "ffpane-agyplug-"));
+      dirs.push(root);
+      const home = join(root, "home");
+      const globalRoot = join(root, "data");
+      const helper = agyToolsHelper({
+        platform: process.platform,
+        isPackaged: false,
+        resourcesPath: "",
+        appPath: fileURLToPath(new URL("..", import.meta.url)),
+        globalRoot,
+      });
+      const make = (withHelper: boolean) => ({
+        spec: {
+          execPath: "C:\\Apps\\one\\FF-pane.exe",
+          moduleDir: join(root, "app"),
+          ...(withHelper && helper !== undefined ? { helper } : {}),
+        },
+        appVersion: "9.9.9",
+        globalRoot,
+        agyWindowsRunning: () => false,
+        env: { ...process.env, USERPROFILE: home, HOME: home },
+        home,
+      });
+      const config = join(home, ".gemini", "config", "plugins", AGY_PLUGIN_NAME, "mcp_config.json");
+      const target = join(globalRoot, "bin", "ffpane-tools.exe");
+      const old = make(false);
+      expect((await installAgyPlugin(createAgyPluginDeps(old), old.spec)).ok).toBe(true);
+      expect(readFileSync(config, "utf8")).toContain("FF-pane.exe");
+
+      const next = make(true);
+      const deps = createAgyPluginDeps(next);
+      expect(await runAgyPluginAutoUpdate(next)).toContain("已自动更新");
+      expect(readFileSync(config, "utf8")).not.toContain("FF-pane.exe");
+      expect(readFileSync(target).equals(readFileSync(helper?.bundled ?? ""))).toBe(true);
+      expect(await getAgyPluginStatus(deps, next.spec)).toMatchObject({ current: true });
+
+      // 小程序被换掉了也会改回来
+      writeFileSync(target, "x");
+      expect(await runAgyPluginAutoUpdate(next)).toContain("已自动更新");
+      expect(readdirSync(join(globalRoot, "bin"))).toEqual(["ffpane-tools.exe"]);
+
+      expect((await uninstallAgyPlugin(deps, next.spec)).ok).toBe(true);
+      expect(existsSync(join(globalRoot, "bin"))).toBe(false);
+      expect(listReal()).toEqual(before);
+    },
+    120_000,
+  );
 });
