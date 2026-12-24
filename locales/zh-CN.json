@@ -15,6 +15,17 @@
       "writing": "「{{title}}」正在写交接…",
       "written": "「{{title}}」交接已写好",
       "skip": "不等了，直接关（下次照旧续接）"
+    },
+    "closeRequest": {
+      "title": "关闭 FF-pane",
+      "running": "有 {{count}} 个终端在运行。",
+      "idle": "现在没有终端在运行。",
+      "tray": "最小化到托盘",
+      "trayDetail": "在后台继续工作，点右下角的图标就能打开",
+      "quit": "退出",
+      "quitDetail": "停掉所有终端，对话下次可以续接",
+      "quitIdle": "关掉软件",
+      "remember": "以后都这样，不再问"
     }
   },
   "capability": {
@@ -1102,6 +1113,17 @@
       "diskHint": "项目盘或临时目录盘的可用空间低于这个数时，不开新窗口。",
       "noCheck": "不检查",
       "gb": "{{gb}} GB"
+    },
+    "closeAction": {
+      "title": "关闭窗口",
+      "label": "点右上角 X 时",
+      "hint": "最小化到托盘后，AI 窗口在后台继续工作；点右下角的图标打开窗口。",
+      "error": "没保存成功",
+      "options": {
+        "ask": "每次问我",
+        "tray": "最小化到托盘",
+        "quit": "退出"
+      }
     },
     "composer": {
       "title": "独立输入框",

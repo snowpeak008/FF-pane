@@ -13,6 +13,7 @@ import {
 import { useUiStore } from "../../stores/ui";
 import { AppearanceSection } from "./AppearanceSection";
 import { ClaudeSandboxSection } from "./ClaudeSandboxSection";
+import { CloseActionSection } from "./CloseActionSection";
 import { ComposerSection } from "./ComposerSection";
 import { ConfigToolSection } from "./ConfigToolSection";
 import { ConfigsSection } from "./configs/ConfigsSection";
@@ -28,7 +29,7 @@ import { WorkbenchRoleManualsSection } from "./WorkbenchRoleManualsSection";
 
 /** 每组里有哪几块，按显示顺序。各块自己的样子不变，只是换个地方放。 */
 const GROUP_SECTIONS: Record<SettingsGroup, readonly (() => ReactNode)[]> = {
-  general: [() => <AppearanceSection />, () => <LanguageSection />],
+  general: [() => <AppearanceSection />, () => <LanguageSection />, () => <CloseActionSection />],
   workbench: [
     () => <WorkbenchLimitSection />,
     () => <ComposerSection />,

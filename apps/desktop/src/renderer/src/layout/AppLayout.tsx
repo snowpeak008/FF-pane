@@ -1,5 +1,6 @@
 import type { ReactElement, ReactNode } from "react";
 import { useUiStore } from "../stores/ui";
+import { CloseRequestDialog } from "./CloseRequestDialog";
 import { MemoryWarningBanner } from "./MemoryWarningBanner";
 import { QuitHandoffOverlay } from "./QuitHandoffOverlay";
 import { SecondaryPanel } from "./SecondaryPanel";
@@ -39,6 +40,7 @@ export function AppLayout({ children }: AppLayoutProps): ReactElement {
         {children}
       </main>
       <QuitHandoffOverlay />
+      <CloseRequestDialog />
     </div>
   );
 }

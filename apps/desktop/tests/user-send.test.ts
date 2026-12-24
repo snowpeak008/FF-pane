@@ -13,7 +13,7 @@ import {
   saveComposerImage,
 } from "../src/main/workbench/composer-files";
 import { createIdleDeliverQueue, type DeliverPhase } from "../src/main/workbench/idle-deliver";
-import { type PromptRuntime, readRuledInput } from "../src/main/workbench/prompt-ready";
+import { type PromptRuntime, readComposerInput } from "../src/main/workbench/prompt-ready";
 import {
   cleanUserText,
   compareInput,
@@ -61,6 +61,7 @@ function harness(runtime: PromptRuntime = "codex") {
   let swallow = 0;
   let onType: (() => void) | undefined;
   let onScreen: (() => void) | undefined;
+  let onWrite: ((data: string) => void) | undefined;
   let sticky = false;
   let held = false;
   let waiting = false;
@@ -72,6 +73,7 @@ function harness(runtime: PromptRuntime = "codex") {
     target: () => (terminalId === undefined ? undefined : { terminalId, lastOutputAt: 0, runtime }),
     write: (_id, data) => {
       writes.push(data);
+      onWrite?.(data);
       if (data === "\r") {
         if (swallow > 0) {
           swallow -= 1;
@@ -139,6 +141,9 @@ function harness(runtime: PromptRuntime = "codex") {
     onType: (fn: () => void) => {
       onType = fn;
     },
+    onWrite: (fn: (data: string) => void) => {
+      onWrite = fn;
+    },
     onScreen: (fn: () => void) => {
       onScreen = fn;
     },
@@ -154,20 +159,37 @@ function harness(runtime: PromptRuntime = "codex") {
   };
 }
 
-describe("readRuledInput", () => {
+describe("readComposerInput", () => {
   it("空行、很多行都读得全", () => {
     const text = `第一行\n\n${Array.from({ length: 30 }, (_, i) => `行${i}`).join("\n")}`;
     for (const runtime of ["claude-code", "codex"] as const) {
-      expect(readRuledInput(box(text, runtime), runtime)).toBe(text.replaceAll("\n", ""));
-      expect(readRuledInput(box("", runtime), runtime)).toBe("");
+      expect(readComposerInput(box(text, runtime), runtime)).toBe(text.replaceAll("\n", ""));
+      expect(readComposerInput(box("", runtime), runtime)).toBe("");
     }
   });
+  it("Codex 的底色框：没有横线，靠空行和状态行认", () => {
+    const foot = "  GPT-6.1-Sol high · D:\\work · 标题\n  tab to queue message";
+    const history = "› 上一句\n\n• ok\n\n  Worked for 2s • 19:32\n";
+    const shaded = (body: string): string =>
+      `${history}\n› ${body.split("\n").join("\n  ")}\n\n${foot}\n`;
+    expect(readComposerInput(shaded(""), "codex")).toBe("");
+    expect(readComposerInput(shaded("第一行\n\n第三行"), "codex")).toBe("第一行第三行");
+    expect(readComposerInput(shaded("1. 先改这个\n2. 再改那个"), "codex")).toBe(
+      "1. 先改这个2. 再改那个",
+    );
+    // 开头滚出去了：只有露出来的那截。
+    expect(readComposerInput(`  第8行\n  第9行\n\n${foot}`, "codex")).toBe("第8行第9行");
+    const menu = "  Select Model\n\n› 1. GPT-6.3\n  2. GPT-6.2\n  enter select · esc back";
+    expect(readComposerInput(menu, "codex")).toBeUndefined();
+    expect(readComposerInput(`${menu}\n\n  enter select · esc back`, "codex")).toBeUndefined();
+  });
+
   it("权限确认、选择菜单不是输入框", () => {
-    expect(readRuledInput(CLAUDE_PERMISSION, "claude-code")).toBeUndefined();
-    expect(readRuledInput(CODEX_PERMISSION, "codex")).toBeUndefined();
+    expect(readComposerInput(CLAUDE_PERMISSION, "claude-code")).toBeUndefined();
+    expect(readComposerInput(CODEX_PERMISSION, "codex")).toBeUndefined();
     const agyMenu = `${RULE}\n>\n${RULE}\nSwitch Model\n  Search:\n> Gemini Carbon     (current)`;
-    expect(readRuledInput(agyMenu, "agy")).toBeUndefined();
-    expect(readRuledInput(`${RULE}\n> 你好\n${RULE}\n   Gemini Carbon · medium`, "agy")).toBe(
+    expect(readComposerInput(agyMenu, "agy")).toBeUndefined();
+    expect(readComposerInput(`${RULE}\n> 你好\n${RULE}\n   Gemini Carbon · medium`, "agy")).toBe(
       "你好",
     );
   });
@@ -199,6 +221,7 @@ describe("compareInput", () => {
   });
   it("文字自己重复：说不准，要等久一点", () => {
     expect(compareInput("哈哈", "哈哈哈哈")).toBe("maybe");
+    expect(compareInput("重复一句重复一句", `开头${"重复一句".repeat(9)}`)).toBe("maybe");
   });
   it("表情、标点画得不一样不影响；别人的字认得出", () => {
     expect(compareInput("好的👍 走", "好的👍🏽，走！")).toBe("all");
@@ -215,6 +238,14 @@ describe("发送", () => {
     expect(h.submitted).toEqual([text]);
     expect(h.writes[0]).toBe("第一行\u001b\r\u001b\r第三行：- 列表");
     expect(h.writes.join("")).not.toContain("[200~");
+  });
+
+  it("以「1. 」开头的话不会被当成菜单", async () => {
+    for (const runtime of ["claude-code", "codex"] as const) {
+      const h = harness(runtime);
+      expect(await h.sender.send("w", "1. 先改这个\n2. 再改那个")).toBe("sent");
+      expect(h.submitted).toEqual(["1. 先改这个\n2. 再改那个"]);
+    }
   });
 
   it("权限确认在屏幕上：一个键都不按", async () => {
@@ -272,6 +303,22 @@ describe("发送", () => {
     });
     expect(await h.sender.send("w", text)).toBe("sent");
     expect(h.submitted).toEqual([text]);
+  });
+
+  it("字撑满整屏、连状态行都没有：等稳定了再回车；没清空不说发出去了", async () => {
+    const text = Array.from({ length: 40 }, (_, i) => `第${i}句话都不一样`).join("，");
+    const screen = Array.from({ length: 20 }, (_, i) => `  第${i + 15}句话都不一样，`).join("\n");
+    const h = harness();
+    h.onType(() => h.setOverlay(screen));
+    h.onWrite((data) => {
+      if (data === "\r") {
+        h.setOverlay(undefined);
+      }
+    });
+    expect(await h.sender.send("w", text)).toBe("sent");
+    const stuck = harness();
+    stuck.onType(() => stuck.setOverlay(screen));
+    expect(await stuck.sender.send("w", text)).toBe("unconfirmed");
   });
 
   it("CLI 卡在一半不动：不按回车，请用户看一眼", async () => {

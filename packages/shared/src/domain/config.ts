@@ -80,10 +80,21 @@ export function sanitizeLocalEmbeddingSettings(value: unknown): LocalEmbeddingSe
   };
 }
 
+/** 点主窗口右上角 X 时：每次问、最小化到托盘、退出。只在 Windows 上起作用。 */
+export const WINDOW_CLOSE_ACTIONS = ["ask", "tray", "quit"] as const;
+export type WindowCloseAction = (typeof WINDOW_CLOSE_ACTIONS)[number];
+
+/** 没设过或不认识的值按每次问。 */
+export function resolveWindowCloseAction(value: unknown): WindowCloseAction {
+  return WINDOW_CLOSE_ACTIONS.find((action) => action === value) ?? "ask";
+}
+
 /** 全局设置（config.json 的领域形态）。 */
 export interface GlobalConfig {
   /** 本机嵌入模型；没配 = 只按关键词查。 */
   readonly localEmbedding?: LocalEmbeddingSettings;
+  /** 点右上角 X 时怎么办。缺省每次问。 */
+  readonly windowCloseAction?: WindowCloseAction;
   /**
    * AI 输出语言。具体语言会在打开 Claude / Codex 窗口时写进该窗口的角色提示。
    * `follow` 或不识别的值不写。不改用户本机 CLI 的全局设置。

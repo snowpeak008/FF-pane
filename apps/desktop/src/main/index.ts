@@ -1,5 +1,6 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveWindowCloseAction } from "@ff-pane/shared";
 import { createConfigStore, resolveGlobalLayout } from "@ff-pane/storage";
 import {
   app,
@@ -13,8 +14,17 @@ import {
 } from "electron";
 import { CANVAS_IMAGE_SCHEME } from "../shared/canvas-image-url";
 import { publishEvent, registerInvokeHandlers } from "../shared-ipc/server";
-import { installAppMenu, resolveAppMenuLanguage } from "./app-menu";
+import { type AppMenuLanguage, installAppMenu, resolveAppMenuLanguage } from "./app-menu";
 import { createClaudeSandboxHandlers } from "./claude-sandbox-admin";
+import {
+  type AppTray,
+  closeAnswerOf,
+  closeDialogOptions,
+  createAppTray,
+  createCloseAsker,
+  decideClose,
+  watchExternalClose,
+} from "./close-to-tray";
 import { installCsp } from "./csp";
 import { createCursorAccountHandlers } from "./cursor-account";
 import { createDataHandlers } from "./data";
@@ -81,6 +91,12 @@ const devWindowIcon = app.isPackaged
   ? undefined
   : join(app.getAppPath(), "resources", "icon", "icon.ico");
 
+/** Windows 说要关机后这么久以内的关闭都不问。 */
+const SESSION_ENDING_MS = 60_000;
+
+/** 从托盘退出后这么久窗口还在，就显示出来。存布局最多 0.8 秒。 */
+const TRAY_QUIT_SHOW_AFTER_MS = 1_200;
+
 /** 退出时等终端原生退出回调送到的上限。加上布局 flush（0.8 秒）仍在退出看门狗（5 秒）之内。 */
 const TERMINAL_SETTLE_BUDGET_MS = 3_000;
 
@@ -92,6 +108,12 @@ let terminalLayer: TerminalLayer | null = null;
 let workbenchCliLayer: WorkbenchCliLayer | null = null;
 /** 远程主机服务（第三期起工作台的远程工具也用它）。 */
 let remoteService: RemoteService | undefined;
+/** 界面语言，菜单、托盘和关窗弹框用。 */
+let uiLanguage: AppMenuLanguage = "zh-CN";
+/** 右下角托盘图标；只在 Windows 上有。 */
+let appTray: AppTray | undefined;
+/** 软件自己要退出、系统在关机：关窗时不再问。 */
+let quitRequested = false;
 /** 主线程看门狗（T11.12）；冒烟模式不开。 */
 let mainWatchdog: MainWatchdog | null = null;
 
@@ -111,6 +133,8 @@ function createMainWindow(options: {
   readonly flushLayouts?: () => Promise<void>;
   /** 关窗前先做的事（等管理者写交接，自己有上限）。抛错视同完成。 */
   readonly beforeClose?: () => Promise<void>;
+  /** 点 X 时问最小化还是退出（close-to-tray.ts）。stay 就不关。 */
+  readonly decideClose?: (window: BrowserWindow) => Promise<"quit" | "stay">;
 }): BrowserWindow {
   const state = loadWindowState();
   const window = new BrowserWindow({
@@ -154,6 +178,21 @@ function createMainWindow(options: {
       if (closing) {
         return;
       }
+      const decide = options.decideClose;
+      if (decide === undefined || quitRequested) {
+        startClosing();
+        return;
+      }
+      void decide(window)
+        // 弹框出错就照原来的退出，不能关不掉。
+        .catch((): "quit" => "quit")
+        .then((answer) => {
+          if (answer === "quit" && !closing && !window.isDestroyed()) {
+            startClosing();
+          }
+        });
+    });
+    const startClosing = (): void => {
       closing = true;
       mainWatchdog?.markClosing();
       if (testFreezeMain === "close") {
@@ -189,7 +228,7 @@ function createMainWindow(options: {
         return;
       }
       void before().then(flushThenFinish, flushThenFinish);
-    });
+    };
   }
 
   trackWindowState(window);
@@ -242,7 +281,9 @@ function registerAppHandlers(): void {
     // T0.3 i18n：系统语言检测统一由主进程提供（renderer 侧 navigator.language 不可靠）
     "app:get-locale": () => ({ locale: app.getLocale() }),
     "app:set-menu-language": (request) => {
-      installAppMenu(request.language === "en-US" ? "en-US" : "zh-CN");
+      uiLanguage = request.language === "en-US" ? "en-US" : "zh-CN";
+      installAppMenu(uiLanguage);
+      appTray?.setLanguage(uiLanguage);
       return { ok: true as const };
     },
     "app:ping": (request) => ({
@@ -282,7 +323,8 @@ async function bootstrap(): Promise<void> {
       setTimeout(freezeMainThreadForTest, Number(freezeAfter[1]));
     }
   }
-  installAppMenu(resolveAppMenuLanguage(app.getLocale()));
+  uiLanguage = resolveAppMenuLanguage(app.getLocale());
+  installAppMenu(uiLanguage);
   installCsp(session.defaultSession, devRendererUrl !== undefined);
   registerAppHandlers();
 
@@ -601,11 +643,120 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  createMainWindow({
+  app.on("before-quit", () => {
+    quitRequested = true;
+  });
+  // 自动化测试关窗就是要退出，不建托盘、不弹框。
+  const trayWanted = process.platform === "win32" && !isAutomatedTestEnv();
+  if (trayWanted) {
+    appTray = createAppTray({
+      iconPath: devWindowIcon ?? join(process.resourcesPath, "tray.ico"),
+      language: uiLanguage,
+      onOpen: showMainWindow,
+      onQuit: quitFromTray,
+    });
+  }
+  const closeConfig = createConfigStore(resolveGlobalLayout(resolveGlobalRoot()).configFile);
+  let sessionEndingAt = 0;
+  const runningTerminals = (): number =>
+    terminalLayer?.manager.list().filter((record) => !record.exited).length ?? 0;
+  const closeAsker = createCloseAsker({
+    publish: (id) => {
+      if (mainWindow !== null && !mainWindow.isDestroyed()) {
+        publishEvent(mainWindow.webContents, "app:close-request", {
+          id,
+          running: runningTerminals(),
+        });
+      }
+    },
+    askNative: async () => {
+      const options = closeDialogOptions(uiLanguage, runningTerminals());
+      const { response, checkboxChecked } =
+        mainWindow === null
+          ? await dialog.showMessageBox(options)
+          : await dialog.showMessageBox(mainWindow, options);
+      return closeAnswerOf(response, checkboxChecked);
+    },
+    schedule: (ms, fn) => {
+      const timer = setTimeout(fn, ms);
+      return () => {
+        clearTimeout(timer);
+      };
+    },
+  });
+  registerInvokeHandlers(ipcMain, {
+    "app:close-respond": (request) => {
+      closeAsker.respond(request);
+      return { ok: true as const };
+    },
+  });
+  const window = createMainWindow({
     hidden: false,
     flushLayouts: () => layoutFlush.requestFlush(),
     beforeClose: () => workbenchCliLayer?.prepareQuitHandoff() ?? Promise.resolve(),
+    ...(trayWanted
+      ? {
+          decideClose: (target: BrowserWindow) =>
+            decideClose({
+              mustQuit: () =>
+                quitRequested ||
+                closedByOthers() ||
+                Date.now() - sessionEndingAt < SESSION_ENDING_MS,
+              trayReady: () => appTray !== undefined,
+              readAction: async () =>
+                resolveWindowCloseAction((await closeConfig.readConfig()).windowCloseAction),
+              saveAction: async (action) => {
+                await closeConfig.updateConfig({ windowCloseAction: action });
+              },
+              ask: () => {
+                // 从任务栏右键关闭时窗口可能是最小化的，先显示出来才看得到弹框。
+                showMainWindow();
+                return closeAsker.ask();
+              },
+              hide: () => {
+                target.hide();
+              },
+            }),
+        }
+      : {}),
   });
+  const closedByOthers = trayWanted ? watchExternalClose(window) : () => false;
+  // Windows 关机、注销：不弹框，直接按退出收尾。用户可能又取消关机，所以只算一阵子。
+  window.on("query-session-end", () => {
+    sessionEndingAt = Date.now();
+  });
+}
+
+/** 从托盘打开，或者再双击一次图标。 */
+function showMainWindow(): void {
+  const window = mainWindow;
+  if (window === null || window.isDestroyed()) {
+    return;
+  }
+  if (window.isMinimized()) {
+    window.restore();
+  }
+  window.show();
+  window.focus();
+}
+
+/**
+ * 从托盘退出：和点 X 选退出走同一套（先等管理者写交接、存布局）。
+ * 一下子没退掉多半是在等交接：把窗口显示出来，用户看得到进度，也能选不等。
+ */
+function quitFromTray(): void {
+  const window = mainWindow;
+  if (window === null || window.isDestroyed()) {
+    app.quit();
+    return;
+  }
+  quitRequested = true;
+  window.close();
+  setTimeout(() => {
+    if (!window.isDestroyed()) {
+      showMainWindow();
+    }
+  }, TRAY_QUIT_SHOW_AFTER_MS).unref();
 }
 
 /** ready 之前要做的：崩溃记录、画板图片协议。 */
@@ -645,17 +796,7 @@ function prepareBeforeReady(): void {
 
 /** 拿到单实例锁之后：再双击时把窗口切到前面，然后正常启动。 */
 function runAsPrimary(): Promise<void> {
-  app.on("second-instance", () => {
-    const window = mainWindow;
-    if (window === null || window.isDestroyed()) {
-      return;
-    }
-    if (window.isMinimized()) {
-      window.restore();
-    }
-    window.show();
-    window.focus();
-  });
+  app.on("second-instance", showMainWindow);
   return app.whenReady().then(bootstrap);
 }
 

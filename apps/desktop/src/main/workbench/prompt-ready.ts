@@ -301,13 +301,24 @@ const RULED_BOX_BELOW: Readonly<Record<PromptRuntime, number>> = {
 };
 
 /**
- * 上下两条横线夹着的输入框里的字（去掉提示符，折行拼起来，空行也认，不限高度）。
- * 看不到这样的框返回 undefined：权限确认、选择菜单，或者旧版 Codex 没有横线。
+ * 输入框里的字（去掉提示符，折行拼起来，空行也认，不限高度）。
+ * 看不到输入框返回 undefined：权限确认、选择菜单，或者还没启动好。
  * 给独立输入框用：用户的话可以有很多行、有空行，readInputBody 遇到空行就停、最多看 8 行。
  * 真机核对：Claude Code 2.1.330、codex-cli 0.179.0、agy 1.6.1（2026-12-24）。
+ *
+ * 字以「1. 」开头时照样返回，不当成选项：是不是我们打进去的由调用方比对原文。
  */
-export function readRuledInput(screen: string, runtime: PromptRuntime): string | undefined {
+export function readComposerInput(screen: string, runtime: PromptRuntime): string | undefined {
   const lines = screen.split("\n").map((line) => line.replace(/\s+$/, ""));
+  return (
+    readRuledInput(lines, runtime) ?? (runtime === "codex" ? readShadedInput(lines) : undefined)
+  );
+}
+
+const joinBody = (lines: readonly string[]): string => lines.map((line) => line.trim()).join("");
+
+/** 上下两条横线夹着的输入框：Claude、agy，以及问不到终端颜色时的 Codex。 */
+function readRuledInput(lines: readonly string[], runtime: PromptRuntime): string | undefined {
   let lower = lines.length - 1;
   let below = 0;
   while (lower >= 0 && !RULE.test(lines[lower] ?? "")) {
@@ -324,11 +335,55 @@ export function readRuledInput(screen: string, runtime: PromptRuntime): string |
     upper -= 1;
   }
   const first = lines[upper + 1] ?? "";
-  const marker = runtime === "codex" ? /^›(\s|$)/ : CLAUDE_PROMPT;
-  if (upper < 0 || !marker.test(first) || CHOICE_LINE.test(first)) {
+  const marker = runtime === "codex" ? CODEX_PROMPT : CLAUDE_PROMPT;
+  if (upper < 0 || !marker.test(first)) {
     return undefined;
   }
-  return [first.slice(1), ...lines.slice(upper + 2, lower)].map((part) => part.trim()).join("");
+  return joinBody([first.slice(1), ...lines.slice(upper + 2, lower)]);
+}
+
+const CODEX_PROMPT = /^›(\s|$)/;
+/** 输入框下面的状态行：「  GPT-6.1-Sol high · 目录」，或只有快捷键提示。 */
+const CODEX_FOOTER = /^ {2}\S.* · \S|for shortcuts/;
+/** 选择器底下也是「enter select · esc back」这种带点的行。 */
+const CODEX_MENU_FOOTER = /\b(enter|esc)\b.*\b(select|back|confirm|cancel|continue|skip)\b/i;
+
+/**
+ * Codex 知道终端背景色时（FF-pane 里就是）不画横线，输入框是一块底色：
+ * 「› 」开头、后面几行缩进两格，隔一个空行是状态行。底色在文字里看不出来，靠空行和状态行认。
+ */
+function readShadedInput(lines: readonly string[]): string | undefined {
+  let end = lines.length - 1;
+  while (end >= 0 && lines[end] === "") {
+    end -= 1;
+  }
+  let footer = end;
+  while (footer > 0 && lines[footer - 1] !== "") {
+    footer -= 1;
+  }
+  const status = lines[footer] ?? "";
+  if (
+    footer < 1 ||
+    end - footer >= RULED_BOX_BELOW.codex ||
+    !CODEX_FOOTER.test(status) ||
+    CODEX_MENU_FOOTER.test(status)
+  ) {
+    return undefined;
+  }
+  const body: string[] = [];
+  for (let index = footer - 1; index >= 0; index -= 1) {
+    const line = lines[index] ?? "";
+    if (CODEX_PROMPT.test(line)) {
+      return joinBody([line.slice(1), ...body]);
+    }
+    if (line !== "" && !line.startsWith("  ")) {
+      break;
+    }
+    body.unshift(line);
+  }
+  // 字太多，开头滚出去了：返回露出来的这一截。
+  const shown = joinBody(body);
+  return shown === "" ? undefined : shown;
 }
 
 /** 屏幕最下面那个输入框里的文字（去掉提示符，折行拼起来）。看不到输入框返回 undefined。 */

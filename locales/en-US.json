@@ -15,6 +15,17 @@
       "writing": "\"{{title}}\" is writing its handoff…",
       "written": "\"{{title}}\" handoff written",
       "skip": "Don't wait, close now (resume as usual next time)"
+    },
+    "closeRequest": {
+      "title": "Close FF-pane",
+      "running": "{{count}} terminal(s) are running.",
+      "idle": "No terminals are running.",
+      "tray": "Minimize to tray",
+      "trayDetail": "Keeps working in the background; click the tray icon to open it",
+      "quit": "Quit",
+      "quitDetail": "Stops all terminals; conversations can be resumed next time",
+      "quitIdle": "Closes the app",
+      "remember": "Always do this, don't ask again"
     }
   },
   "capability": {
@@ -1102,6 +1113,17 @@
       "diskHint": "No new window opens when the project or temp drive has less space than this.",
       "noCheck": "Do not check",
       "gb": "{{gb}} GB"
+    },
+    "closeAction": {
+      "title": "Closing the window",
+      "label": "When I click X",
+      "hint": "In the tray, AI windows keep working in the background; click the tray icon to bring the window back.",
+      "error": "Not saved",
+      "options": {
+        "ask": "Ask every time",
+        "tray": "Minimize to tray",
+        "quit": "Quit"
+      }
     },
     "composer": {
       "title": "Message box",

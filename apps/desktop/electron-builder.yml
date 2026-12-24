@@ -77,6 +77,9 @@ asarUnpack:
 
 # 角色说明书随安装包放在 resources/workbench-roles（不进 asar，开发态走 apps/desktop/resources）。
 extraResources:
+  # 右下角托盘图标（main/close-to-tray.ts）。exe 自带的图标 Tray 读不到，另放一份。
+  - from: resources/icon/icon.ico
+    to: tray.ico
   - from: resources/workbench-roles
     to: workbench-roles
   # T11.6：按需手册，和角色说明书并列放在 resources/ 下。

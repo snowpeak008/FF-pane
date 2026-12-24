@@ -22,8 +22,8 @@ import {
 } from "./idle-deliver";
 import {
   type PromptRuntime,
+  readComposerInput,
   readPromptScreen,
-  readRuledInput,
   screenShowsTail,
 } from "./prompt-ready";
 
@@ -39,6 +39,10 @@ export const ECHO_STALL_PER_CHAR_MS = 2;
 export const ECHO_TOTAL_MAX_MS = 180_000;
 /** 像是读完了但说不准（compareInput 的 maybe）：框里的字这么久没变才按回车。 */
 export const MAYBE_SETTLE_MS = 1500;
+/** screenFullOfOurs 看屏幕底部这么多行。 */
+const FULL_LINES = 10;
+/** 认不出输入框时再看这么多眼。 */
+const BOX_LOOKS = 5;
 const CLEAR_ROUNDS = 5;
 const CLEAR_LOOK_MS = 400;
 /** 等平台打完字最多这么久。平台核对一次要 4 秒，可能补一次。 */
@@ -191,9 +195,33 @@ export function compareInput(body: string, text: string): "all" | "part" | "mayb
     return ours.endsWith(shown) ? "maybe" : "part";
   }
   if (ours.endsWith(shown)) {
-    return "all";
+    // 原文自己重复，前面也有一样的一段：分不清是读到了前面还是读完了。
+    return ours.indexOf(shown) === ours.length - shown.length ? "all" : "maybe";
   }
   return ours.includes(shown) ? "part" : "other";
+}
+
+/** 屏幕最下面几行有字的。 */
+function bottomOf(screen: string): readonly string[] {
+  return screen
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .slice(-FULL_LINES);
+}
+
+/**
+ * 字多到撑满整个屏幕：Codex 把状态行都挤没了，认不出框，最后一行也可能没露出来。
+ * 屏幕底部这一大段全是我们的原文、也没有选项，就是这种情况。
+ */
+function screenFullOfOurs(screen: string, text: string): boolean {
+  if (screenHasChoices(screen)) {
+    return false;
+  }
+  const bottom = bottomOf(screen);
+  return (
+    bottom.length === FULL_LINES &&
+    essence(text).includes(essence(bottom.join("").replaceAll("›", "")))
+  );
 }
 
 /** 末尾是 @路径 时 CLI 会弹补全，回车先被补全吃掉；补一个空格把它关掉。 */
@@ -218,7 +246,7 @@ export function createUserSender(deps: UserSendDeps): UserSender {
     runtime: PromptRuntime,
   ): Promise<boolean | undefined> => {
     const screen = await deps.screen(terminalId, true);
-    const body = screen === undefined ? undefined : readRuledInput(screen, runtime);
+    const body = screen === undefined ? undefined : readComposerInput(screen, runtime);
     return body === undefined ? undefined : body !== "";
   };
 
@@ -243,7 +271,7 @@ export function createUserSender(deps: UserSendDeps): UserSender {
       if (screen === undefined) {
         continue;
       }
-      const body = readRuledInput(screen, runtime);
+      const body = readComposerInput(screen, runtime);
       if (body !== undefined) {
         if (body !== last) {
           last = body;
@@ -257,9 +285,18 @@ export function createUserSender(deps: UserSendDeps): UserSender {
         ) {
           return true;
         }
-      } else if (!screenHasChoices(screen) && screenShowsTail(screen, text)) {
-        // 输入框比屏幕还高，或者 agy 的 /命令 补全列表挡在下面：认不出框，改看屏幕底部。有选项的不算。
-        return true;
+      } else if (!screenHasChoices(screen)) {
+        // 认不出框：框撑满了整屏，或者 agy 的 /命令 补全列表挡在下面。看屏幕底部，同样要等它不再变。
+        const full = screenFullOfOurs(screen, text);
+        if (full || screenShowsTail(screen, text)) {
+          const bottom = bottomOf(screen).join("");
+          if (bottom !== last) {
+            last = bottom;
+            sameSince = deps.now();
+          } else if (deps.now() - sameSince >= (full ? MAYBE_SETTLE_MS : ECHO_SETTLE_MS)) {
+            return true;
+          }
+        }
       }
     }
     // 停住很久、也认不出是读了一半：多半是画出来的样子特别，框里确实有字就照常按回车。
@@ -311,7 +348,12 @@ export function createUserSender(deps: UserSendDeps): UserSender {
     runtime: PromptRuntime,
     text: string,
   ): Promise<UserSendOutcome> => {
-    const draft = await draftOf(terminalId, runtime);
+    let draft = await draftOf(terminalId, runtime);
+    // CLI 正画到一半时可能一下子认不出，多看几眼再下结论。
+    for (let look = 0; draft === undefined && look < BOX_LOOKS; look += 1) {
+      await deps.sleep(ECHO_POLL_MS);
+      draft = await draftOf(terminalId, runtime);
+    }
     if (draft !== false) {
       return draft === true ? "draft" : "menu";
     }
@@ -335,11 +377,13 @@ export function createUserSender(deps: UserSendDeps): UserSender {
         // /model 之类回车后弹出菜单，本来就看不到输入框。
         const screen = await deps.screen(terminalId, false);
         const stillThere =
-          screen !== undefined && !screenHasChoices(screen) && screenShowsTail(screen, text);
+          screen !== undefined &&
+          !screenHasChoices(screen) &&
+          (screenShowsTail(screen, text) || screenFullOfOurs(screen, text));
         return slash || !stillThere ? "sent" : "unconfirmed";
       }
       const plain = await deps.screen(terminalId, false);
-      const body = plain === undefined ? undefined : readRuledInput(plain, runtime);
+      const body = plain === undefined ? undefined : readComposerInput(plain, runtime);
       if (body === undefined || compareInput(body, text) === "other") {
         // 框里是别的字（用户正在终端里打，或 CLI 自己填的）：我们的那段已经走了。
         return "sent";

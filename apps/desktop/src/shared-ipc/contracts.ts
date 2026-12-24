@@ -190,6 +190,22 @@ export interface AppInfo {
   };
 }
 
+/** 点了右上角 X：界面弹框问最小化还是退出。running 是还在跑的终端数。 */
+export interface AppCloseRequestEvent {
+  readonly id: number;
+  readonly running: number;
+}
+
+/** 弹框显示出来了，或者用户选了。 */
+export type AppCloseRespondRequest =
+  | { readonly id: number; readonly kind: "shown" }
+  | {
+      readonly id: number;
+      readonly kind: "answer";
+      readonly choice: "tray" | "quit" | "cancel";
+      readonly remember: boolean;
+    };
+
 /** app:get-locale 响应：主进程 app.getLocale() 检测到的系统语言（BCP 47，如 zh-CN）。 */
 export interface LocaleInfo {
   readonly locale: string;
@@ -2536,6 +2552,8 @@ export interface IpcInvokeContracts {
     request: DeliverWorkbenchPendingRequest;
     response: { readonly ok: true };
   };
+  /** 关窗弹框的回话。 */
+  "app:close-respond": { request: AppCloseRespondRequest; response: { readonly ok: true } };
   /** 独立输入框：把用户的话打进这个窗口的终端，或排上等空闲。 */
   "composer:send": { request: ComposerSendRequest; response: ComposerSendResponse };
   "composer:queue": { request: ComposerQueueRequest; response: ComposerQueueView };
@@ -3300,6 +3318,7 @@ export interface IpcEventContracts {
   "workbench:conversation-touch": { payload: WorkbenchConversationTouchEvent };
   /** 待投递条数变化（T10.6'）。 */
   "workbench:role-notice": { payload: WorkbenchRoleNoticeEvent };
+  "app:close-request": { payload: AppCloseRequestEvent };
   "workbench:deliver-pending": { payload: WorkbenchDeliverPendingEvent };
   /** 独立输入框排着的话变了。 */
   "composer:queue-changed": { payload: ComposerQueueView };
@@ -3349,6 +3368,7 @@ export const INVOKE_CHANNELS = [
   "app:get-info",
   "app:get-locale",
   "app:set-menu-language",
+  "app:close-respond",
   "app:ping",
   "diagnostics:check-sqlite",
   "diagnostics:check-pty",
@@ -3566,6 +3586,7 @@ export const INVOKE_CHANNELS = [
 export const EVENT_CHANNELS = [
   "smoke:event",
   "app:memory-warning",
+  "app:close-request",
   "cursor:login",
   "session:event",
   "knowledge:import-progress",
