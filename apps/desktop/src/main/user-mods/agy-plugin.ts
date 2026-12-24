@@ -44,15 +44,9 @@ export interface AgyPluginSpec {
   readonly execPath: string;
   /** workbench-mcp.js 所在目录。 */
   readonly moduleDir: string;
-  /** 外链插件（ffpane-links）读接入口令的文件路径；工作台插件用不到。路径不是机密，令牌在文件里、不进插件。 */
-  readonly endpointFile?: string;
 }
 
-/**
- * 一种 FF-pane 装进 agy 的插件：固定名字加生成内容。
- * 工作台插件（ffpane-workbench，给命令行窗口）和外链插件（ffpane-links，给 Antigravity）共用同一套
- * 装、卸、更新、台账和归属标记，只有名字和内容不同。
- */
+/** 一种 FF-pane 装进 agy 的插件：固定名字加生成内容。 */
 export interface AgyPluginDef {
   readonly name: string;
   readonly build: (spec: AgyPluginSpec) => AgyPluginFiles;

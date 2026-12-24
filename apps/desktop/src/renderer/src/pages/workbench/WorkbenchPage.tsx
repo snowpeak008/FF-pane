@@ -31,7 +31,6 @@ import { openCanvasOnly, useWorkbenchTasksStore } from "../../stores/workbench-t
 import { RemoteRecordsButton } from "../remote/RemoteRecordsButton";
 import { RemoteSessionsBadge } from "../remote/RemoteSessionsBadge";
 import { GridLayout } from "./GridLayout";
-import { LinkTasksBadge } from "./LinkTasksBadge";
 import { NewWindowDialog, type NewWindowDialogResult } from "./NewWindowDialog";
 import { TabBar } from "./TabBar";
 import { WorkbenchCanvasPanel } from "./WorkbenchCanvasPanel";
@@ -384,7 +383,6 @@ export function WorkbenchPage(): ReactElement {
           <>
             <RemoteSessionsBadge />
             <RemoteRecordsButton projectId={entry.id} />
-            <LinkTasksBadge projectId={entry.id} />
             <WorkbenchResourcesIcon />
             <Tooltip content={t("workbench.taskBoard.open")}>
               <Button

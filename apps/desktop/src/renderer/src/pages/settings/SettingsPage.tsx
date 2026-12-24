@@ -17,7 +17,6 @@ import { CloseActionSection } from "./CloseActionSection";
 import { ComposerSection } from "./ComposerSection";
 import { ConfigToolSection } from "./ConfigToolSection";
 import { ConfigsSection } from "./configs/ConfigsSection";
-import { ExternalLinksSection } from "./ExternalLinksSection";
 import { LanguageSection } from "./LanguageSection";
 import { LocalEmbeddingSection } from "./LocalEmbeddingSection";
 import { ProvidersSection } from "./providers/ProvidersSection";
@@ -39,7 +38,7 @@ const GROUP_SECTIONS: Record<SettingsGroup, readonly (() => ReactNode)[]> = {
   ],
   models: [() => <ProvidersSection />, () => <ConfigsSection />, () => <LocalEmbeddingSection />],
   skills: [() => <SkillsSection />],
-  tools: [() => <ConfigToolSection />, () => <ExternalLinksSection />],
+  tools: [() => <ConfigToolSection />],
   remote: [() => <RemoteSection />],
 };
 

@@ -151,6 +151,32 @@ export function normalizeLegacyBlocked(task: LedgerTask): LedgerTask {
   };
 }
 
+/**
+ * 以前派给外链（外部软件）的任务：这个功能 2.10.16 去掉了，没人会来领。
+ * 去掉负责人和领取记录；开发中的改回待做，别的状态不动（已汇报的照样能检查）。
+ */
+export function normalizeRetiredLink(task: LedgerTask): LedgerTask {
+  if (task.assignee?.role !== "link") {
+    return task;
+  }
+  const {
+    assignee,
+    lease: _lease,
+    linkReport: _report,
+    ...rest
+  } = task as LedgerTask & { readonly lease?: unknown; readonly linkReport?: unknown };
+  const status: TaskStatus = task.status === "doing" ? "todo" : task.status;
+  const note = `原来派给外部软件「${assignee?.title ?? ""}」，这个功能已去掉，要重新派`;
+  return {
+    ...rest,
+    status,
+    events: [
+      ...task.events,
+      { at: task.updatedAt, by: "平台", from: task.status, to: status, note },
+    ],
+  };
+}
+
 export interface TaskVerdict {
   /** pass 通过；rework 返工；waived 免检（必须写理由）。 */
   readonly result: "pass" | "rework" | "waived";
@@ -193,10 +219,6 @@ export interface LedgerTask {
    * 执行报 blocked 时挂上；报 progress、done，或管理者重新派时摘掉。大任务的由平台按子任务汇总（by 为「平台」）。
    */
   readonly blocked?: TaskBlock;
-  /** 外链任务（assignee.role 为 link）被领走后的租期；过期没回报就收回待领取。 */
-  readonly lease?: TaskLease;
-  /** 外链最近一次按固定格式的回报（不可信输入，只供检查和判定参考）。 */
-  readonly linkReport?: LinkReport;
   /** 管理者允许的做法、文件类型、下载（§9.3）。 */
   readonly allow?: TaskAllow;
   readonly events: readonly TaskEvent[];
@@ -215,33 +237,6 @@ export interface TaskAllow {
   readonly downloads?: string;
   /** 允许写知识库（ffpane_knowledge 的 add、update、retire；docs/知识库整理计划.md §3.4）。 */
   readonly knowledge?: true;
-}
-
-export interface TaskLease {
-  readonly claimedAt: number;
-  readonly expiresAt: number;
-}
-
-export interface LinkReport {
-  readonly at: number;
-  readonly status: "progress" | "blocked" | "done" | "failed";
-  readonly summary: string;
-  readonly changedFiles: readonly string[];
-  readonly remaining: readonly string[];
-}
-
-/** 外链在账本里的负责人身份：windowId 固定为 `link:<外链编号>`，role 为 link。 */
-export const LINK_ROLE = "link";
-
-export function linkWindowId(linkId: string): string {
-  return `link:${linkId}`;
-}
-
-export function isLinkAssignee(task: LedgerTask, linkId?: string): boolean {
-  return (
-    task.assignee?.role === LINK_ROLE &&
-    (linkId === undefined || task.assignee.windowId === linkWindowId(linkId))
-  );
 }
 
 const TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {

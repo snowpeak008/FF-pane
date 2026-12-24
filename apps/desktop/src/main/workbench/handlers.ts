@@ -63,7 +63,6 @@ import { pendingReviewCount } from "../../shared/workbench/canvas-review";
 import type { InvokeHandlers } from "../../shared-ipc/server";
 import { publishEvent } from "../../shared-ipc/server";
 import { resolveGlobalRoot } from "../data-root";
-import { readLinkTasksAllowed } from "../external-links/links-main";
 import type { KnowledgeAgentApi } from "../knowledge/agent";
 import { withLocalEmbedding } from "../local-embedding";
 import { createMemoryIndexService, type MemoryIndexService } from "../memory-index";
@@ -4138,8 +4137,6 @@ export async function createWorkbenchCliLayer(
     snapshot: () => authRegistry.snapshot(),
     isManagerGranted: (windowId) => authRegistry.isManagerGranted(windowId),
     isWindowRunning: (windowId) => findLiveTerminalId(windowId) !== undefined,
-    // 外链第三期：管理者派给外链时，提醒它用户有没有打开「允许领任务」。
-    linkTasksAllowed: (linkId) => readLinkTasksAllowed(resolveGlobalRoot(), linkId),
     ...(options.remote !== undefined ? { remote: options.remote } : {}),
     describe: async (windowId) => {
       const layoutsAll = await layouts.readAll();

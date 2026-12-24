@@ -47,7 +47,7 @@ export interface TaskBoardItem {
   readonly title: string;
   readonly status: TaskBoardStatus;
   readonly updatedAt: number;
-  /** 负责的窗口（或外链）名字；还没派出去就没有。 */
+  /** 负责的窗口名字；还没派出去就没有。 */
   readonly assignee?: string;
   /** 执行情况，一行最新的。 */
   readonly progress?: string;

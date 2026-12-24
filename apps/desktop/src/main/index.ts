@@ -41,12 +41,6 @@ import {
   startMainWatchdog,
   watchWindowResponsiveness,
 } from "./diagnostics";
-import {
-  createExternalLinksHandlers,
-  startExternalLinksChannel,
-} from "./external-links/links-main";
-import { LINKS_PLUGIN_DEF } from "./external-links/links-plugin";
-import { LINKS_ENDPOINT_FILE_NAME } from "./external-links/links-protocol";
 import { createGeminiAccountHandlers } from "./gemini-account";
 import { createKnowledgeLayer, type KnowledgeAgentApi } from "./knowledge";
 import { localEmbedding } from "./local-embedding";
@@ -68,7 +62,7 @@ import {
   type AgyPluginMainOptions,
   createAgyPluginHandlers,
   createAgyPluginStatusReader,
-  createLinksPluginHandlers,
+  retireExternalLinks,
   runAgyPluginAutoUpdate,
   shouldAutoUpdateAgyPlugin,
 } from "./user-mods/agy-plugin-main";
@@ -438,35 +432,14 @@ async function bootstrap(): Promise<void> {
     void runAgyPluginAutoUpdate(agyPluginOptions).then((line) =>
       console.log(`[user-mods] ${line}`),
     );
+    void retireExternalLinks(agyPluginOptions).then((line) => {
+      if (line !== undefined) {
+        console.log(`[user-mods] ${line}`);
+      }
+    });
   } else {
     console.log("[user-mods] 开发构建或自动化测试：不自动更新用户的 agy 插件");
   }
-  // 外链（计划 外链总设计与Antigravity接入计划.md 第一期）：认出外部软件装在哪、记用户配的路径。只读，不连接。
-  registerInvokeHandlers(ipcMain, createExternalLinksHandlers({ globalRoot: resolveGlobalRoot() }));
-  // 外链插件（ffpane-links）：同样由用户在设置里添加，启动时只更新已装的。
-  const linksPluginOptions: AgyPluginMainOptions = {
-    ...agyPluginOptions,
-    spec: {
-      ...agyPluginOptions.spec,
-      endpointFile: join(resolveGlobalRoot(), LINKS_ENDPOINT_FILE_NAME),
-    },
-  };
-  registerInvokeHandlers(ipcMain, createLinksPluginHandlers(linksPluginOptions, LINKS_PLUGIN_DEF));
-  if (
-    shouldAutoUpdateAgyPlugin({ isPackaged: app.isPackaged, automatedTest: isAutomatedTestEnv() })
-  ) {
-    void runAgyPluginAutoUpdate(linksPluginOptions, LINKS_PLUGIN_DEF).then((line) =>
-      console.log(`[user-mods] ${line}`),
-    );
-  }
-  // 外链通道：只读，口令文件放自己的数据目录，退出时关。
-  void startExternalLinksChannel({ globalRoot: resolveGlobalRoot() }).then((handle) => {
-    if (handle !== undefined) {
-      app.once("will-quit", () => {
-        void handle.close();
-      });
-    }
-  });
   // 远程主机（docs/远程主机开发计划.md）：本机身份、允许别的电脑连接、我连的设备。没起来只让远程功能不可用。
   remoteService = await startRemoteService({
     globalRoot: resolveGlobalRoot(),

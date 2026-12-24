@@ -307,8 +307,6 @@ export interface WorkbenchToolDeps {
     projectId: string,
   ) => Promise<{ readonly programs: readonly string[]; readonly writeDirs: readonly string[] }>;
   readonly outsideRunner?: import("./outside-run").OutsideRunner;
-  /** 外链有没有被允许领任务（ffpane_tasks 派给外链时用来提醒）。 */
-  readonly linkTasksAllowed?: (linkId: string) => Promise<boolean>;
   /** 远程工作区（ffpane_remote / ffpane_remote_view）。没有时这两个工具回「远程没起来」。 */
   readonly remote?: RemoteToolDeps;
   readonly setRole: (

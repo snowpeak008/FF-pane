@@ -22,7 +22,7 @@
       IfFileExists "$R8\ffpane-owner.json" 0 ffpane_agy_plugin_done
         RMDir /r "$R8"
     ffpane_agy_plugin_done:
-;; 外链工具插件 ffpane-links：同样只认固定名字 + 归属标记。
+;; 外链工具插件 ffpane-links（2.10.16 起不再有，清掉更早版本装的）：同样只认固定名字 + 归属标记。
     StrCpy $R8 "$PROFILE\.gemini\config\plugins\ffpane-links"
     IfFileExists "$R8\ffpane-owner.json" 0 ffpane_links_plugin_done
       nsExec::ExecToStack '"$SYSDIR\cmd.exe" /c findstr /R /C:"owner.*ff-pane" "$R8\ffpane-owner.json"'

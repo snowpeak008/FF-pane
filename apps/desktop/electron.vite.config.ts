@@ -71,8 +71,6 @@ export default defineConfig({
           // workbench-hook.mjs / watchdog-worker.mjs 不在这里：见 STANDALONE_NODE_SCRIPTS。
           // T10.7a 工作台 MCP sidecar：由 CLI 以 ELECTRON_RUN_AS_NODE 拉起。
           "workbench-mcp": resolve(__dirname, "src/mcp/workbench-server.ts"),
-          // 外链 MCP sidecar：Antigravity / agy 通过外链插件拉起，经本机管道读 FF-pane 的计划和外链状态。
-          "links-mcp": resolve(__dirname, "src/mcp/links-server.ts"),
           // 远程主机的沙盒小进程：主进程以 ELECTRON_RUN_AS_NODE 拉起，一个远程会话一个。
           "remote-sandbox-session": resolve(__dirname, "src/main/remote/sandbox-session-entry.ts"),
         },

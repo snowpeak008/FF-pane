@@ -10,7 +10,6 @@ import { basename, dirname, join, resolve } from "node:path";
 import { writeTextAtomic } from "@ff-pane/storage";
 import type { AgyPluginActionResult, AgyPluginView } from "../../shared-ipc/contracts";
 import type { InvokeHandlers } from "../../shared-ipc/server";
-import { AGY_LINKS_PLUGIN_NAME } from "../external-links/links-plugin";
 import { agyCommandEnv, resolveAgyTarget } from "../workbench/agy-cli";
 import {
   AGY_PLUGIN_NAME,
@@ -28,9 +27,17 @@ import {
   uninstallAgyPlugin,
   WORKBENCH_PLUGIN_DEF,
 } from "./agy-plugin";
-import { readLedger, USER_MODS_FILE_NAME, writeLedger } from "./ledger";
+import { readLedger, removeEntry, USER_MODS_FILE_NAME, writeLedger } from "./ledger";
 
 const AGY_TIMEOUT_MS = 60_000;
+/** 外链功能（给 Antigravity 桌面版用）2.10.16 去掉了；以前装过的插件叫这个名字。 */
+const RETIRED_LINKS_PLUGIN = "ffpane-links";
+/** 外链留在 FF-pane 数据目录里的文件。 */
+const RETIRED_LINKS_FILES = [
+  "external-links.json",
+  "external-links-endpoint.json",
+  "external-links-egress.log",
+] as const;
 const READ_NAMES = ["plugin.json", "mcp_config.json", AGY_PLUGIN_OWNER_FILE] as const;
 
 export interface AgyPluginMainOptions {
@@ -119,7 +126,7 @@ export function createAgyPluginDeps(options: AgyPluginMainOptions): AgyPluginDep
       return stageDir;
     },
     removeDir: async (dir) => {
-      assertOwnPluginDir(dir, pluginsDir, [AGY_PLUGIN_NAME, AGY_LINKS_PLUGIN_NAME]);
+      assertOwnPluginDir(dir, pluginsDir, [AGY_PLUGIN_NAME, RETIRED_LINKS_PLUGIN]);
       // 删之前再确认一次归属标记。
       const markerText = await readFile(join(dir, AGY_PLUGIN_OWNER_FILE), "utf8").catch(
         () => undefined,
@@ -178,27 +185,6 @@ export function createAgyPluginHandlers(
   };
 }
 
-type LinksPluginChannel =
-  | "external-links:plugin-status"
-  | "external-links:plugin-install"
-  | "external-links:plugin-uninstall";
-
-/** 外链插件（ffpane-links）的 IPC：和工作台插件同一套规矩，只是名字和内容不同。 */
-export function createLinksPluginHandlers(
-  options: AgyPluginMainOptions,
-  def: AgyPluginDef,
-): Pick<InvokeHandlers, LinksPluginChannel> {
-  const deps = createAgyPluginDeps(options);
-  return {
-    "external-links:plugin-status": async () =>
-      toView(await getAgyPluginStatus(deps, options.spec, def)),
-    "external-links:plugin-install": async () =>
-      toResult(await installAgyPlugin(deps, options.spec, def)),
-    "external-links:plugin-uninstall": async () =>
-      toResult(await uninstallAgyPlugin(deps, options.spec, def)),
-  };
-}
-
 /** 状态查询给别处用（比如管理者开 agy 窗口时要不要提示没装插件）。 */
 export function createAgyPluginStatusReader(
   options: AgyPluginMainOptions,
@@ -241,5 +227,37 @@ export async function runAgyPluginAutoUpdate(
     }
   } catch (error) {
     return `agy ${def.name} 插件检查出错：${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/**
+ * 启动时调用：以前装过外链插件的，卸掉，连同它留在 FF-pane 数据目录里的文件。不抛。
+ * 只认固定名字加我们的归属标记，用户自己的同名插件不碰。没装过的不跑 agy，返回 undefined。
+ */
+export async function retireExternalLinks(
+  options: AgyPluginMainOptions,
+  deps: AgyPluginDeps = createAgyPluginDeps(options),
+): Promise<string | undefined> {
+  try {
+    for (const name of RETIRED_LINKS_FILES) {
+      await rm(join(options.globalRoot, name), { force: true });
+    }
+    const dir = join(deps.pluginsDir(), RETIRED_LINKS_PLUGIN);
+    if (!hasOwnerMarker(await deps.readInstalled(dir))) {
+      return undefined;
+    }
+    if (deps.resolveAgy() !== undefined) {
+      await deps.runAgy(["plugin", "uninstall", RETIRED_LINKS_PLUGIN]);
+    }
+    if (hasOwnerMarker(await deps.readInstalled(dir))) {
+      // agy 没装或没卸掉：标记还在，直接删这个目录。
+      await deps.removeDir(dir);
+    }
+    await deps.writeLedger(
+      removeEntry(await deps.readLedger(), "agy-plugin", RETIRED_LINKS_PLUGIN),
+    );
+    return `外链功能已去掉，卸掉了以前装的 ${RETIRED_LINKS_PLUGIN} 插件`;
+  } catch (error) {
+    return `${RETIRED_LINKS_PLUGIN} 插件没卸掉，下次启动再试：${error instanceof Error ? error.message : String(error)}`;
   }
 }

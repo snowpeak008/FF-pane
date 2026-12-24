@@ -22,6 +22,7 @@ import {
   type LedgerTask,
   maxTaskSeq,
   normalizeLegacyBlocked,
+  normalizeRetiredLink,
   parseTaskId,
   priorityOf,
   settleLedger,
@@ -110,7 +111,8 @@ function parseActiveLedgerFile(
     }
     const counters = parseCounters((parsed as { counters?: unknown })["counters"]);
     // 老账本的 blocked 状态换成「原状态 + 卡住标记」（docs/收尾五项计划.md §7）。
-    const tasks = (list as LedgerTask[]).map(normalizeLegacyBlocked);
+    // 派给外链的任务收回（外链功能 2.10.16 去掉了）。
+    const tasks = (list as LedgerTask[]).map(normalizeLegacyBlocked).map(normalizeRetiredLink);
     return { tasks, ...(counters !== undefined ? { counters } : {}) };
   } catch {
     return undefined;
@@ -203,12 +205,7 @@ export function renderLedgerView(tasks: readonly LedgerTask[]): string {
     return lines.join("\n");
   }
   for (const task of sortForManager(tasks)) {
-    const who =
-      task.assignee === undefined
-        ? ""
-        : task.assignee.role === "link"
-          ? `，负责：外链 ${task.assignee.title}${task.status === "todo" || task.status === "rework" ? "（等它来领）" : ""}`
-          : `，负责：${task.assignee.title}`;
+    const who = task.assignee === undefined ? "" : `，负责：${task.assignee.title}`;
     const sub = task.parentId !== undefined ? `（子任务，属于 ${task.parentId}）` : "";
     const derived = task.from !== undefined ? `（从 ${task.from} 来）` : "";
     const paused =
@@ -231,7 +228,7 @@ const queues = new Map<string, Promise<unknown>>();
 type LedgerWriteListener = (projectRoot: string) => void;
 const writeListeners = new Set<LedgerWriteListener>();
 
-/** 账本每写一次就通知一下（外链的 task_wait 靠它及时醒来）。返回取消订阅。 */
+/** 账本每写一次就通知一下（任务清单靠它及时刷新）。返回取消订阅。 */
 export function onLedgerWrite(listener: LedgerWriteListener): () => void {
   writeListeners.add(listener);
   return () => {

@@ -700,62 +700,6 @@ export interface AgyPluginActionResult {
   readonly status: AgyPluginView;
 }
 
-/**
- * 外链：FF-pane 和外部软件的连接（计划 docs/外链总设计与Antigravity接入计划.md §3.3）。
- * 第一期只管「认出软件装在哪、记用户配的路径」，不连接、不读写对方的数据。
- */
-export type ExternalLinkId = "antigravity";
-
-/** not-installed：没找到；path-invalid：用户配了路径但那里没有主程序；found：找到了。 */
-export type ExternalLinkState = "not-installed" | "path-invalid" | "found";
-
-export interface ExternalLinkView {
-  readonly id: ExternalLinkId;
-  readonly name: string;
-  readonly state: ExternalLinkState;
-  /** 是否允许它领任务和回报（设置里的写权限开关，默认关）。 */
-  readonly allowTasks: boolean;
-  /** 用户手动配的路径（没配就没有）。配了就以它为准。 */
-  readonly configuredPath?: string;
-  readonly exePath?: string;
-  readonly installDir?: string;
-  /** 路径是怎么找到的：用户配的、注册表、常见目录。 */
-  readonly source?: "configured" | "registry" | "common";
-}
-
-/** 外链第四期：某个项目里派给某个外链的任务摘要（工作台角标用；没有待领取就不显示）。 */
-export interface LinkTaskSummaryView {
-  readonly linkId: ExternalLinkId;
-  readonly linkName: string;
-  /** 用户有没有允许它领任务；没允许而有任务在等，角标要提醒。 */
-  readonly allowTasks: boolean;
-  /** 派给它、还没被领走的（含返工）。 */
-  readonly waiting: number;
-  /** 它领走了、还没回报完的。 */
-  readonly inProgress: number;
-  /** 等得最久的那条从什么时候开始等。 */
-  readonly oldestWaitingSince?: number;
-  /** 等得太久（久未被领取）。 */
-  readonly stale: boolean;
-}
-
-/** 外链出口日志的一条（不含内容，只有发了什么、多大）。 */
-export interface LinkEgressEntryView {
-  readonly at: number;
-  readonly tool: string;
-  readonly project?: string;
-  readonly path?: string;
-  readonly taskId?: string;
-  readonly bytes: number;
-  readonly error?: string;
-}
-
-export interface ExternalLinksActionResult {
-  readonly ok: boolean;
-  readonly error?: string;
-  readonly links: readonly ExternalLinkView[];
-}
-
 // ---------- 远程主机（docs/远程主机开发计划.md） ----------
 
 export type RemoteShellKind = "powershell" | "cmd" | "zsh" | "bash";
@@ -2817,41 +2761,6 @@ export interface IpcInvokeContracts {
   "agy-plugin:install": { request: undefined; response: AgyPluginActionResult };
   /** 用户点「卸载」。 */
   "agy-plugin:uninstall": { request: undefined; response: AgyPluginActionResult };
-  /** 外链：列出外部软件和它们的安装状态（只读，每次现查）。 */
-  "external-links:list": { request: undefined; response: readonly ExternalLinkView[] };
-  /** 用户手动配某个软件的安装路径（填目录或主程序都行）；路径里没有主程序就拒绝。 */
-  "external-links:set-path": {
-    request: { readonly id: ExternalLinkId; readonly path: string };
-    response: ExternalLinksActionResult;
-  };
-  /** 清掉用户配的路径，改回自动查找。 */
-  "external-links:clear-path": {
-    request: { readonly id: ExternalLinkId };
-    response: ExternalLinksActionResult;
-  };
-  /** 外链第三期：允许或禁止它领任务和回报。 */
-  "external-links:set-allow-tasks": {
-    request: { readonly id: ExternalLinkId; readonly allow: boolean };
-    response: ExternalLinksActionResult;
-  };
-  /** 外链第四期：本项目里派给各外链的任务摘要（工作台角标）。 */
-  "external-links:task-summary": {
-    request: { readonly projectId: ProjectId };
-    response: readonly LinkTaskSummaryView[];
-  };
-  /** 出口日志最近的记录，新的在前。 */
-  "external-links:egress-list": {
-    request: undefined;
-    response: { readonly entries: readonly LinkEgressEntryView[] };
-  };
-  /** 清空出口日志。 */
-  "external-links:egress-clear": { request: undefined; response: { readonly ok: boolean } };
-  /** 外链插件（ffpane-links，装进 agy 的全局插件目录，Antigravity 软件里也能用）：状态，只读。 */
-  "external-links:plugin-status": { request: undefined; response: AgyPluginView };
-  /** 用户点「添加」或「更新」。 */
-  "external-links:plugin-install": { request: undefined; response: AgyPluginActionResult };
-  /** 用户点「卸载」。 */
-  "external-links:plugin-uninstall": { request: undefined; response: AgyPluginActionResult };
   /** 远程主机：本机（B 端）。 */
   "remote:host-view": { request: undefined; response: RemoteHostView };
   "remote:set-name": { request: { readonly name: string }; response: RemoteHostResult };
@@ -3462,16 +3371,6 @@ export const INVOKE_CHANNELS = [
   "agy-plugin:status",
   "agy-plugin:install",
   "agy-plugin:uninstall",
-  "external-links:list",
-  "external-links:set-path",
-  "external-links:clear-path",
-  "external-links:set-allow-tasks",
-  "external-links:task-summary",
-  "external-links:egress-list",
-  "external-links:egress-clear",
-  "external-links:plugin-status",
-  "external-links:plugin-install",
-  "external-links:plugin-uninstall",
   "remote:host-view",
   "remote:set-name",
   "remote:set-enabled",
