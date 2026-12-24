@@ -28,8 +28,6 @@ export const dialogContentVariants = cva(
 export type DialogContentVariantProps = VariantProps<typeof dialogContentVariants>;
 
 export const DIALOG_SIZES = ["confirm", "form", "diff"] as const;
-export type DialogSize = (typeof DIALOG_SIZES)[number];
-
 /**
  * 「输入名称确认」超危险档的判定（§5.5）：用户输入必须与对象名逐字符相等，
  * 只容忍首尾空白（Windows 上从资源管理器复制路径常带尾空格）。不匹配则确认按钮保持 disabled。

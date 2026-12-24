@@ -571,16 +571,6 @@ export async function createWorkbenchCliLayer(
     },
     ...(Number.isFinite(testGraceMs) && testGraceMs > 0 ? { graceMs: testGraceMs } : {}),
   });
-  const publishOnline = (windowId: string): void => {
-    const browser = options.getWindow();
-    if (browser === null || browser.isDestroyed()) {
-      return;
-    }
-    publishEvent(browser.webContents, "workbench:online-changed", {
-      windowId,
-      online: onlineHub.isOnline(windowId),
-    });
-  };
   /** 给窗口一行平台提醒：在线就交给等待调用，否则打进终端。 */
   /** 排着队的提醒告诉发信方的说法。 */
   const queuedDelivery = (mode: IdleDeliverHold): RemindDelivery =>
@@ -847,7 +837,6 @@ export async function createWorkbenchCliLayer(
   /** 已经离线、还存着没交出去的提醒：监管者的交给上级；别的打回终端。都不丢。 */
   const drainOffline = (): void => {
     for (const backlog of onlineHub.drainOffline()) {
-      publishOnline(backlog.windowId);
       if (authRegistry.get(backlog.windowId)?.role === "supervisor") {
         // 监管者掉线了：它没处理的提醒交给它的上级（上级也停了就进待处理）。新消息留在它的收件箱里。
         for (const text of backlog.events) {
@@ -974,7 +963,6 @@ export async function createWorkbenchCliLayer(
           if (onlineHub.isOnline(supervisorId)) {
             stopRequested.add(supervisorId);
             onlineHub.requestStop(supervisorId);
-            publishOnline(supervisorId);
           }
         }
       }
@@ -3353,7 +3341,6 @@ export async function createWorkbenchCliLayer(
       if (!request.online) {
         stopRequested.add(request.windowId);
         const wasOnline = onlineHub.requestStop(request.windowId);
-        publishOnline(request.windowId);
         return {
           ok: true as const,
           delivered: wasOnline ? ("online" as const) : ("not-online" as const),
@@ -4101,7 +4088,6 @@ export async function createWorkbenchCliLayer(
     },
     leaveOnline: (windowId) => {
       const outcome = onlineHub.leave(windowId);
-      publishOnline(windowId);
       return outcome;
     },
     watchSilentReport: (managerId, recordId) => {
@@ -4109,9 +4095,7 @@ export async function createWorkbenchCliLayer(
     },
     waitEvents: async (windowId, timeoutMs) => {
       const pending = onlineHub.wait(windowId, timeoutMs);
-      publishOnline(windowId);
       const outcome = await pending;
-      publishOnline(windowId);
       return outcome;
     },
     requestDecision: ({ caller, question, options: choices, briefPath }) => {

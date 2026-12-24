@@ -6,10 +6,6 @@ import {
   summarizeError,
 } from "../src/renderer/src/components/states/error-text";
 import {
-  CAPABILITY_BADGE,
-  CAPABILITY_LEVELS,
-} from "../src/renderer/src/components/ui/badge.variants";
-import {
   BUTTON_ICON_SIZE,
   BUTTON_SIZES,
   BUTTON_VARIANTS,
@@ -71,9 +67,6 @@ function allVariantClassNames(): readonly string[] {
   output.push(textareaVariants({ invalid: true }), textareaVariants({ invalid: false }));
   output.push(tableRowVariants({ density: "compact", interactive: true, selected: true }));
   output.push(tableCellVariants({ align: "right", mono: true, truncate: true }));
-  for (const style of Object.values(CAPABILITY_BADGE)) {
-    output.push(style.badge, style.dot);
-  }
   return output;
 }
 
@@ -149,16 +142,6 @@ describe("Button 变体（设计系统 §5.1）", () => {
     const merged = cn(buttonVariants({ variant: "primary" }), "h-8");
     expect(merged).toContain("h-8");
     expect(merged).not.toContain("h-7");
-  });
-});
-
-describe("Badge 能力三态（设计系统 §3.4 / §5.7）", () => {
-  it("能力三态全枚举，并复用 success / warning / cancelled 三族（不新增 token）", () => {
-    expect(Object.keys(CAPABILITY_BADGE).sort()).toEqual([...CAPABILITY_LEVELS].sort());
-    expect(CAPABILITY_LEVELS).toHaveLength(3);
-    expect(CAPABILITY_BADGE.yes.badge).toContain("success");
-    expect(CAPABILITY_BADGE.partial.badge).toContain("warning");
-    expect(CAPABILITY_BADGE.no.badge).toContain("status-cancelled");
   });
 });
 
@@ -385,7 +368,6 @@ const REQUIRED_LOCALE_KEYS: readonly string[] = [
   "page.notFound.message",
   "page.notFound.action",
   ...ALL_NAV_ITEMS.flatMap((item) => [item.labelKey, item.questionKey]),
-  ...CAPABILITY_LEVELS.map((level) => `capability.level.${level}`),
 ];
 
 function readLocale(tag: string): Record<string, unknown> {

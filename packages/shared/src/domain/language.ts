@@ -68,18 +68,3 @@ export type AiOutputLanguageSetting = (typeof AI_OUTPUT_LANGUAGE_SETTINGS)[numbe
 
 /** AiOutputLanguageSetting 运行时守卫。 */
 export const isAiOutputLanguageSetting = createLiteralGuard(AI_OUTPUT_LANGUAGE_SETTINGS);
-
-/**
- * 设计文档 §9.2 —— AI 输出语言的三级设置（低层覆盖高层）：
- * 全局默认 → Agent Profile → 项目。
- * Profile 层与项目层为可选覆盖，字段缺省即"继承上一级"（不引入 "inherit" 字面量，
- * 缺省语义更简单且与 JSON 持久化天然一致）。级联求值属 Prompt 组装层（T4.1）。
- */
-export interface AiOutputLanguageSettings {
-  /** 设计文档 §9.2 —— 全局默认 AI 输出语言（设置页）。 */
-  readonly global: AiOutputLanguage;
-  /** 设计文档 §9.2 —— 单个 Agent Profile 的输出语言覆盖。 */
-  readonly profile?: AiOutputLanguage;
-  /** 设计文档 §9.2 —— 单个项目的输出语言覆盖（最高优先级）。 */
-  readonly project?: AiOutputLanguage;
-}

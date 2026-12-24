@@ -29,12 +29,6 @@ export const isKnowledgeFormat = createLiteralGuard(KNOWLEDGE_FORMATS);
 /** 设计文档 §8.3.2 —— 三种导入方式类别。 */
 export const KNOWLEDGE_ORIGIN_KINDS = ["file_import", "session_capture", "manual"] as const;
 
-/** 设计文档 §8.3.2 —— 知识库条目来源类别。 */
-export type KnowledgeOriginKind = (typeof KNOWLEDGE_ORIGIN_KINDS)[number];
-
-/** KnowledgeOriginKind 运行时守卫。 */
-export const isKnowledgeOriginKind = createLiteralGuard(KNOWLEDGE_ORIGIN_KINDS);
-
 /**
  * 设计文档 §8.3.2 —— 条目来源：
  * file_import 单文件或文件夹批量导入（保留目录结构作为来源路径）；
@@ -103,21 +97,6 @@ export interface KnowledgeChunk {
   readonly text: string;
   /** 设计文档 §8.3.4 —— 出处。 */
   readonly provenance: ChunkProvenance;
-}
-
-/**
- * 设计文档 §8.3.4 —— 检索结果形态：命中块 + 上下文扩展（前后相邻块）+ 出处。
- * "发送到当前会话"自动附带出处引用（§8.3.5）即取 chunk.provenance。
- */
-export interface KnowledgeHit {
-  /** 命中块。 */
-  readonly chunk: KnowledgeChunk;
-  /** 融合排序分（FTS5 BM25 与向量相似度双路召回 → RRF 融合，值大者靠前）。 */
-  readonly score: number;
-  /** 上下文扩展：命中块之前的相邻块。 */
-  readonly before: readonly KnowledgeChunk[];
-  /** 上下文扩展：命中块之后的相邻块。 */
-  readonly after: readonly KnowledgeChunk[];
 }
 
 /**

@@ -13,9 +13,6 @@ export type ReviewLevel = (typeof REVIEW_LEVELS)[number];
 export const REVIEW_LAYERS = ["goal", "boundary", "implementation"] as const;
 export type ReviewLayer = (typeof REVIEW_LAYERS)[number];
 
-export const REVIEW_VERDICTS = ["ok", "fix_then_ok", "cannot_start"] as const;
-export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
-
 export interface ReviewFinding {
   readonly level: ReviewLevel;
   readonly layer: ReviewLayer;

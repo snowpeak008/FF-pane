@@ -1,14 +1,6 @@
 import type { ComponentPropsWithRef, ReactElement } from "react";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/cn";
-import {
-  BADGE_DOT_BASE,
-  type BadgeVariantProps,
-  badgeVariants,
-  CAPABILITY_BADGE,
-  CAPABILITY_LABEL_PREFIX,
-  type CapabilityLevel,
-} from "./badge.variants";
+import { BADGE_DOT_BASE, type BadgeVariantProps, badgeVariants } from "./badge.variants";
 
 export type BadgeProps = ComponentPropsWithRef<"span"> &
   BadgeVariantProps & {
@@ -31,32 +23,5 @@ export function Badge({
       ) : null}
       {children}
     </span>
-  );
-}
-
-export interface CapabilityBadgeProps {
-  readonly level: CapabilityLevel;
-  /**
-   * partial 档的具体限制说明（§3.4 硬性要求："部分支持"不允许只给一个颜色）。
-   * 调用方须传已翻译好的文案；本组件只负责把它挂到 title 上。
-   */
-  readonly detail?: string;
-  readonly className?: string;
-}
-
-/** 适配器能力三态徽章（§3.4），复用 success / warning / cancelled 三族，不新增 token。 */
-export function CapabilityBadge({ level, detail, className }: CapabilityBadgeProps): ReactElement {
-  const { t } = useTranslation();
-  const style = CAPABILITY_BADGE[level];
-  const label = t(`${CAPABILITY_LABEL_PREFIX}.${level}`);
-  return (
-    <Badge
-      tone="unstyled"
-      className={cn(style.badge, className)}
-      dotClassName={style.dot}
-      title={detail ?? label}
-    >
-      {label}
-    </Badge>
   );
 }

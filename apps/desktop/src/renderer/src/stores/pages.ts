@@ -28,12 +28,6 @@ export const PAGE_SHORTCUT_ORDER = [
   "knowledge",
 ] as const satisfies readonly PageKey[];
 
-const PAGE_KEY_SET: ReadonlySet<string> = new Set(PAGE_KEYS);
-
-export function isPageKey(value: string): value is PageKey {
-  return PAGE_KEY_SET.has(value);
-}
-
 /** 按 Ctrl+N 的序号（1 起）取页面；越界返回 undefined。 */
 export function pageKeyByShortcutIndex(index: number): PageKey | undefined {
   return PAGE_SHORTCUT_ORDER[index - 1];

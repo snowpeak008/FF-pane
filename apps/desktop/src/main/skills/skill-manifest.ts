@@ -7,8 +7,6 @@
 /** 技能适用于哪家。导入时默认 any，用户可在技能库里改。 */
 export type SkillAppliesTo = "any" | "claude" | "codex";
 
-export const SKILL_APPLIES_TO_VALUES: readonly SkillAppliesTo[] = ["any", "claude", "codex"];
-
 export function isSkillAppliesTo(value: unknown): value is SkillAppliesTo {
   return value === "any" || value === "claude" || value === "codex";
 }

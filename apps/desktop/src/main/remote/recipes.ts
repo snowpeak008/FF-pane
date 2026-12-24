@@ -72,10 +72,6 @@ export function isRecipeId(value: unknown): value is string {
   return typeof value === "string" && RECIPE_ID.test(value);
 }
 
-export function newRecipeId(now: number): string {
-  return `r-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
 /** Unity 编辑器在哪（八：按系统给，B 的主人把尖括号那段换成本机的）。 */
 export function unityProgramFor(platform: NodeJS.Platform): string {
   if (platform === "darwin") {

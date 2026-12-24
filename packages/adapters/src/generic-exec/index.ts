@@ -1,9 +1,6 @@
 /** generic-exec（L2 通用单次命令接入）barrel（W2.2）。 */
 
-export {
-  createGenericExecAdapter,
-  GENERIC_EXEC_CAPABILITIES,
-} from "./adapter.js";
+export { createGenericExecAdapter, GENERIC_EXEC_CAPABILITIES } from "./adapter.js";
 export {
   countTaskPlaceholders,
   GenericExecConfigError,

@@ -126,20 +126,3 @@ export function toIpcErrorInfo(thrown: unknown, channel?: string): IpcErrorInfo 
     ...(violations !== undefined ? { violations } : {}),
   };
 }
-
-/** 运行时守卫：判断未知值是否已经是规范化后的错误形态。 */
-export function isIpcErrorInfo(value: unknown): value is IpcErrorInfo {
-  const fields = asRecord(value);
-  return (
-    fields !== undefined &&
-    typeof fields["code"] === "string" &&
-    typeof fields["message"] === "string"
-  );
-}
-
-/** 开发者日志用的一行式描述（英文，不进 UI）。 */
-export function describeIpcError(error: IpcErrorInfo): string {
-  const channel = error.channel === undefined ? "" : ` channel=${error.channel}`;
-  const path = error.path === undefined ? "" : ` path=${error.path}`;
-  return `[${error.code}]${channel}${path} ${error.message}`;
-}

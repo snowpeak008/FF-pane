@@ -3,12 +3,7 @@
  * 低层覆盖高层，缺省即继承上一级。级联结果转成一句提示指令进 Prompt。
  */
 
-import type { AiOutputLanguage, AiOutputLanguageSettings } from "@ff-pane/shared";
-
-/** 三级级联求值：项目 > Profile > 全局（缺省继承上一级）。 */
-export function resolveOutputLanguage(settings: AiOutputLanguageSettings): AiOutputLanguage {
-  return settings.project ?? settings.profile ?? settings.global;
-}
+import type { AiOutputLanguage } from "@ff-pane/shared";
 
 /** 语言代码 → 提示词里用的语言名（发给 Agent，非 UI 文案）。 */
 const LANGUAGE_NAME: Readonly<Record<AiOutputLanguage, string>> = {

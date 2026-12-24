@@ -4,7 +4,6 @@
 
 import type { ModelKind, Provider, ProviderTemplateId } from "@ff-pane/shared";
 import {
-  BUILTIN_PROVIDER_TEMPLATES,
   getProviderTemplate,
   providerModelKind,
   providerModelLabel,
@@ -12,10 +11,6 @@ import {
   providerTemplateNeedsApiKey,
 } from "@ff-pane/shared";
 import type { ProviderDraftWire } from "../../../../../shared-ipc/contracts";
-
-/** 模板卡片顺序。 */
-export const PROVIDER_TEMPLATE_ORDER: readonly ProviderTemplateId[] =
-  BUILTIN_PROVIDER_TEMPLATES.map((template) => template.id);
 
 export function usesBaseUrl(templateId: ProviderTemplateId): boolean {
   const req = getProviderTemplate(templateId)?.fields.baseUrl;

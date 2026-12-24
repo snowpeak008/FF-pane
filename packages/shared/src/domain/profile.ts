@@ -201,9 +201,6 @@ export const REASONING_EFFORT_RUNTIMES = [
   "opencode",
 ] as const;
 
-/** 白名单 Runtime。 */
-export type ReasoningEffortRuntime = (typeof REASONING_EFFORT_RUNTIMES)[number];
-
 /** ReasoningEffortRuntime 运行时守卫。 */
 export const isReasoningEffortRuntime = createLiteralGuard(REASONING_EFFORT_RUNTIMES);
 
@@ -234,9 +231,6 @@ export const LOCAL_CLI_RUNTIMES = [
   "opencode",
 ] as const;
 
-/** 本机 CLI Runtime。 */
-export type LocalCliRuntime = (typeof LOCAL_CLI_RUNTIMES)[number];
-
 /** LocalCliRuntime 运行时守卫。 */
 export const isLocalCliRuntime = createLiteralGuard(LOCAL_CLI_RUNTIMES);
 
@@ -262,9 +256,6 @@ export function resolveConnectionMode(
 ): ConnectionMode {
   return isConnectionMode(explicit) ? explicit : inferConnectionMode(providerTypeOrTemplateId);
 }
-
-/** Run 落档：本轮未下发 effort 时的哨兵（可追溯，不要事后猜）。 */
-export const REASONING_EFFORT_UNSET = "unset";
 
 /** 去掉空白；空串与缺省一律视为未设置。 */
 export function normalizeReasoningEffort(

@@ -6,7 +6,7 @@
  * 约定沿用 W1.2a：读 API 以 MemoryResult 判别联合返回错误，写 API 失败即抛。
  */
 
-import type { StorageIoError, StorageNotFoundError } from "../fs/index.js";
+import type { StorageIoError } from "../fs/index.js";
 
 /** memory 层错误码（判别字段的取值全集）。 */
 export const MEMORY_FILE_ERROR_CODES = [
@@ -122,9 +122,3 @@ export type MemoryEntryLoadError =
   | MemoryEntryDecodeError
   | MemoryEntryNotFoundError
   | StorageIoError;
-
-/** loadStateSnapshot 的失败集合（state.md 有固定路径，不存在是常态分支）。 */
-export type MemoryStateSnapshotLoadError =
-  | MemoryEntryDecodeError
-  | StorageIoError
-  | StorageNotFoundError;

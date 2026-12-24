@@ -21,8 +21,6 @@ import type {
   AgentProfile,
   ApiKeyRef,
   ConfigToolCallRecord,
-  CustomRole,
-  CustomRoleId,
   GlobalConfig,
   HabitCategory,
   HabitEntry,
@@ -1773,13 +1771,6 @@ export const CLI_LOGIN_RUNTIME_WIRES = [
 /** 支持登录态探测的 Runtime（线上形状）。 */
 export type CliLoginRuntimeWire = (typeof CLI_LOGIN_RUNTIME_WIRES)[number];
 
-/** CliLoginRuntimeWire 运行时守卫（编辑器按 Runtime 决定是否展示登录态区）。 */
-export function isCliLoginRuntimeWire(value: unknown): value is CliLoginRuntimeWire {
-  return (
-    typeof value === "string" && (CLI_LOGIN_RUNTIME_WIRES as readonly string[]).includes(value)
-  );
-}
-
 /**
  * 支持本地模型枚举的 Runtime（T9.2 ③ 真机调研结论：codex `debug models` /
  * opencode `models` / grok `models`；claude-code 与 gemini-cli 无枚举途径）。
@@ -1836,17 +1827,6 @@ export type ListLocalModelsResponse =
       readonly detail: string;
     };
 
-/** T9.4b —— 按 Runtime + 模型解析可见的推理强度档。 */
-export interface ReasoningEffortLevelsRequest {
-  readonly runtime: string;
-  readonly model?: string;
-}
-
-/** T9.4b —— `levels` 为空数组 = UI 隐藏下拉。 */
-export interface ReasoningEffortLevelsResponse {
-  readonly levels: readonly string[];
-}
-
 /** secrets:masked-tail 请求。 */
 export interface MaskedTailRequest {
   readonly ref: ApiKeyRef;
@@ -1872,29 +1852,6 @@ export interface UpdateProfileRequest {
 /** profiles:remove 请求。 */
 export interface RemoveProfileRequest {
   readonly id: ProfileId;
-}
-
-/**
- * 自定义角色创建 / 更新草稿（T8.4）：名称 + 角色提示词 + 权限预设
- * （id 与时间戳由 store 维护）。与 storage 层 CustomRoleDraft 同构，
- * 此处按 shared 的 CustomRole 就地派生（契约不依赖 node-only 的 storage）。
- */
-export type CustomRoleDraftWire = Omit<CustomRole, "id" | "createdAt" | "updatedAt">;
-
-/** roles:create 请求。 */
-export interface CreateRoleRequest {
-  readonly draft: CustomRoleDraftWire;
-}
-
-/** roles:update 请求：整表单替换（id / createdAt 不变）。 */
-export interface UpdateRoleRequest {
-  readonly id: CustomRoleId;
-  readonly draft: CustomRoleDraftWire;
-}
-
-/** roles:remove 请求。被 Profile 引用（defaultRole 指向它）时拒删（RoleInUseError）。 */
-export interface RemoveRoleRequest {
-  readonly id: CustomRoleId;
 }
 
 /** 记忆条目操作请求（通过 / 拒绝）：项目根 + 条目 ID。 */
@@ -2438,8 +2395,6 @@ export interface IpcInvokeContracts {
   };
   "app:ping": { request: PingRequest; response: PingResponse };
   "diagnostics:check-sqlite": { request: undefined; response: SqliteCheckReport };
-  /** PTY 自检（T10.1；启动期 / smoke 用，渲染层一般不调）。 */
-  "diagnostics:check-pty": { request: undefined; response: PtyCheckReport };
   /** 打开系统目录选择器，返回选定目录的绝对路径（取消经判别字段区分，不走错误）。 */
   "dialog:pick-directory": { request: undefined; response: PickDirectoryResult };
   /** 选一个文件（本机嵌入模型选 ollama 程序用）。 */
@@ -3055,13 +3010,6 @@ export interface IpcInvokeContracts {
   "claude-sandbox:install": { request: undefined; response: ClaudeSandboxCommandResult };
   /** T11.20：`claude sandbox uninstall --json`（界面先确认；会弹一次 UAC）。 */
   "claude-sandbox:uninstall": { request: undefined; response: ClaudeSandboxCommandResult };
-  /**
-   * T9.4b —— 推理强度可见档。非白名单返回空；opencode 读不到该模型 effort values 也返回空。
-   */
-  "runtimes:reasoning-effort-levels": {
-    request: ReasoningEffortLevelsRequest;
-    response: ReasoningEffortLevelsResponse;
-  };
   /** 取密钥明文尾 4 位（§4.3 规则 3，UI 展示用；不足 4 位返回空串）。 */
   "secrets:masked-tail": { request: MaskedTailRequest; response: { readonly tail: string } };
   /** 读取全局设置（缺字段补出厂默认，§10.1）。 */
@@ -3088,14 +3036,6 @@ export interface IpcInvokeContracts {
   "profiles:update": { request: UpdateProfileRequest; response: AgentProfile };
   /** 删除 Profile。 */
   "profiles:remove": { request: RemoveProfileRequest; response: { readonly removed: true } };
-  /** 列出全部自定义角色（T8.4，§3.1 自定义角色）。 */
-  "roles:list": { request: undefined; response: readonly CustomRole[] };
-  /** 新建自定义角色（经 core 校验：名称/提示词非空、预设不出项目根、§7 清单不可关）。 */
-  "roles:create": { request: CreateRoleRequest; response: CustomRole };
-  /** 整表单更新自定义角色。 */
-  "roles:update": { request: UpdateRoleRequest; response: CustomRole };
-  /** 删除自定义角色（被 Profile 引用时拒删——先解绑再删）。 */
-  "roles:remove": { request: RemoveRoleRequest; response: { readonly removed: true } };
   /** 列出当前项目的全部记忆条目（§11.6；含 active / candidate / archived）。 */
   "memory:list": { request: ProjectScopedRequest; response: readonly MemoryEntry[] };
   /** 通过候选（candidate → active，走 updateEntryStatus 迁移文件）。 */
@@ -3181,23 +3121,11 @@ export interface IpcInvokeContracts {
   };
   /** 导出选中条目为单个 Markdown 文件（含出处元数据）。 */
   "knowledge:export": { request: KnowledgeExportRequest; response: KnowledgeExportResult };
-  /** 回执一份配置草案的用户裁决（T9.1 铁律 2：确认才落盘；可随手补填密钥）。 */
-  "session:respond-config-draft": { request: RespondConfigDraftRequest; response: ConfigDraftAck };
   /** 仅冒烟模式注册：请求主进程向本窗口推送一条 smoke:event。 */
   "smoke:emit-event": { request: { readonly seq: number }; response: { readonly emitted: true } };
   /** 仅冒烟模式注册：上报渲染层检查结果，主进程据此决定退出码。 */
   "smoke:report": { request: SmokeReport; response: { readonly acknowledged: true } };
 }
-
-/**
- * 任务落定状态（T9.7 B 栏落定高亮）：done / failed / blocked 三态。
- * 事实源自 T9.10 起移到 @ff-pane/shared（storage 队列与 core 摘要拼装也要消费，
- * 而 packages 不依赖 apps 的契约层）。此处**只做类型再导出**：本文件在 preload 的
- * 依赖图上（preload → client.ts → contracts.ts），运行时再导出会给 sandbox preload
- * 产物引入 require("@ff-pane/shared")（externalizeDepsPlugin 外置后沙箱解析不了，
- * window.ffpane 桥整个失效）——运行时消费方（守卫 / 常量）直接 import @ff-pane/shared。
- */
-export type { TaskSettledStatus } from "@ff-pane/shared";
 
 /** 事件（main → renderer 推送）通道契约表。 */
 export interface IpcEventContracts {
@@ -3209,8 +3137,6 @@ export interface IpcEventContracts {
   };
   /** 软件里登录 Cursor 的进度（T11.18）。 */
   "cursor:login": { payload: CursorLoginEvent };
-  /** 自配置工具草案事件（config-draft / config-draft-resolved 等）。 */
-  "session:event": { payload: SessionStreamEvent };
   /** 知识库导入 / 重建进度（T6.5 / §8.3.2「导入进度」）。 */
   "knowledge:import-progress": { payload: KnowledgeImportProgressEvent };
   /** 终端批量输出（T10.1，约 8–16ms 合并一批）。 */
@@ -3249,7 +3175,6 @@ export interface IpcEventContracts {
   };
   "workbench:window-closed": { payload: WorkbenchWindowClosedEvent };
   "workbench:decision-requested": { payload: WorkbenchDecision };
-  "workbench:online-changed": { payload: { readonly windowId: string; readonly online: boolean } };
   "workbench:decision-resolved": {
     payload: { readonly id: string; readonly projectId: ProjectId };
   };
@@ -3280,7 +3205,6 @@ export const INVOKE_CHANNELS = [
   "app:close-respond",
   "app:ping",
   "diagnostics:check-sqlite",
-  "diagnostics:check-pty",
   "dialog:pick-directory",
   "dialog:pick-file",
   "local-embedding:status",
@@ -3433,7 +3357,6 @@ export const INVOKE_CHANNELS = [
   "remote:recipe-delete",
   "remote:recipe-reviewed",
   "remote:recipe-stop",
-  "runtimes:reasoning-effort-levels",
   "secrets:masked-tail",
   "config:get",
   "config:update",
@@ -3446,10 +3369,6 @@ export const INVOKE_CHANNELS = [
   "profiles:create",
   "profiles:update",
   "profiles:remove",
-  "roles:list",
-  "roles:create",
-  "roles:update",
-  "roles:remove",
   "memory:list",
   "memory:approve",
   "memory:reject",
@@ -3476,7 +3395,6 @@ export const INVOKE_CHANNELS = [
   "knowledge:search",
   "knowledge:remove-entry",
   "knowledge:export",
-  "session:respond-config-draft",
   "smoke:emit-event",
   "smoke:report",
 ] as const satisfies readonly InvokeChannel[];
@@ -3487,7 +3405,6 @@ export const EVENT_CHANNELS = [
   "app:memory-warning",
   "app:close-request",
   "cursor:login",
-  "session:event",
   "knowledge:import-progress",
   "terminal:output",
   "terminal:exit",
@@ -3512,7 +3429,6 @@ export const EVENT_CHANNELS = [
   "workbench:canvas-pending",
   "workbench:window-closed",
   "workbench:decision-requested",
-  "workbench:online-changed",
   "workbench:decision-resolved",
   "workbench:manager-grant",
   "workbench:config-draft",

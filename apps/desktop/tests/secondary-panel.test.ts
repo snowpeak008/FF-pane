@@ -14,119 +14,13 @@
  * 6. A/B 独立收展（store action 层面：toggle 互不影响）。
  */
 
-import { isTaskSettledStatus, TASK_SETTLED_STATUSES } from "@ff-pane/shared";
 import { beforeEach, describe, expect, it } from "vitest";
-import {
-  isInstantRead,
-  isReadClearingPath,
-  PROJECT_ALERTS_STORAGE_KEY,
-  READ_CLEARING_PATHS,
-  useProjectAlertsStore,
-  withoutProject,
-  withSettled,
-} from "../src/renderer/src/stores/project-alerts";
 import {
   LEGACY_SIDEBAR_COLLAPSED_KEY,
   migrateUiState,
   UI_STORE_VERSION,
   useUiStore,
 } from "../src/renderer/src/stores/ui";
-
-const ROOT_A = "D:\\proj\\alpha";
-const ROOT_B = "D:\\proj\\beta";
-
-describe("任务落定状态守卫", () => {
-  it("isTaskSettledStatus 守卫与三态清单一致，拒绝其余取值", () => {
-    for (const status of TASK_SETTLED_STATUSES) {
-      expect(isTaskSettledStatus(status)).toBe(true);
-    }
-    expect(TASK_SETTLED_STATUSES).toEqual(["done", "failed", "blocked"]);
-    for (const value of ["pending", "running", "accepted", "cancelled", "", 1, null, undefined]) {
-      expect(isTaskSettledStatus(value)).toBe(false);
-    }
-  });
-});
-
-describe("T9.7 project-alerts store：落定高亮的未读语义", () => {
-  beforeEach(() => {
-    useProjectAlertsStore.setState({ alerts: {} });
-  });
-
-  it("落定置位：三态各自并入该项目的未读集合", () => {
-    const s = useProjectAlertsStore.getState();
-    s.recordSettled(ROOT_A, "done");
-    s.recordSettled(ROOT_A, "failed");
-    s.recordSettled(ROOT_A, "blocked");
-    expect(useProjectAlertsStore.getState().alerts[ROOT_A]).toEqual(["done", "failed", "blocked"]);
-  });
-
-  it("同状态重复落定幂等（withSettled 返回原引用）", () => {
-    const once = withSettled({}, ROOT_A, "failed");
-    const twice = withSettled(once, ROOT_A, "failed");
-    expect(twice).toBe(once);
-  });
-
-  it("项目间互不影响：A 的落定不点亮 B", () => {
-    useProjectAlertsStore.getState().recordSettled(ROOT_A, "done");
-    expect(useProjectAlertsStore.getState().alerts[ROOT_B]).toBeUndefined();
-  });
-
-  it("已读消除：markProjectRead 整键移除，其他项目保留", () => {
-    const s = useProjectAlertsStore.getState();
-    s.recordSettled(ROOT_A, "failed");
-    s.recordSettled(ROOT_B, "done");
-    s.markProjectRead(ROOT_A);
-    const alerts = useProjectAlertsStore.getState().alerts;
-    expect(alerts[ROOT_A]).toBeUndefined();
-    expect(alerts[ROOT_B]).toEqual(["done"]);
-  });
-
-  it("已读后又有新落定 → 重新高亮（合同语义细节）", () => {
-    const s = useProjectAlertsStore.getState();
-    s.recordSettled(ROOT_A, "done");
-    s.markProjectRead(ROOT_A);
-    expect(useProjectAlertsStore.getState().alerts[ROOT_A]).toBeUndefined();
-    s.recordSettled(ROOT_A, "blocked");
-    expect(useProjectAlertsStore.getState().alerts[ROOT_A]).toEqual(["blocked"]);
-  });
-
-  it("withoutProject 对不存在的键幂等（返回原引用）", () => {
-    const alerts = withSettled({}, ROOT_A, "done");
-    expect(withoutProject(alerts, ROOT_B)).toBe(alerts);
-  });
-
-  it("持久化形状：存的是未读集合本身——已读项不在集合里，重启读回即不复活", () => {
-    // persist 的 partialize 只落 alerts；已读 = 键被删除，落盘的就是删除后的集合。
-    // 这里钉住键名与「已读后集合里确实没有该项目」两个事实（E2E 钉真实 localStorage 往返）。
-    expect(PROJECT_ALERTS_STORAGE_KEY).toBe("ffpane.project-alerts");
-    const s = useProjectAlertsStore.getState();
-    s.recordSettled(ROOT_A, "failed");
-    s.markProjectRead(ROOT_A);
-    expect(Object.keys(useProjectAlertsStore.getState().alerts)).toEqual([]);
-  });
-});
-
-describe("T9.7 已读判定（切到该项目并打开会话页或任务页任一）", () => {
-  it("会话页与任务页是已读路由，其余不是", () => {
-    expect(READ_CLEARING_PATHS).toEqual(["/session", "/tasks"]);
-    expect(isReadClearingPath("/session")).toBe(true);
-    expect(isReadClearingPath("/tasks")).toBe(true);
-    for (const path of ["/projects", "/plan", "/runs", "/memory", "/knowledge", "/settings"]) {
-      expect(isReadClearingPath(path), path).toBe(false);
-    }
-  });
-
-  it("即时已读：活跃项目自己正开着会话页/任务页时，新落定视为已读（不置位）", () => {
-    expect(isInstantRead(ROOT_A, ROOT_A, "/session")).toBe(true);
-    expect(isInstantRead(ROOT_A, ROOT_A, "/tasks")).toBe(true);
-  });
-
-  it("非即时已读：别的项目落定 / 活跃项目在其他页面 / 无活跃项目，都要置位", () => {
-    expect(isInstantRead(ROOT_B, ROOT_A, "/session")).toBe(false);
-    expect(isInstantRead(ROOT_A, ROOT_A, "/plan")).toBe(false);
-    expect(isInstantRead(ROOT_A, null, "/session")).toBe(false);
-  });
-});
 
 describe("T9.7 ui store 收展状态收敛（v1 → v2 迁移）", () => {
   it("旧 localStorage 键（实际生效的那套）优先于 v1 blob 的 navCollapsed", () => {

@@ -35,10 +35,8 @@ import type {
 } from "@ff-pane/shared";
 import {
   CONFIG_TOOL_DRAFT_CONFIG,
-  CONFIG_TOOL_DRAFT_PROFILE,
   CONFIG_TOOL_DRAFT_PROVIDER,
   CONFIG_TOOL_LIST_CONFIGS,
-  CONFIG_TOOL_LIST_PROFILES,
   CONFIG_TOOL_LIST_PROVIDERS,
   CONNECTION_MODES,
   GENERIC_EXEC_DELIVERIES,
@@ -167,14 +165,6 @@ export const CONFIG_LIST_PROVIDERS_TOOL: McpToolDefinition = {
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
 
-export const CONFIG_LIST_PROFILES_TOOL: McpToolDefinition = {
-  name: CONFIG_TOOL_LIST_PROFILES,
-  description:
-    "List the workbench's agent profiles (id, name, runtime, provider, model, default role, " +
-    "permission preset, output language). Use it to see what already exists before drafting.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-};
-
 /** Provider 模型条目的子 schema。 */
 const PROVIDER_MODEL_SCHEMA = {
   type: "object",
@@ -244,81 +234,6 @@ export const CONFIG_DRAFT_PROVIDER_TOOL: McpToolDefinition = {
       enabled: { type: "boolean", description: "Whether the provider is enabled." },
     },
     required: ["name", "templateId", "models"],
-    additionalProperties: false,
-  },
-};
-
-/** 权限信封的子 schema（dangerousOpsRequireApproval 恒为 true，模型给 false 也会被纠正）。 */
-const PERMISSION_PRESET_SCHEMA = {
-  type: "object",
-  properties: {
-    readPaths: { type: "array", items: { type: "string" } },
-    writePaths: { type: "array", items: { type: "string" } },
-    shell: { type: "string", enum: [...SHELL_POLICIES] },
-    network: { type: "boolean" },
-    dangerousOpsRequireApproval: {
-      type: "boolean",
-      const: true,
-      description: "Always true; cannot be disabled.",
-    },
-  },
-  required: ["readPaths", "writePaths", "shell", "network", "dangerousOpsRequireApproval"],
-  additionalProperties: false,
-} as const;
-
-export const CONFIG_DRAFT_PROFILE_TOOL: McpToolDefinition = {
-  name: CONFIG_TOOL_DRAFT_PROFILE,
-  description:
-    "Submit a draft to create or update an agent profile (runtime + provider + model + default " +
-    "role + permission preset). The draft is validated and then shown to the user for " +
-    "confirmation; NOTHING is saved until the user explicitly confirms. Pass `id` to update. " +
-    "If permissionPreset is omitted the workbench default preset is used. " +
-    `${KEY_REFUSAL_NOTE}`,
-  inputSchema: {
-    type: "object",
-    properties: {
-      id: {
-        type: "string",
-        description: "Existing profile id to update; omit to create a new profile.",
-      },
-      name: { type: "string", description: "Display name." },
-      runtime: {
-        type: "string",
-        description: 'Adapter runtime id (e.g. "codex", "claude-code").',
-      },
-      providerId: { type: "string", description: "Provider id (must exist)." },
-      model: {
-        type: "string",
-        description: "Model id; omit to use the provider's default model.",
-      },
-      defaultRole: {
-        type: "string",
-        description: 'Built-in role ("planner" / "worker" / "reviewer") or a custom role id.',
-      },
-      permissionPreset: PERMISSION_PRESET_SCHEMA,
-      outputLanguage: {
-        type: "string",
-        description: "AI output language override; omit to follow the global setting.",
-      },
-      genericExec: {
-        type: "object",
-        properties: {
-          command: { type: "string" },
-          args: { type: "array", items: { type: "string" } },
-          taskDelivery: { type: "string", enum: [...GENERIC_EXEC_DELIVERIES] },
-        },
-        required: ["command", "args", "taskDelivery"],
-        additionalProperties: false,
-        description: "Command config (generic-exec runtime only).",
-      },
-      reasoningEffort: {
-        type: "string",
-        description:
-          "Canonical reasoning effort (none/minimal/low/medium/high/xhigh/max). " +
-          "Omit to follow the CLI / local config. Only valid for codex, claude-code, grok-build, opencode.",
-      },
-    },
-    required: ["name", "runtime", "providerId", "defaultRole"],
     additionalProperties: false,
   },
 };
@@ -1076,16 +991,6 @@ export function renderConfigList(configs: readonly ProjectConfig[]): string {
     "A relay route needs a provider. Draft one with config_draft_provider when it does not exist yet.",
     "",
     JSON.stringify(views, null, 2),
-  ].join("\n");
-}
-
-/** 渲染 Profile 列表（Profile 无密钥字段，原样序列化即安全）。 */
-export function renderProfileList(profiles: readonly AgentProfile[]): string {
-  return [
-    `${profiles.length} agent profile(s) configured.`,
-    "To create or update one, submit a draft via config_draft_profile (the user must confirm).",
-    "",
-    JSON.stringify(profiles, null, 2),
   ].join("\n");
 }
 

@@ -117,26 +117,6 @@ export function workbenchKindToInjectionCli(
   return runtime === "agy" ? "gemini" : runtime;
 }
 
-/** Profile runtime → AI 窗口 kind；非 AI runtime 返回 undefined。 */
-export function runtimeToWorkbenchKind(runtime: string): WorkbenchAiKind | undefined {
-  if (runtime === "claude-code") {
-    return "claude";
-  }
-  if (runtime === "codex") {
-    return "codex";
-  }
-  if (runtime === "grok") {
-    return "grok";
-  }
-  if (runtime === "cursor") {
-    return "cursor";
-  }
-  if (runtime === "agy") {
-    return "gemini";
-  }
-  return undefined;
-}
-
 /**
  * 工作台窗口（布局元数据）。terminalId 是运行期字段，持久化时剥离。
  */

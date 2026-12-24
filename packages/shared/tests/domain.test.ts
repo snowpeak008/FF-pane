@@ -4,80 +4,46 @@ import type {
   ApiKeyRef,
   CustomRole,
   CustomRoleId,
-  Handoff,
-  InflightTurnMarker,
-  KnowledgeChunkId,
-  KnowledgeEntryId,
-  KnowledgeHit,
-  LocalSessionId,
   MemoryEntry,
   MemoryEntryId,
   MemorySource,
-  NativeSessionBinding,
-  NativeSessionId,
   PermissionEnvelope,
-  PermissionRequest,
-  PermissionRequestId,
-  Plan,
-  PlanVersion,
   ProfileId,
-  Project,
-  ProjectId,
   Provider,
   ProviderId,
-  Run,
-  RunId,
-  SessionRecord,
-  Task,
-  TaskContract,
   TaskId,
-  TranscriptEntry,
 } from "../src/index.js";
 import {
   AI_OUTPUT_LANGUAGES,
-  CLARIFICATION_ANSWERED_BY,
   CUSTOM_ROLE_ID_PREFIX,
   createLiteralGuard,
   DANGEROUS_OPERATIONS,
   FALLBACK_UI_LANGUAGE,
   HABIT_CATEGORIES,
-  HABIT_ENTRY_SOFT_LIMIT,
   HABIT_SOURCE_KINDS,
   isAiOutputLanguage,
-  isClarificationAnsweredBy,
   isCustomRoleId,
-  isDangerousOperation,
   isHabitCategory,
   isHabitSourceKind,
   isKnowledgeFormat,
-  isKnowledgeOriginKind,
   isMemoryCategory,
   isMemoryConfidence,
   isMemorySourceKind,
   isMemoryStatus,
   isModelKind,
-  isPermissionRequestKind,
-  isPlanStatus,
   isProviderType,
   isRole,
   isRoleRef,
-  isRunEndReason,
-  isSessionResumeKind,
   isShellPolicy,
-  isTaskStatus,
-  isTaskTerminalStatus,
-  isTranscriptEntryKind,
   isUiLanguage,
   isUiLanguageSetting,
   KNOWLEDGE_FORMATS,
   KNOWLEDGE_ORIGIN_KINDS,
   MEMORY_CATEGORIES,
   MEMORY_CONFIDENCES,
-  MEMORY_INJECTION_DEFAULT_LIMIT,
   MEMORY_SOURCE_KINDS,
   MEMORY_STATUSES,
   MODEL_KINDS,
-  PERMISSION_REQUEST_KINDS,
   PLAN_STATUSES,
   PROVIDER_DEFAULT_TIMEOUT_S,
   PROVIDER_TYPES,
@@ -85,9 +51,6 @@ import {
   RUN_END_REASONS,
   SESSION_RESUME_KINDS,
   SHELL_POLICIES,
-  TASK_STATUSES,
-  TASK_TERMINAL_STATUSES,
-  TRANSCRIPT_ENTRY_KINDS,
   UI_LANGUAGE_SETTINGS,
   UI_LANGUAGES,
 } from "../src/index.js";
@@ -95,27 +58,17 @@ import {
 /** 全部字面量常量数组（用于共性检查：非空、无重复、守卫一致性）。 */
 const ALL_LITERAL_ARRAYS: ReadonlyArray<readonly string[]> = [
   AI_OUTPUT_LANGUAGES,
-  CLARIFICATION_ANSWERED_BY,
-  DANGEROUS_OPERATIONS,
   HABIT_CATEGORIES,
   HABIT_SOURCE_KINDS,
   KNOWLEDGE_FORMATS,
-  KNOWLEDGE_ORIGIN_KINDS,
   MEMORY_CATEGORIES,
   MEMORY_CONFIDENCES,
   MEMORY_SOURCE_KINDS,
   MEMORY_STATUSES,
   MODEL_KINDS,
-  PERMISSION_REQUEST_KINDS,
-  PLAN_STATUSES,
   PROVIDER_TYPES,
   ROLES,
-  RUN_END_REASONS,
-  SESSION_RESUME_KINDS,
   SHELL_POLICIES,
-  TASK_STATUSES,
-  TASK_TERMINAL_STATUSES,
-  TRANSCRIPT_ENTRY_KINDS,
   UI_LANGUAGE_SETTINGS,
   UI_LANGUAGES,
 ];
@@ -149,35 +102,8 @@ describe("常量数组 ↔ 设计文档定值对照", () => {
     expect(PLAN_STATUSES).toEqual(["draft", "approved", "superseded", "completed", "cancelled"]);
   });
 
-  it("§6.3 任务状态（正文枚举 7 个字面量，含 cancelled 终态）", () => {
-    expect(TASK_STATUSES).toEqual([
-      "pending",
-      "running",
-      "blocked",
-      "failed",
-      "done",
-      "accepted",
-      "cancelled",
-    ]);
-  });
-
-  it("§6.3 终态为 accepted 与 cancelled，且是任务状态子集", () => {
-    expect(TASK_TERMINAL_STATUSES).toEqual(["accepted", "cancelled"]);
-    for (const status of TASK_TERMINAL_STATUSES) {
-      expect(TASK_STATUSES).toContain(status);
-    }
-  });
-
-  it("§6.5 澄清请求回答方：用户或 Planner", () => {
-    expect(CLARIFICATION_ANSWERED_BY).toEqual(["user", "planner"]);
-  });
-
   it("§6.4 Run 结束原因 4 种 + T8.2b 增补的 interrupted（工作台退出 / 崩溃导致的中断）", () => {
     expect(RUN_END_REASONS).toEqual(["completed", "failed", "cancelled", "crashed", "interrupted"]);
-  });
-
-  it("T8.2b 对话回放本条目三类：用户提示词 / assistant 文本 / 轮次收尾", () => {
-    expect(TRANSCRIPT_ENTRY_KINDS).toEqual(["user_message", "assistant_message", "turn_end"]);
   });
 
   it("§7 Shell 命令三档策略", () => {
@@ -195,16 +121,6 @@ describe("常量数组 ↔ 设计文档定值对照", () => {
     ]);
   });
 
-  it("§7 权限扩展请求类别与信封 5 项对应", () => {
-    expect(PERMISSION_REQUEST_KINDS).toEqual([
-      "read_path",
-      "write_path",
-      "shell_command",
-      "network",
-      "dangerous_operation",
-    ]);
-  });
-
   it("§8.1 项目记忆 4 类 / 3 状态 / 2 档置信度 / 5 种来源", () => {
     expect(MEMORY_CATEGORIES).toEqual(["decision", "rule", "lesson", "state"]);
     expect(MEMORY_STATUSES).toEqual(["candidate", "active", "archived"]);
@@ -216,11 +132,6 @@ describe("常量数组 ↔ 设计文档定值对照", () => {
       "agent_proposed",
       "workbench",
     ]);
-  });
-
-  it("§8.1 注入上限缺省 20 条；§8.2.5 习惯上限缺省 80 条", () => {
-    expect(MEMORY_INJECTION_DEFAULT_LIMIT).toBe(20);
-    expect(HABIT_ENTRY_SOFT_LIMIT).toBe(80);
   });
 
   it("§8.2 习惯 4 类与三种来源", () => {
@@ -281,22 +192,7 @@ describe("类型守卫行为", () => {
     { name: "isProviderType", guard: isProviderType, values: PROVIDER_TYPES },
     { name: "isModelKind", guard: isModelKind, values: MODEL_KINDS },
     { name: "isRole", guard: isRole, values: ROLES },
-    { name: "isPlanStatus", guard: isPlanStatus, values: PLAN_STATUSES },
-    { name: "isTaskStatus", guard: isTaskStatus, values: TASK_STATUSES },
-    { name: "isTaskTerminalStatus", guard: isTaskTerminalStatus, values: TASK_TERMINAL_STATUSES },
-    {
-      name: "isClarificationAnsweredBy",
-      guard: isClarificationAnsweredBy,
-      values: CLARIFICATION_ANSWERED_BY,
-    },
-    { name: "isRunEndReason", guard: isRunEndReason, values: RUN_END_REASONS },
     { name: "isShellPolicy", guard: isShellPolicy, values: SHELL_POLICIES },
-    { name: "isDangerousOperation", guard: isDangerousOperation, values: DANGEROUS_OPERATIONS },
-    {
-      name: "isPermissionRequestKind",
-      guard: isPermissionRequestKind,
-      values: PERMISSION_REQUEST_KINDS,
-    },
     { name: "isMemoryCategory", guard: isMemoryCategory, values: MEMORY_CATEGORIES },
     { name: "isMemoryStatus", guard: isMemoryStatus, values: MEMORY_STATUSES },
     { name: "isMemoryConfidence", guard: isMemoryConfidence, values: MEMORY_CONFIDENCES },
@@ -304,16 +200,9 @@ describe("类型守卫行为", () => {
     { name: "isHabitCategory", guard: isHabitCategory, values: HABIT_CATEGORIES },
     { name: "isHabitSourceKind", guard: isHabitSourceKind, values: HABIT_SOURCE_KINDS },
     { name: "isKnowledgeFormat", guard: isKnowledgeFormat, values: KNOWLEDGE_FORMATS },
-    {
-      name: "isKnowledgeOriginKind",
-      guard: isKnowledgeOriginKind,
-      values: KNOWLEDGE_ORIGIN_KINDS,
-    },
     { name: "isUiLanguage", guard: isUiLanguage, values: UI_LANGUAGES },
     { name: "isUiLanguageSetting", guard: isUiLanguageSetting, values: UI_LANGUAGE_SETTINGS },
     { name: "isAiOutputLanguage", guard: isAiOutputLanguage, values: AI_OUTPUT_LANGUAGES },
-    { name: "isSessionResumeKind", guard: isSessionResumeKind, values: SESSION_RESUME_KINDS },
-    { name: "isTranscriptEntryKind", guard: isTranscriptEntryKind, values: TRANSCRIPT_ENTRY_KINDS },
   ];
 
   for (const { name, guard, values } of guardCases) {
@@ -345,12 +234,9 @@ describe("类型守卫行为", () => {
 });
 
 describe("聚合结构冒烟（品牌 ID 断言 + 字段形态）", () => {
-  const projectId = "prj-1" as ProjectId;
   const providerId = "prov-1" as ProviderId;
   const profileId = "prof-1" as ProfileId;
-  const planVersion = 1 as PlanVersion;
   const taskId = "task-1" as TaskId;
-  const runId = "run-1" as RunId;
   const memoryId = "mem-1" as MemoryEntryId;
 
   const envelope: PermissionEnvelope = {
@@ -359,18 +245,6 @@ describe("聚合结构冒烟（品牌 ID 断言 + 字段形态）", () => {
     shell: "forbidden",
     network: true,
     dangerousOpsRequireApproval: true,
-  };
-
-  const contract: TaskContract = {
-    id: taskId,
-    planVersion,
-    goal: "给 shared 包补充 clamp 的边界测试",
-    writeScope: ["packages/shared/tests/**"],
-    forbidden: ["不得改动 src"],
-    dependsOn: [],
-    contextRefs: [memoryId],
-    acceptance: ["pnpm test 全绿"],
-    verifyCmd: "pnpm test",
   };
 
   const memoryEntry: MemoryEntry = {
@@ -384,31 +258,6 @@ describe("聚合结构冒烟（品牌 ID 断言 + 字段形态）", () => {
     createdAt: 1_756_000_000_000,
     updatedAt: 1_756_000_000_000,
   };
-
-  const plan: Plan = {
-    version: planVersion,
-    status: "approved",
-    goal: "完成 shared 包测试补强",
-    scope: ["补充边界测试"],
-    nonGoals: ["不做重构"],
-    constraints: ["禁止安装依赖"],
-    decisions: ["测试框架沿用 Vitest"],
-    tasks: [contract],
-    acceptance: ["全部测试通过"],
-    approvedBy: { by: "user", at: 1_756_000_000_000 },
-  };
-
-  it("Task = TaskContract + status，Task 可当作合同使用", () => {
-    const task: Task = { ...contract, status: "pending" };
-    const asContract: TaskContract = task;
-    expect(asContract.id).toBe(taskId);
-    expect(isTaskStatus(task.status)).toBe(true);
-  });
-
-  it("Plan 批准记录只能是用户", () => {
-    expect(plan.approvedBy?.by).toBe("user");
-    expect(plan.tasks[0]?.planVersion).toBe(planVersion);
-  });
 
   it("Provider 只携带密钥引用，不含密钥本体字段", () => {
     const provider: Provider = {
@@ -487,143 +336,9 @@ describe("聚合结构冒烟（品牌 ID 断言 + 字段形态）", () => {
     expect(isRole(bound.defaultRole)).toBe(false);
   });
 
-  it("Project 角色绑定：planner/worker 必绑，reviewer 可选", () => {
-    const project: Project = {
-      id: projectId,
-      name: "示例项目",
-      rootPath: "D:/work/demo",
-      roleBindings: { planner: profileId, worker: profileId },
-      createdAt: 1_756_000_000_000,
-    };
-    expect(project.roleBindings.reviewer).toBeUndefined();
-  });
-
-  it("Run 证据字段齐备：文件修改 / 命令 / 验证结果", () => {
-    const run: Run = {
-      id: runId,
-      taskId,
-      attempt: 1,
-      profileId,
-      startedAt: 1_756_000_000_000,
-      endedAt: 1_756_000_060_000,
-      endReason: "completed",
-      fileChanges: [{ path: "packages/shared/tests/clamp.test.ts", diff: "+it(...)" }],
-      commands: [{ command: "pnpm test", exitCode: 0 }],
-      verifyResult: { command: "pnpm test", exitCode: 0, output: "3 passed" },
-      report: "已补充边界测试。",
-      rawLogPath: ".workbench/runs/run-1/raw.log",
-    };
-    expect(run.verifyResult?.exitCode).toBe(0);
-    expect(isRunEndReason(run.endReason ?? "")).toBe(true);
-  });
-
   it("MemorySource 判别联合可窄化取出溯源字段", () => {
     const source: MemorySource = { kind: "task", taskId };
     expect(source.kind === "task" ? source.taskId : undefined).toBe(taskId);
     expect(memoryEntry.source.kind).toBe("user_manual");
-  });
-
-  it("PermissionRequest 危险操作载荷引用固定清单", () => {
-    const request: PermissionRequest = {
-      id: "perm-1" as PermissionRequestId,
-      runId,
-      taskId,
-      payload: { kind: "dangerous_operation", operation: "git_push", detail: "git push origin" },
-      requestedAt: 1_756_000_000_000,
-    };
-    expect(
-      request.payload.kind === "dangerous_operation"
-        ? isDangerousOperation(request.payload.operation)
-        : false,
-    ).toBe(true);
-  });
-
-  it("Handoff 恰好 8 个字段（§10.4 精简合同）", () => {
-    const handoff: Handoff = {
-      projectGoal: "完成 shared 包测试补强",
-      plan,
-      progress: [{ taskId, goal: contract.goal, status: "done" }],
-      decisions: [memoryEntry],
-      rules: [],
-      recentLessons: [],
-      openIssues: ["无"],
-      expectation: "继续执行剩余任务",
-    };
-    expect(Object.keys(handoff)).toHaveLength(8);
-  });
-
-  it("SessionRecord 的原生会话绑定必须携带 cwd（T2.0：resume 绑定 cwd）", () => {
-    const binding: NativeSessionBinding = {
-      nativeSessionId: "9e228810-a71a-4268-88a7-d8b0b667b41f" as NativeSessionId,
-      cwd: "D:/work/demo",
-    };
-    const session: SessionRecord = {
-      id: "sess-1" as LocalSessionId,
-      profileId,
-      role: "planner",
-      native: binding,
-      resumeKind: "native",
-      createdAt: 1_756_000_000_000,
-      lastActiveAt: 1_756_000_060_000,
-    };
-    expect(session.native?.cwd).toBe("D:/work/demo");
-    expect(isSessionResumeKind(session.resumeKind ?? "")).toBe(true);
-  });
-
-  it("T8.2b 对话回放本形状：三类条目按 kind 判别，turn_end 的 endReason 与 Run 同一取值集", () => {
-    const entries: TranscriptEntry[] = [
-      { kind: "user_message", turnId: "t1", at: 1, text: "加一个工具函数" },
-      { kind: "assistant_message", turnId: "t1", at: 2, text: "好的，", partial: true },
-      {
-        kind: "turn_end",
-        turnId: "t1",
-        at: 3,
-        role: "worker",
-        profileId,
-        taskId: "task-1" as TaskId,
-        runId: "run-1" as RunId,
-        endReason: "interrupted",
-      },
-    ];
-    for (const entry of entries) {
-      expect(isTranscriptEntryKind(entry.kind)).toBe(true);
-    }
-    const end = entries[2];
-    expect(end?.kind === "turn_end" && isRunEndReason(end.endReason)).toBe(true);
-    const marker: InflightTurnMarker = {
-      turnId: "t1",
-      sessionId: "sess-1" as LocalSessionId,
-      role: "worker",
-      profileId,
-      startedAt: 1,
-      taskId: "task-1" as TaskId,
-    };
-    expect(marker.runId).toBeUndefined();
-  });
-
-  it("知识库检索结果形态：命中块 + 前后相邻块 + 出处", () => {
-    const entryId = "kb-1" as KnowledgeEntryId;
-    const hit: KnowledgeHit = {
-      chunk: {
-        id: "chunk-2" as KnowledgeChunkId,
-        entryId,
-        seq: 2,
-        text: "……命中正文……",
-        provenance: { filePath: "docs/guide.md", headingPath: ["安装", "Windows"] },
-      },
-      score: 0.87,
-      before: [
-        {
-          id: "chunk-1" as KnowledgeChunkId,
-          entryId,
-          seq: 1,
-          text: "……前文……",
-          provenance: { filePath: "docs/guide.md", headingPath: ["安装"] },
-        },
-      ],
-      after: [],
-    };
-    expect(hit.chunk.provenance.filePath).toBe("docs/guide.md");
-    expect(hit.before[0]?.seq).toBe(hit.chunk.seq - 1);
   });
 });

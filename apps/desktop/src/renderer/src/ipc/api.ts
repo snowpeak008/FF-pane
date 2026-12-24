@@ -19,11 +19,6 @@ function readScope(): FfPaneScope {
   return globalThis as unknown as FfPaneScope;
 }
 
-/** preload 是否已经把受控 IPC API 暴露到当前全局。 */
-export function hasIpcApi(): boolean {
-  return readScope().window?.ffpane !== undefined;
-}
-
 /** 取受控 IPC API；未注入时抛出开发者异常（英文，check-i18n 约定）。 */
 export function getIpcApi(): FfPaneIpcApi {
   const api = readScope().window?.ffpane;

@@ -29,36 +29,3 @@ export type BadgeVariantProps = VariantProps<typeof badgeVariants>;
 
 /** 圆点基准（§5.7）：14px 行内 6px 圆点，形状与颜色双重承载语义。 */
 export const BADGE_DOT_BASE = "size-1.5 shrink-0 rounded-full";
-
-export interface BadgeStyle {
-  /** 徽章外框类名（底色 + 文字色 + 边框）。 */
-  readonly badge: string;
-  /** 圆点类名，叠加在 BADGE_DOT_BASE 之后。 */
-  readonly dot: string;
-}
-
-/**
- * 适配器能力三态（§3.4）。字面量与 packages/adapters 的 CapabilitySupport 对齐；
- * 该包不是桌面端依赖，故在此重新声明，由测试保证三值齐全。
- */
-export const CAPABILITY_LEVELS = ["yes", "partial", "no"] as const;
-export type CapabilityLevel = (typeof CAPABILITY_LEVELS)[number];
-
-/** 能力三态不新增 token，复用 success / warning / cancelled 三族（§3.4）。 */
-export const CAPABILITY_BADGE: Readonly<Record<CapabilityLevel, BadgeStyle>> = {
-  yes: {
-    badge: "border-success-border bg-success-surface text-success-text",
-    dot: "bg-success",
-  },
-  partial: {
-    badge: "border-warning-border bg-warning-surface text-warning-text",
-    dot: "bg-warning",
-  },
-  no: {
-    badge: "border-border bg-status-cancelled-surface text-status-cancelled-text",
-    dot: "border border-status-cancelled",
-  },
-};
-
-/** 能力文案的语言包前缀。 */
-export const CAPABILITY_LABEL_PREFIX = "capability.level";

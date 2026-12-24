@@ -201,8 +201,3 @@ export function providerTemplateNeedsApiKey(templateId: ProviderTemplateId): boo
 export function isOpenAiFamilyTemplate(templateId: ProviderTemplateId): boolean {
   return templateId === "openai-official" || templateId === "openai-compatible";
 }
-
-/** Anthropic 族模板。 */
-export function isAnthropicFamilyTemplate(templateId: ProviderTemplateId): boolean {
-  return templateId === "anthropic-official" || templateId === "anthropic-compatible";
-}

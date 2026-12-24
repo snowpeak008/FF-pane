@@ -5,7 +5,6 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  CONTEXT_WARN_PERCENT_OPTIONS,
   DEFAULT_CONTEXT_WARN_PERCENT,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   DEFAULT_GLOBAL_CONFIG,
@@ -94,11 +93,6 @@ describe("resolveContextWindow：未知模型 / 缺省模型", () => {
 });
 
 describe("阈值常量与全局设置接线", () => {
-  it("出厂默认 70%，且在候选档位里", () => {
-    expect(DEFAULT_CONTEXT_WARN_PERCENT).toBe(70);
-    expect(CONTEXT_WARN_PERCENT_OPTIONS).toContain(DEFAULT_CONTEXT_WARN_PERCENT);
-  });
-
   it("DEFAULT_GLOBAL_CONFIG 带 contextWarnPercent（旧 config.json 读入时经浅合并补上）", () => {
     expect(DEFAULT_GLOBAL_CONFIG.contextWarnPercent).toBe(DEFAULT_CONTEXT_WARN_PERCENT);
   });

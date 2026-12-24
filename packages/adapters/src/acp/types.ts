@@ -106,9 +106,6 @@ export const ACP_PERMISSION_OPTION_KINDS = [
   "reject_always",
 ] as const;
 
-/** 权限选项类别。 */
-export type AcpPermissionOptionKind = (typeof ACP_PERMISSION_OPTION_KINDS)[number];
-
 /** AcpPermissionOptionKind 运行时守卫。 */
 export const isAcpPermissionOptionKind = createLiteralGuard(ACP_PERMISSION_OPTION_KINDS);
 

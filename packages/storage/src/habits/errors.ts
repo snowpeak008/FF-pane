@@ -8,7 +8,7 @@
  * 写 API 失败即抛。
  */
 
-import type { StorageIoError, StorageNotFoundError } from "../fs/index.js";
+import type { StorageIoError } from "../fs/index.js";
 
 /** habits 层错误码（判别字段的取值全集）。 */
 export const HABIT_FILE_ERROR_CODES = [
@@ -119,6 +119,3 @@ export type HabitEntryDecodeError = HabitEntryFieldError | HabitFrontmatterError
 
 /** loadHabit / updateHabitStatus 读取阶段的失败集合。 */
 export type HabitEntryLoadError = HabitEntryDecodeError | HabitEntryNotFoundError | StorageIoError;
-
-/** 供上层需要区分「文件不存在是常态」的读路径复用。 */
-export type HabitEntryReadError = HabitEntryLoadError | StorageNotFoundError;

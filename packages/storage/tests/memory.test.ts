@@ -18,12 +18,10 @@ import {
   initProjectLayout,
   listEntries,
   loadEntry,
-  loadStateSnapshot,
   MemoryEncodeError,
   MemoryStateCategoryError,
   parseFrontmatterDocument,
   saveEntry,
-  saveStateSnapshot,
   updateEntryStatus,
 } from "../src/index.js";
 
@@ -447,42 +445,6 @@ describe("listEntries 过滤与容错", () => {
     expect(result.issues).toHaveLength(1);
     expect(result.issues[0]?.path).toBe(corruptPath);
     expect(result.issues[0]?.error.code).toBe("frontmatter-syntax");
-  });
-});
-
-describe("state 快照（单文件覆盖更新）", () => {
-  it("保存 → 读回 → 覆盖更新，state.md 单文件", async () => {
-    const first = {
-      title: "当前状态",
-      body: "登录模块完成，Token 刷新有遗留 bug。",
-      updatedAt: CREATED_AT,
-    };
-    await saveStateSnapshot(layout, first);
-    expect(expectOk(await loadStateSnapshot(layout))).toStrictEqual(first);
-
-    const second = {
-      title: "当前状态（更新）",
-      body: "Token 刷新 bug 已修复；开始接支付。\n\n- 下一步：对账\n",
-      updatedAt: UPDATED_AT,
-    };
-    await saveStateSnapshot(layout, second);
-    expect(expectOk(await loadStateSnapshot(layout))).toStrictEqual(second);
-
-    const raw = await readFile(layout.memoryStateFile, "utf8");
-    expect(raw.startsWith("---\nupdated: 2026-08-02T09:30:00.500Z\n---\n")).toBe(true);
-    expect(raw).toContain("# 当前状态（更新）");
-    // 快照不参与条目状态流转：无 id / status / source
-    expect(raw).not.toContain("status:");
-    expect(raw).not.toContain("id:");
-  });
-
-  it("尚未生成快照 → not-found 常态分支；损坏 frontmatter 拒读", async () => {
-    const missing = expectErr(await loadStateSnapshot(layout));
-    expect(missing.code).toBe("not-found");
-
-    await writeFile(layout.memoryStateFile, "手写的纯 Markdown 状态\n", "utf8");
-    const corrupt = expectErr(await loadStateSnapshot(layout));
-    expect(corrupt.code).toBe("frontmatter-syntax");
   });
 });
 

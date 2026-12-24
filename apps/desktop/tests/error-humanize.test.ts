@@ -9,7 +9,6 @@
 import { describe, expect, it } from "vitest";
 import { toIpcErrorInfo } from "../src/renderer/src/ipc/errors";
 import { type ErrorTranslate, humanizeIpcError } from "../src/renderer/src/ipc/humanize";
-import { draftContainsSecretShape, looksLikeSecret } from "../src/renderer/src/lib/secret-shape";
 import { errResult, IpcInvokeError } from "../src/shared-ipc/envelope";
 
 /** 造一个带结构化字段的错误（storage ProviderValidationError 的形状，不 import 该包）。 */
@@ -168,41 +167,5 @@ describe("错误翻译层（humanizeIpcError 纯函数）", () => {
     const result = humanizeIpcError(info, translate);
     expect(result.translated).toBe(false);
     expect(result.summary).toBe("纯字符串异常");
-  });
-});
-
-describe("密钥形状检测（T9.2 ⑤，仅提示不拦截）", () => {
-  it("常见前缀命中：sk- / Bearer / AIza / xai- / ghp_ / JWT", () => {
-    expect(looksLikeSecret("sk-live-4f9aXXXXXXXX")).toBe(true);
-    expect(looksLikeSecret("Authorization: Bearer abcdef123456789")).toBe(true);
-    expect(looksLikeSecret("AIzaSyA1234567890abcdefg")).toBe(true);
-    expect(looksLikeSecret("xai-abc123def456")).toBe(true);
-    expect(looksLikeSecret("ghp_0123456789abcdef01")).toBe(true);
-    expect(looksLikeSecret("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.dBjftJeZ4CVP")).toBe(true);
-  });
-
-  it("正常值不误伤：名称 / URL / 模型 ID", () => {
-    expect(looksLikeSecret("My DeepSeek Provider")).toBe(false);
-    expect(looksLikeSecret("https://api.deepseek.com/v1")).toBe(false);
-    expect(looksLikeSecret("deepseek-chat")).toBe(false);
-    // 含 "key" 字样但不是密钥形状（T9.1 验收里的误伤面论证样例）
-    expect(looksLikeSecret("turkey-provider")).toBe(false);
-    expect(looksLikeSecret("https://example.com/v1?key=short")).toBe(false);
-  });
-
-  it("草案递归扫描：嵌套字段与数组里的密钥形状都能命中", () => {
-    expect(
-      draftContainsSecretShape({
-        name: "ok name",
-        models: [{ id: "sk-live-4f9aXXXXXXXX", label: "x", kind: "chat" }],
-      }),
-    ).toBe(true);
-    expect(
-      draftContainsSecretShape({
-        name: "clean",
-        baseUrl: "https://api.example.com/v1",
-        models: [{ id: "chat-1", label: "Chat", kind: "chat" }],
-      }),
-    ).toBe(false);
   });
 });

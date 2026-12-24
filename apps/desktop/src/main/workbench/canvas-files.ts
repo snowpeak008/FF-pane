@@ -58,10 +58,6 @@ function canvasDirLexical(projectRoot: string): string {
   return join(resolve(projectRoot), ".ffpane", CANVAS_SUBDIR);
 }
 
-export function canvasBoardRelativePath(): string {
-  return `.ffpane/${CANVAS_SUBDIR}/${CANVAS_BOARD_NAME}`;
-}
-
 /** 词法上把路径收进 `.ffpane/canvas/`。 */
 export function lexicalCanvasPath(
   projectRoot: string,

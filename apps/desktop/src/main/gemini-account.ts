@@ -13,9 +13,6 @@ import type { CursorCommandResult, GeminiAccountStatus } from "../shared-ipc/con
 import type { InvokeHandlers } from "../shared-ipc/server";
 import { agyCommandEnv, resolveAgyTarget } from "./workbench/agy-cli";
 
-/** agy 登录后写进凭据管理器的条目名。 */
-export const AGY_CREDENTIAL_TARGET = "gemini:antigravity";
-
 /** 官方安装命令。 */
 export const GEMINI_INSTALL_COMMAND = "irm https://antigravity.google/cli/install.ps1 | iex";
 

@@ -116,14 +116,6 @@ export function setActivePage(board: CanvasBoard, pageId: string): CanvasBoard {
   return { ...board, activePageId: pageId };
 }
 
-export function addCanvasPage(board: CanvasBoard, title: string, id: string): CanvasBoard {
-  return {
-    ...board,
-    pages: [...board.pages, { id, title, rows: [] }],
-    activePageId: id,
-  };
-}
-
 /** 新图默认新开一行（竖向排布）。 */
 export function addImageAsNewRow(
   board: CanvasBoard,
@@ -277,17 +269,6 @@ export function setAnnotationsForPath(
     ...board,
     annotations: { ...board.annotations, [imagePath]: [...items] },
   };
-}
-
-export function findRowForPath(board: CanvasBoard, imagePath: string): CanvasRow | undefined {
-  for (const page of board.pages) {
-    for (const row of page.rows) {
-      if (row.versions.some((version) => version.path === imagePath)) {
-        return row;
-      }
-    }
-  }
-  return undefined;
 }
 
 /**

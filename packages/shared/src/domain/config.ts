@@ -157,13 +157,6 @@ export const DEFAULT_AI_OUTPUT_LANGUAGE: AiOutputLanguage = "zh-CN";
 export const DEFAULT_KNOWLEDGE_TOOL_SERVER_NAME = "ffpane-knowledge";
 
 /**
- * 只读检索工具暴露的唯一工具名。**工具面只有这一个，且只读**——
- * 写入/修改/删除知识库的工具在服务端物理不存在（§8.3.5「Agent 永远不能写入」），
- * 因此不需要、也不存在任何"要不要放行写操作"的判断分支。
- */
-export const KNOWLEDGE_TOOL_NAME = "knowledge_search";
-
-/**
  * 工作台自配置工具（T9.1，Phase 9）的 MCP 服务器默认注册名。
  * 带产品前缀的理由同 DEFAULT_KNOWLEDGE_TOOL_SERVER_NAME：注册名是隔离单位，
  * 通用词会与用户已配的服务器静默互相覆盖。
@@ -181,11 +174,6 @@ export const CONFIG_TOOL_DRAFT_PROVIDER = "config_draft_provider";
 
 /** 写草案：项目配置创建 / 更新（带 id 即更新）。落盘必经用户确认。 */
 export const CONFIG_TOOL_DRAFT_CONFIG = "config_draft_config";
-
-/**
- * 旧档案工具名。工作台不再注册；保留常量避免历史审计行无法对上名字。
- */
-export const CONFIG_TOOL_LIST_PROFILES = "config_list_profiles";
 
 /** 旧档案草案工具名。工作台不再注册。 */
 export const CONFIG_TOOL_DRAFT_PROFILE = "config_draft_profile";

@@ -43,14 +43,6 @@ export function imageGenModeOf(settings: ImageGenSettings | undefined): ImageGen
   return settings?.mode ?? "off";
 }
 
-/**
- * 地址必须是 http 或 https。
- * 不用 URL 构造器：shared 的编译目标没有 DOM / Node 类型。
- */
-export function isHttpImageGenBaseUrl(value: string): boolean {
-  return /^https?:\/\/\S+$/i.test(value.trim());
-}
-
 function readTrimmedString(record: Record<string, unknown>, key: string): string | undefined {
   const value = record[key];
   if (typeof value !== "string") {

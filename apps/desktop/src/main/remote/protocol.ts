@@ -751,11 +751,6 @@ export function isTransferRequest(request: RemoteRequest): request is TransferRe
   return request.op.startsWith("transfer.");
 }
 
-/** 管理记录同步的操作（不是执行者的操作，不受档位和暂停管）。 */
-export function isRecordsOp(op: RemoteOp): boolean {
-  return op.startsWith("records.");
-}
-
 export type ParseResult =
   | {
       readonly ok: true;

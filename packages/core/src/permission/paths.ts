@@ -49,32 +49,6 @@ function isNonProjectPath(path: string): boolean {
 }
 
 /**
- * 把具体路径折算为项目内比较键（见文件头约定）；项目外 / 逃逸项目根 → null。
- * 项目根自身的比较键为 ""。
- */
-export function normalizePathKey(rawPath: string): string | null {
-  const trimmed = rawPath.trim().normalize("NFC");
-  if (isNonProjectPath(trimmed)) {
-    return null;
-  }
-  const segments: string[] = [];
-  for (const segment of trimmed.replaceAll("\\", "/").split("/")) {
-    if (segment === "" || segment === ".") {
-      continue;
-    }
-    if (segment === "..") {
-      if (segments.length === 0) {
-        return null;
-      }
-      segments.pop();
-      continue;
-    }
-    segments.push(segment.toLowerCase());
-  }
-  return segments.join("/");
-}
-
-/**
  * 解析信封路径条目为作用域。无效条目（项目外形态或含 ".."）→ null，
  * 调用方应视其为"不贡献任何权限"。
  */
@@ -123,52 +97,6 @@ function subtreeCovers(base: string, key: string): boolean {
   return base === "" || key === base || key.startsWith(`${base}/`);
 }
 
-function segmentToRegExp(segment: string): RegExp {
-  const source = segment
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replaceAll("*", "[^/]*")
-    .replaceAll("?", ".");
-  return new RegExp(`^${source}$`);
-}
-
-function segmentMatches(patternSegment: string, pathSegment: string): boolean {
-  if (!WILDCARD_CHARS.test(patternSegment)) {
-    return patternSegment === pathSegment;
-  }
-  return segmentToRegExp(patternSegment).test(pathSegment);
-}
-
-function matchSegments(
-  patternSegments: readonly string[],
-  pathSegments: readonly string[],
-): boolean {
-  const [head, ...restPattern] = patternSegments;
-  if (head === undefined) {
-    return pathSegments.length === 0;
-  }
-  if (head === "**") {
-    for (let skip = 0; skip <= pathSegments.length; skip += 1) {
-      if (matchSegments(restPattern, pathSegments.slice(skip))) {
-        return true;
-      }
-    }
-    return false;
-  }
-  const [first, ...restPath] = pathSegments;
-  if (first === undefined) {
-    return false;
-  }
-  return segmentMatches(head, first) && matchSegments(restPattern, restPath);
-}
-
-/** 作用域是否覆盖某个比较键（key 必须已是 normalizePathKey 的产物）。 */
-export function scopeMatchesKey(scope: PathScope, key: string): boolean {
-  if (scope.kind === "subtree") {
-    return subtreeCovers(scope.base, key);
-  }
-  return matchSegments(scope.segments, key === "" ? [] : key.split("/"));
-}
-
 /**
  * 充分条件判定：inner 的全部匹配是否必然落入 outer。
  * - outer 为子树：inner（子树取 base，glob 取静态前缀）落在 outer.base 子树内即可；
@@ -181,33 +109,6 @@ export function scopeWithinScope(inner: PathScope, outer: PathScope): boolean {
     return subtreeCovers(outer.base, innerFloor);
   }
   return inner.kind === "glob" && renderPathScope(inner) === renderPathScope(outer);
-}
-
-/** 具体路径是否被作用域列表放行（任一条目命中即放行；项目外路径一律 false）。 */
-export function isPathAllowedByScopes(scopes: readonly string[], path: string): boolean {
-  const key = normalizePathKey(path);
-  if (key === null) {
-    return false;
-  }
-  return scopes.some((raw) => {
-    const scope = parsePathScope(raw);
-    return scope !== null && scopeMatchesKey(scope, key);
-  });
-}
-
-/**
- * 模式（可含通配符）的全部可能匹配是否必然落入作用域列表之一。
- * 充分条件判定：无法证明 → false（宁严勿松），供删除命令目标分析等场景使用。
- */
-export function isPatternCoveredByScopes(scopes: readonly string[], pattern: string): boolean {
-  const inner = parsePathScope(pattern);
-  if (inner === null) {
-    return false;
-  }
-  return scopes.some((raw) => {
-    const outer = parsePathScope(raw);
-    return outer !== null && scopeWithinScope(inner, outer);
-  });
 }
 
 function parseScopeList(scopes: readonly string[]): readonly PathScope[] {

@@ -9,14 +9,8 @@
  * 主要消费者：W2.7 权限执行层（Run 启动前算信封，运行期用裁决函数拦截）。
  */
 
-import type {
-  PermissionEnvelope,
-  PermissionRequestPayload,
-  Role,
-  ShellPolicy,
-} from "@ff-pane/shared";
-import { normalizeCommandKey } from "./command.js";
-import { intersectScopeLists, isPathAllowedByScopes, normalizePathKey } from "./paths.js";
+import type { PermissionEnvelope, Role, ShellPolicy } from "@ff-pane/shared";
+import { intersectScopeLists } from "./paths.js";
 
 /** §7 "项目内"的作用域写法：项目根整个子树。 */
 export const PROJECT_WIDE_SCOPE = "**";
@@ -134,98 +128,4 @@ export function intersectEnvelopes(
     };
   }
   return freezeEnvelope(acc);
-}
-
-/** 裁决：信封是否放行对 path 的读取（供 W2.7 运行时调用）。 */
-export function canRead(envelope: PermissionEnvelope, path: string): boolean {
-  return isPathAllowedByScopes(envelope.readPaths, path);
-}
-
-/** 裁决：信封是否放行对 path 的写入（供 W2.7 运行时调用）。 */
-export function canWrite(envelope: PermissionEnvelope, path: string): boolean {
-  return isPathAllowedByScopes(envelope.writePaths, path);
-}
-
-/** envelope 是否已是 Run 级信封（携带命令白名单）。 */
-export function isRunEnvelope(envelope: PermissionEnvelope): envelope is RunEnvelope {
-  return Array.isArray((envelope as Partial<RunEnvelope>).grantedCommands);
-}
-
-/** 把基础信封提升为 Run 级信封（白名单初始为空；已是 Run 级则原样返回）。 */
-export function toRunEnvelope(envelope: PermissionEnvelope): RunEnvelope {
-  if (isRunEnvelope(envelope)) {
-    return envelope;
-  }
-  return freezeEnvelope({
-    readPaths: [...envelope.readPaths],
-    writePaths: [...envelope.writePaths],
-    shell: envelope.shell,
-    network: envelope.network,
-    dangerousOpsRequireApproval: true,
-    grantedCommands: [],
-  });
-}
-
-function widenScopes(
-  scopes: readonly string[],
-  rawPath: string,
-  dimension: "read_path" | "write_path",
-): readonly string[] {
-  const key = normalizePathKey(rawPath);
-  if (key === null) {
-    throw new RangeError(
-      `applyRunGrant(${dimension}): 路径 ${JSON.stringify(rawPath)} 不在项目内` +
-        "（绝对路径 / ~ / 逃逸项目根）。信封只表达项目内作用域；" +
-        "项目外访问的批准与危险操作同规格，由运行时拦截层（W2.7）逐次放行，不落入信封。",
-    );
-  }
-  if (isPathAllowedByScopes(scopes, key)) {
-    return scopes;
-  }
-  return [...scopes, key];
-}
-
-/**
- * 单次批准叠加（§7：批准仅对当前 Run 有效，不产生永久授权）。
- * 只放宽 grant 指定的那一个维度，返回新的 Run 级信封，绝不改动原件。
- *
- * - read_path / write_path：追加项目内作用域（已覆盖则不重复追加）；
- *   项目外路径无法落入信封 → 抛 RangeError，由运行时拦截层逐次放行。
- * - shell_command：命令比较键进入本 Run 白名单（不改变 shell 策略字面量；
- *   白名单命令仍要过危险命令判定，见 classifyCommand）。
- * - network：置为允许（信封的网络粒度为布尔，§7）。
- * - dangerous_operation：抛错。危险操作确认不产生任何豁免（§7 固定清单
- *   "不可被 Agent 申请豁免"），逐次放行属于运行时拦截层，信封不承载。
- */
-export function applyRunGrant(
-  envelope: PermissionEnvelope,
-  grant: PermissionRequestPayload,
-): RunEnvelope {
-  const base = toRunEnvelope(envelope);
-  switch (grant.kind) {
-    case "read_path":
-      return freezeEnvelope({
-        ...base,
-        readPaths: widenScopes(base.readPaths, grant.path, "read_path"),
-      });
-    case "write_path":
-      return freezeEnvelope({
-        ...base,
-        writePaths: widenScopes(base.writePaths, grant.path, "write_path"),
-      });
-    case "shell_command": {
-      const key = normalizeCommandKey(grant.command);
-      const grantedCommands = base.grantedCommands.includes(key)
-        ? base.grantedCommands
-        : [...base.grantedCommands, key];
-      return freezeEnvelope({ ...base, grantedCommands });
-    }
-    case "network":
-      return freezeEnvelope({ ...base, network: true });
-    case "dangerous_operation":
-      throw new Error(
-        "applyRunGrant(dangerous_operation): 危险操作不产生任何豁免（§7 固定清单，需逐次确认）；" +
-          "用户的单次批准由运行时拦截层（W2.7）放行该一次操作，不落入信封。",
-      );
-  }
 }

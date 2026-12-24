@@ -46,8 +46,6 @@ export type ButtonVariantProps = VariantProps<typeof buttonVariants>;
 
 /** 层级清单，供测试遍历与命令面板/文档枚举。 */
 export const BUTTON_VARIANTS = ["primary", "secondary", "ghost", "danger", "link"] as const;
-export type ButtonVariant = (typeof BUTTON_VARIANTS)[number];
-
 /** 尺寸清单（高度 24 / 28 / 32px）。 */
 export const BUTTON_SIZES = ["sm", "md", "lg"] as const;
 export type ButtonSize = (typeof BUTTON_SIZES)[number];

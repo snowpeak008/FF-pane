@@ -9,8 +9,6 @@ import type { KnowledgeChunk, KnowledgeChunkId, KnowledgeEntryId } from "@ff-pan
 import { describe, expect, it } from "vitest";
 import {
   buildKnowledgeCitation,
-  buildKnowledgeCitations,
-  captureTitleOf,
   deriveFilterOptions,
   directoryOf,
   entryIndexState,
@@ -148,16 +146,6 @@ describe("引用文本", () => {
     expect(citation).not.toContain("前一块");
     expect(citation).not.toContain("后一块");
   });
-
-  it("多条命中之间以空行分隔", () => {
-    const text = buildKnowledgeCitations(
-      [hit({ chunk: chunk({ text: "甲" }) }), hit({ chunk: chunk({ text: "乙" }) })],
-      { sourceLabel: "来源：" },
-    );
-    expect(text).toContain("> 甲");
-    expect(text).toContain("> 乙");
-    expect(text.split("\n\n").length).toBeGreaterThan(2);
-  });
 });
 
 describe("过滤项派生", () => {
@@ -242,25 +230,5 @@ describe("标签输入解析", () => {
   it("空串与纯分隔符不产出空标签", () => {
     expect(parseTagInput("")).toEqual([]);
     expect(parseTagInput("  ,  , ")).toEqual([]);
-  });
-});
-
-describe("收录建议标题", () => {
-  it("取首个非空行", () => {
-    expect(captureTitleOf("\n\n结论是走 stdio\n后面还有别的")).toBe("结论是走 stdio");
-  });
-
-  it("去掉 Markdown 标题记号", () => {
-    expect(captureTitleOf("## 部署清单")).toBe("部署清单");
-  });
-
-  it("超长首行截断并加省略号", () => {
-    const title = captureTitleOf("甲".repeat(100));
-    expect(title.length).toBe(61);
-    expect(title.endsWith("…")).toBe(true);
-  });
-
-  it("全空文本给空标题（由对话框的必填校验兜住）", () => {
-    expect(captureTitleOf("   \n  ")).toBe("");
   });
 });

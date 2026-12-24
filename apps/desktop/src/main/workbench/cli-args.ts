@@ -366,9 +366,6 @@ export interface BuildInteractiveAgyArgsInput {
   readonly trustedWorkspaces?: readonly string[];
 }
 
-/** agy 默认可执行文件名。 */
-export const AGY_INTERACTIVE_COMMAND = "agy";
-
 /**
  * 组装交互式 `agy` argv（不含可执行文件名）。
  * - 开场白写成 `-i=<开场白>`，放在所有开关后面。agy 的 `-i`（`--prompt-interactive`）要带值，

@@ -119,14 +119,6 @@ export function walkAncestors(
   return { ids: out, cycle: false, truncated: false };
 }
 
-/** @deprecated 请用 {@link walkAncestors}；环时返回已收集前缀且不含环回边。 */
-export function listAncestorIds(
-  windowId: string,
-  tree: Readonly<Record<string, WorkbenchAuthNode>>,
-): readonly string[] {
-  return walkAncestors(windowId, tree).ids;
-}
-
 /** target 是否为 ancestorId 的真后代；环 / 超深 → false。 */
 export function isDescendantOf(
   ancestorId: string,
@@ -301,18 +293,6 @@ export function authorizeOpenChild(input: {
     return { ok: false, reason: "exceeds-parent-ceiling" };
   }
   return { ok: true };
-}
-
-/** 有效启动等级：若需降级则相对 ceiling 封顶。 */
-export function effectiveLaunchPermission(
-  configured: WorkbenchPermissionLevel,
-  ceiling: WorkbenchPermissionLevel | undefined,
-  needsDowngrade: boolean | undefined,
-): WorkbenchPermissionLevel {
-  if (ceiling === undefined || needsDowngrade !== true) {
-    return ceiling !== undefined ? minPermissionLevel(configured, ceiling) : configured;
-  }
-  return minPermissionLevel(configured, ceiling);
 }
 
 /**

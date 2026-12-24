@@ -30,12 +30,9 @@
  * 查询结果留在组件本地状态；只有订阅推送的增量才允许进 store 当订阅缓存。
  * ────────────────────────────────────────────────────────────────────────────
  */
-export { getIpcApi, hasIpcApi } from "./api";
-export { fetchAppInfo, useAppInfo } from "./app-info";
+export { getIpcApi } from "./api";
 export {
-  describeIpcError,
   type IpcErrorInfo,
-  isIpcErrorInfo,
   toIpcErrorInfo,
   UNKNOWN_IPC_ERROR_CODE,
   UNKNOWN_IPC_ERROR_MESSAGE,
@@ -49,9 +46,7 @@ export {
   LOADING_QUERY_STATE,
   type QueryAction,
   type QueryState,
-  type QueryStatus,
   queryData,
-  queryError,
   queryReducer,
   type SettledQueryState,
   shouldShowSkeleton,

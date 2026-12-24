@@ -44,7 +44,6 @@ import type {
 } from "@ff-pane/shared";
 import {
   type EmbeddableChunkRow,
-  findEntryRowid,
   listChunkRowsForEmbedding,
   listKnowledgeEntries,
   replaceEntryChunks,
@@ -503,9 +502,4 @@ export function mergeReports(
 /** 笔记落盘路径：由条目 ID 确定性推出，不额外存一个字段（少一处会失真的事实源）。 */
 export function joinNotePath(notesDir: string, entryId: KnowledgeEntryId): string {
   return `${notesDir.replace(/[\\/]+$/, "")}/${entryId}.md`;
-}
-
-/** 条目仍在库中（重建前的存在性检查）。 */
-export function entryExists(db: Database.Database, entryId: KnowledgeEntryId): boolean {
-  return findEntryRowid(db, entryId) !== undefined;
 }

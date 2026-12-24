@@ -5,9 +5,7 @@ export { KnowledgeNoteDialog, type KnowledgeNoteDialogProps } from "./KnowledgeN
 export { KnowledgePage } from "./KnowledgePage";
 export {
   buildKnowledgeCitation,
-  buildKnowledgeCitations,
   type CitationLabels,
-  captureTitleOf,
   deriveFilterOptions,
   directoryOf,
   entryIndexState,

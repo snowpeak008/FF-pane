@@ -14,10 +14,6 @@ import { parseRequestAuth } from "./rolling-key";
 
 export const DESKTOP_VIDEO_COMMAND = "ffpane-desktop-video";
 export const DESKTOP_INPUT_COMMAND = "ffpane-desktop-input";
-export const DESKTOP_STREAM_COMMANDS: readonly string[] = [
-  DESKTOP_VIDEO_COMMAND,
-  DESKTOP_INPUT_COMMAND,
-];
 export type DesktopStreamKind = "video" | "input";
 
 export function streamKindOf(command: string): DesktopStreamKind | undefined {

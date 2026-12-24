@@ -26,13 +26,6 @@ export function isWorkbenchRole(value: unknown): value is WorkbenchRole {
   return typeof value === "string" && (WORKBENCH_ROLES as readonly string[]).includes(value);
 }
 
-/**
- * 解析角色；缺失或无法识别时回退为 none（布局升版兼容）。
- */
-export function parseWorkbenchRole(value: unknown): WorkbenchRole {
-  return isWorkbenchRole(value) ? value : DEFAULT_WORKBENCH_ROLE;
-}
-
 /** 随应用打包的角色说明书 id（none 没有单独文件）。 */
 export const WORKBENCH_ROLE_MANUAL_IDS = [
   "base",

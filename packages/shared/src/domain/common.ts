@@ -53,12 +53,6 @@ export type TaskId = Brand<string, "TaskId">;
 /** 设计文档 §6.4 —— Run 的内部唯一 ID。 */
 export type RunId = Brand<string, "RunId">;
 
-/** 设计文档 §6.5 —— 澄清请求的内部唯一 ID。 */
-export type ClarificationRequestId = Brand<string, "ClarificationRequestId">;
-
-/** 设计文档 §7 —— 权限扩展请求的内部唯一 ID。 */
-export type PermissionRequestId = Brand<string, "PermissionRequestId">;
-
 /** 设计文档 §8.1 —— 项目记忆条目的内部唯一 ID。 */
 export type MemoryEntryId = Brand<string, "MemoryEntryId">;
 

@@ -21,12 +21,10 @@ import {
   readOpenCodeEffortValues,
 } from "@ff-pane/adapters";
 import {
-  CustomRoleValidationError,
   detectHabitConflicts,
   fetchModels,
   ProfileValidationError,
   testConnection,
-  validateCustomRoleDraft,
   validateProfileDraft,
 } from "@ff-pane/core";
 import {
@@ -39,7 +37,6 @@ import {
   isProjectConfigVisibleTo,
   type MemoryEntry,
   type MemoryEntryId,
-  resolveReasoningEffortOptions,
 } from "@ff-pane/shared";
 import {
   configReferencesProvider,
@@ -49,7 +46,6 @@ import {
   createProjectRegistry,
   createProjectSettingsStore,
   createProviderStore,
-  createRoleStore,
   createWorkbenchLayoutStore,
   deleteEntry,
   deleteHabit,
@@ -61,8 +57,6 @@ import {
   type ProjectLayout,
   type ProviderDraft,
   profileReferencesProvider,
-  profileReferencesRole,
-  type RoleDraftValidator,
   resolveProjectLayout,
   saveEntry,
   saveHabit,
@@ -129,7 +123,6 @@ type DataChannel =
   | "providers:fetch-models"
   | "providers:probe-cli-login"
   | "providers:list-local-models"
-  | "runtimes:reasoning-effort-levels"
   | "secrets:masked-tail"
   | "config:get"
   | "config:update"
@@ -146,10 +139,6 @@ type DataChannel =
   | "profiles:create"
   | "profiles:update"
   | "profiles:remove"
-  | "roles:list"
-  | "roles:create"
-  | "roles:update"
-  | "roles:remove"
   | "memory:list"
   | "memory:approve"
   | "memory:reject"
@@ -232,7 +221,6 @@ export async function createDataHandlers(
   const providers = createProviderStore(layout.providersFile);
   const profiles = createProfileStore(layout.profilesFile);
   const projectConfigs = createProjectConfigStore(layout.configsFile);
-  const roles = createRoleStore(layout.rolesFile);
   const config = createConfigStore(layout.configFile);
   const workbenchLayouts = createWorkbenchLayoutStore(layout.workbenchLayoutsFile);
 
@@ -242,7 +230,8 @@ export async function createDataHandlers(
   const validateProfile: ProfileDraftValidator = async (draft) => {
     const result = await validateProfileDraft(draft, {
       getProvider: (id) => providers.getProvider(id),
-      getCustomRole: (id) => roles.getRole(id),
+      // 自定义角色 2.10.17 去掉了，只认内置的。
+      getCustomRole: async () => undefined,
       getSupportedReasoningEfforts: async (runtime, model) => {
         if (runtime !== "opencode") {
           return undefined;
@@ -255,14 +244,6 @@ export async function createDataHandlers(
     }
   };
 
-  // 自定义角色落盘前的校验（T8.4）：名称/提示词非空、预设不出项目根、§7 危险清单不可关闭。
-  // 校验落 core（界面层只是表单），拒绝抛 CustomRoleValidationError 上行。
-  const validateRole: RoleDraftValidator = (draft) => {
-    const result = validateCustomRoleDraft(draft);
-    if (!result.ok) {
-      throw new CustomRoleValidationError(result.violations);
-    }
-  };
   const secrets = createSecretStore({
     backend: createSafeStorageBackend(),
     secretsFile: resolveSecretsFile(layout.rootDir),
@@ -675,12 +656,6 @@ export async function createDataHandlers(
       return listLocalModels(request.runtime);
     },
 
-    "runtimes:reasoning-effort-levels": async (request) => {
-      const catalog =
-        request.runtime === "opencode" ? await readOpenCodeEffortValues(request.model) : undefined;
-      return { levels: [...resolveReasoningEffortOptions(request.runtime, catalog)] };
-    },
-
     "secrets:masked-tail": async (request) => ({ tail: await secrets.maskedTail(request.ref) }),
 
     "config:get": () => config.readConfig(),
@@ -783,20 +758,6 @@ export async function createDataHandlers(
 
     "profiles:remove": async (request) => {
       await profiles.deleteProfile(request.id);
-      return { removed: true } as const;
-    },
-
-    "roles:list": () => roles.listRoles(),
-
-    "roles:create": (request) => roles.createRole(request.draft, validateRole),
-
-    "roles:update": (request) => roles.updateRole(request.id, request.draft, validateRole),
-
-    "roles:remove": async (request) => {
-      // 删除保护（T8.4 口径）：被 Profile 引用（defaultRole 指向它）即拒删，先解绑再删
-      await roles.deleteRole(request.id, async (roleId) =>
-        profileReferencesRole(await profiles.listProfiles(), roleId),
-      );
       return { removed: true } as const;
     },
 

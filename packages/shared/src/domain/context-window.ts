@@ -22,9 +22,6 @@ export const DEFAULT_CONTEXT_WINDOW_TOKENS = 128_000;
 /** 上下文阈值提醒的出厂默认（用量达窗口 70% 时提示轻装重开，可在设置页调整）。 */
 export const DEFAULT_CONTEXT_WARN_PERCENT = 70;
 
-/** 阈值设置项的候选档位（设置页下拉；存量自定义值仍原样呈现）。 */
-export const CONTEXT_WARN_PERCENT_OPTIONS = [50, 60, 70, 80, 90] as const;
-
 /** 窗口取值的来路（UI 据此标注估算）。 */
 export type ContextWindowSource = "model" | "runtime" | "fallback";
 

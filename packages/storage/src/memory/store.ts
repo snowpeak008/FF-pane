@@ -26,28 +26,14 @@ import { join } from "node:path";
 import type { EpochMillis, MemoryEntry, MemoryEntryId, MemoryStatus } from "@ff-pane/shared";
 import type { MemoryDirCategory, ProjectLayout } from "../fs/index.js";
 import { errnoCodeOf, readText, StorageIoError, writeTextAtomic } from "../fs/index.js";
-import {
-  decodeIsoTimestamp,
-  decodeMemoryEntryFile,
-  decodeTitledMarkdownBody,
-  encodeIsoTimestamp,
-  encodeMemoryEntryFile,
-  encodeTitledMarkdownBody,
-} from "./entry-file.js";
-import type {
-  MemoryEntryDecodeError,
-  MemoryEntryLoadError,
-  MemoryResult,
-  MemoryStateSnapshotLoadError,
-} from "./errors.js";
+import { decodeMemoryEntryFile, encodeMemoryEntryFile } from "./entry-file.js";
+import type { MemoryEntryDecodeError, MemoryEntryLoadError, MemoryResult } from "./errors.js";
 import {
   MemoryEncodeError,
   MemoryEntryFieldError,
   MemoryEntryNotFoundError,
-  MemoryFrontmatterError,
   MemoryStateCategoryError,
 } from "./errors.js";
-import { encodeFrontmatterDocument, parseFrontmatterDocument } from "./frontmatter.js";
 
 /** 条目文件名约定：<id>.md。 */
 export function entryFileName(id: MemoryEntryId): string {
@@ -311,59 +297,4 @@ export async function listEntries(
     )
     .sort(compareForListing);
   return { entries, issues };
-}
-
-/**
- * state 快照（§8.1 category=state 的特殊形态）：单文件 memory/state.md，
- * 每次保存整体覆盖，无 id / status / source——frontmatter 只有 updated 一个 key。
- */
-export interface MemoryStateSnapshot {
-  /** 一句话标题（如「当前状态」），正文首行一级标题。 */
-  readonly title: string;
-  /** 快照正文（Markdown），允许为空。 */
-  readonly body: string;
-  /** 快照时间（epoch 毫秒）。 */
-  readonly updatedAt: EpochMillis;
-}
-
-/** 覆盖写入 state 快照（原子写，快照语义：整文件替换）。 */
-export async function saveStateSnapshot(
-  layout: ProjectLayout,
-  snapshot: MemoryStateSnapshot,
-): Promise<void> {
-  const text = encodeFrontmatterDocument({
-    frontmatter: { updated: encodeIsoTimestamp(snapshot.updatedAt) },
-    body: encodeTitledMarkdownBody(snapshot.title, snapshot.body),
-  });
-  await writeTextAtomic(layout.memoryStateFile, text);
-}
-
-/** 读取 state 快照。文件不存在（尚未生成过快照）是常态分支。 */
-export async function loadStateSnapshot(
-  layout: ProjectLayout,
-): Promise<MemoryResult<MemoryStateSnapshot, MemoryStateSnapshotLoadError>> {
-  const filePath = layout.memoryStateFile;
-  const read = await readText(filePath);
-  if (!read.ok) {
-    return read;
-  }
-  const parsed = parseFrontmatterDocument(read.value);
-  if (!parsed.ok) {
-    return {
-      ok: false,
-      error: new MemoryFrontmatterError(filePath, parsed.issue.line, parsed.issue.reason),
-    };
-  }
-  const updatedAt = decodeIsoTimestamp(parsed.value.frontmatter["updated"]);
-  if (updatedAt === undefined) {
-    return {
-      ok: false,
-      error: new MemoryEntryFieldError(filePath, "updated", "缺失或非法的 ISO 8601 时间字符串"),
-    };
-  }
-  const titled = decodeTitledMarkdownBody(parsed.value.body);
-  if (!titled.ok) {
-    return { ok: false, error: new MemoryEntryFieldError(filePath, "title", titled.reason) };
-  }
-  return { ok: true, value: { title: titled.title, body: titled.body, updatedAt } };
 }

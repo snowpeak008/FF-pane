@@ -73,16 +73,6 @@ export function buildKnowledgeCitation(hit: KnowledgeHitView, labels: CitationLa
   return `${quoted}\n\n${labels.sourceLabel}${trail}`;
 }
 
-/** 多条命中 → 一段引用（条目之间空行分隔，顺序即用户勾选顺序）。 */
-export function buildKnowledgeCitations(
-  hits: readonly KnowledgeHitView[],
-  labels: CitationLabels | ((hit: KnowledgeHitView) => CitationLabels),
-): string {
-  return hits
-    .map((hit) => buildKnowledgeCitation(hit, typeof labels === "function" ? labels(hit) : labels))
-    .join("\n\n");
-}
-
 /** 来源管理页可选的过滤项（从当前条目集合派生，不另存一份）。 */
 export interface KnowledgeFilterOptions {
   readonly formats: readonly KnowledgeFormat[];
@@ -184,25 +174,6 @@ export function parseTagInput(input: string): readonly string[] {
     }
   }
   return [...tags].sort();
-}
-
-/** 收录一条消息时的建议标题长度上限（用户可改，这里只求「一眼认得出是哪条」）。 */
-const CAPTURE_TITLE_MAX = 60;
-
-/**
- * 消息正文 → 收录时的建议标题（§8.3.2 导入方式二）。
- *
- * 取首个非空行并去掉 Markdown 标题记号：留着 `##` 会让来源管理里的条目标题
- * 长成「## 结论」这种样子——那是排版记号，不是标题的一部分。
- */
-export function captureTitleOf(text: string): string {
-  const firstLine =
-    text
-      .split("\n")
-      .find((line) => line.trim() !== "")
-      ?.trim() ?? "";
-  const cleaned = firstLine.replace(/^#{1,6}\s+/, "");
-  return cleaned.length > CAPTURE_TITLE_MAX ? `${cleaned.slice(0, CAPTURE_TITLE_MAX)}…` : cleaned;
 }
 
 /** 进度百分比（0~100 整数）；总数未知（0）时返回 undefined，交给不确定态进度条。 */

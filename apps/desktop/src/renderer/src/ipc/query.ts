@@ -27,8 +27,6 @@ import { unwrapIpcResult } from "../../../shared-ipc/envelope";
 import { getIpcApi } from "./api";
 import { type IpcErrorInfo, toIpcErrorInfo } from "./errors";
 
-export type QueryStatus = "idle" | "loading" | "success" | "error";
-
 /** 查询状态：三态组件按 status 分支渲染骨架 / 空态（由数据自身判定）/ 错误态。 */
 export type QueryState<T> =
   | { readonly status: "idle" }
@@ -72,11 +70,6 @@ export function isQueryBusy(state: QueryState<unknown>): boolean {
 /** 取已有数据（刷新期间仍然返回旧数据，保证内容不闪）。 */
 export function queryData<T>(state: QueryState<T>): T | undefined {
   return state.status === "success" ? state.data : undefined;
-}
-
-/** 取错误信息（非错误态返回 undefined）。 */
-export function queryError(state: QueryState<unknown>): IpcErrorInfo | undefined {
-  return state.status === "error" ? state.error : undefined;
 }
 
 export type QueryAction<T> =

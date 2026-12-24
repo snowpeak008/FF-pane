@@ -92,10 +92,6 @@ export const COMMAND_BY_ID: ReadonlyMap<CommandId, CommandDescriptor> = new Map(
   COMMAND_TABLE.map((command) => [command.id, command]),
 );
 
-export function commandsInGroup(group: CommandGroup): readonly CommandDescriptor[] {
-  return COMMAND_TABLE.filter((command) => command.group === group);
-}
-
 /**
  * 命令在面板里展示的键位。
  * 页面导航命令自身没有独立登记，键位来自 §7 的 Ctrl+N（按页面序号推导），

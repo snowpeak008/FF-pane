@@ -7,9 +7,8 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 import {
   buildAgentEnv,
   buildCodexMcpOverrides,
@@ -1365,9 +1364,4 @@ ${manualMount.index}`;
               : "auto",
     ...(skillMount !== undefined ? { skills: skillMount.report } : {}),
   };
-}
-
-/** 主进程模块目录（工作台、自配置的 MCP 小进程脚本与 main 同目录）。 */
-export function resolveMainModuleDir(importMetaUrl = import.meta.url): string {
-  return dirname(fileURLToPath(importMetaUrl));
 }

@@ -1,7 +1,4 @@
-export {
-  createWorkbenchAuthRegistry,
-  type WorkbenchAuthRegistry,
-} from "./auth-registry";
+export { createWorkbenchAuthRegistry, type WorkbenchAuthRegistry } from "./auth-registry";
 export {
   assertSecretAbsent,
   buildInteractiveClaudeArgs,

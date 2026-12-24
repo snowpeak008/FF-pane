@@ -5,7 +5,7 @@
  * - 损坏文件不丢数据：保留原文件并抛错
  */
 
-import { copyFile, rename } from "node:fs/promises";
+import { copyFile } from "node:fs/promises";
 import type {
   EpochMillis,
   LegacyProviderType,
@@ -377,14 +377,4 @@ export function migrateProvidersFileInMemory(
       migrateLegacyProviderRecord(entry as LegacyProviderRecord, now),
     ),
   };
-}
-
-/** 仅供 store 在极端情况下重命名损坏迁移产物（当前未用，保留符号避免 tree-shake）。 */
-export async function quarantineProvidersFile(
-  providersFile: string,
-  stamp: string,
-): Promise<string> {
-  const dest = `${providersFile}.corrupt-${stamp}`;
-  await rename(providersFile, dest);
-  return dest;
 }

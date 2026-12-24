@@ -29,12 +29,5 @@ export const tableCellVariants = cva("px-2 align-middle", {
 export const TABLE_HEAD_CLASS =
   "sticky top-0 z-10 h-7 bg-surface-sunken px-2 text-left text-xs font-medium text-fg-muted";
 
-/**
- * 行内操作条：默认隐藏，hover 或键盘聚焦时显形（§5.6）。
- * 依赖行上的 `group` 类（已在 tableRowVariants 的基准里）。
- */
-export const ROW_ACTIONS_CLASS =
-  "flex items-center gap-1 opacity-0 transition-opacity duration-100 group-hover:opacity-100 group-focus-within:opacity-100";
-
 export type TableRowVariantProps = VariantProps<typeof tableRowVariants>;
 export type TableCellVariantProps = VariantProps<typeof tableCellVariants>;

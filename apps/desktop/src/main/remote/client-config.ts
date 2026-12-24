@@ -178,18 +178,6 @@ export function withDevice(config: ClientConfig, device: KnownDevice): ClientCon
   };
 }
 
-export function withDeviceAddress(
-  config: ClientConfig,
-  deviceId: string,
-  host: string,
-  port: number,
-): ClientConfig {
-  return {
-    ...config,
-    devices: config.devices.map((d) => (d.deviceId === deviceId ? { ...d, host, port } : d)),
-  };
-}
-
 /** 对方报来的地址列表（七-3 第 2 步）。 */
 export function withDeviceAddresses(
   config: ClientConfig,
@@ -293,14 +281,6 @@ export function addWorkspace(
 
 export function withoutWorkspace(config: ClientConfig, id: string): ClientConfig {
   return { ...config, workspaces: config.workspaces.filter((w) => w.id !== id) };
-}
-
-/** 一个项目的远程工作区。 */
-export function projectWorkspaces(
-  config: ClientConfig,
-  projectId: string,
-): readonly RemoteWorkspace[] {
-  return config.workspaces.filter((w) => w.projectId === projectId);
 }
 
 export async function readClientConfig(file: string): Promise<ClientConfig> {

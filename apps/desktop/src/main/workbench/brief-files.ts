@@ -25,8 +25,6 @@ export type BriefWriteMode = (typeof BRIEF_WRITE_MODES)[number];
 export function isBriefWriteMode(value: unknown): value is BriefWriteMode {
   return typeof value === "string" && (BRIEF_WRITE_MODES as readonly string[]).includes(value);
 }
-export const BRIEFS_DIR_NAME = ".ffpane";
-
 const DEVICE_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 export function briefsDir(projectRoot: string): string {

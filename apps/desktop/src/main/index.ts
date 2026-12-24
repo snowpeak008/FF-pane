@@ -55,7 +55,6 @@ import {
   conoutWorkerStats,
   createTerminalLayer,
   releaseAllConoutWorkers,
-  runPtyCheck,
   type TerminalLayer,
 } from "./terminal";
 import {
@@ -286,7 +285,6 @@ function registerAppHandlers(): void {
       repliedAt: Date.now(),
     }),
     "diagnostics:check-sqlite": () => runSqliteCheck(),
-    "diagnostics:check-pty": () => runPtyCheck(),
   });
 }
 

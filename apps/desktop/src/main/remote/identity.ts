@@ -69,11 +69,6 @@ export function fingerprintOfBlob(blob: Buffer): string {
   return `SHA256:${createHash("sha256").update(blob).digest("base64").replace(/=+$/, "")}`;
 }
 
-/** 指纹给人核对时显示的前几位（去掉 `SHA256:`）。 */
-export function fingerprintShort(fingerprint: string): string {
-  return fingerprint.replace(/^SHA256:/, "").slice(0, 8);
-}
-
 /** 名字：去掉控制字符、首尾空白，限长；空了用电脑名。 */
 export function cleanDeviceName(name: string, fallback = hostname()): string {
   const clean = name.replace(CONTROL_CHARS, "").trim().slice(0, DEVICE_NAME_MAX);

@@ -6,7 +6,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { selectMemoryForRole } from "@ff-pane/core";
 import type { MemoryEntry, MemoryEntryId, WorkbenchOpenedBy } from "@ff-pane/shared";
 import {
   deleteEntry,
@@ -518,9 +517,6 @@ describe("写入后旧注入与索引", () => {
       const activeBefore = (await listEntries(layout, { status: "active" })).entries;
       expect(activeBefore.map((entry) => entry.id)).toContain("mem-old");
       expect(activeBefore.map((entry) => entry.id)).not.toContain(id);
-      expect(
-        selectMemoryForRole("planner", activeBefore).some((entry) => entry.id === "mem-old"),
-      ).toBe(true);
 
       const found = await call(deps, "B", "ffpane_memory_search", { query: "新规则口令" });
       expect(found.isError).toBe(false);
@@ -540,9 +536,7 @@ describe("写入后旧注入与索引", () => {
       }
       await index.entrySaved(root, approved.value);
       const activeAfter = (await listEntries(layout, { status: "active" })).entries;
-      expect(selectMemoryForRole("planner", activeAfter).some((entry) => entry.id === id)).toBe(
-        true,
-      );
+      expect(activeAfter.map((entry) => entry.id)).toContain(id);
       const indexed = await index.search({
         projectRoot: root,
         query: "新规则口令",

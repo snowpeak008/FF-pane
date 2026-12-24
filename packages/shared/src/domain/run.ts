@@ -3,14 +3,7 @@
  * Run 是可追溯的证据记录：文件修改、命令、验证结果全部落盘（§11.5 执行记录页）。
  */
 
-import type {
-  EpochMillis,
-  KnowledgeChunkId,
-  KnowledgeEntryId,
-  ProfileId,
-  RunId,
-  TaskId,
-} from "./common.js";
+import type { EpochMillis, KnowledgeChunkId, KnowledgeEntryId } from "./common.js";
 import { createLiteralGuard } from "./common.js";
 
 /**
@@ -31,42 +24,6 @@ export const RUN_END_REASONS = [
 
 /** 设计文档 §6.4 —— Run 结束原因。 */
 export type RunEndReason = (typeof RUN_END_REASONS)[number];
-
-/** RunEndReason 运行时守卫。 */
-export const isRunEndReason = createLiteralGuard(RUN_END_REASONS);
-
-/**
- * 设计文档 §6.4 —— file_changes 条目：修改文件 + diff。
- * diff 为 unified diff 文本（新建/删除/改名同样以 diff 表达）；
- * 无法从事件流取得 diff 的 Runtime（如 Codex）由适配器用 git 快照采集（W2.3）。
- */
-export interface FileChange {
-  /** 修改的文件路径（相对项目根）。 */
-  readonly path: string;
-  /** unified diff 文本。 */
-  readonly diff: string;
-}
-
-/**
- * 设计文档 §6.4 —— commands 条目：执行过的命令 + 退出码。
- * 命令的完整输出不入 Run 记录（体积不可控），归 raw_log_path 的原始日志。
- */
-export interface CommandRecord {
-  /** 执行的命令原文。 */
-  readonly command: string;
-  /** 退出码（适配器无法取得结构化退出码时按其映射规则推断，如 -1）。 */
-  readonly exitCode: number;
-}
-
-/** 设计文档 §6.4 —— verify_result 验证命令输出。通过与否 = exitCode === 0。 */
-export interface VerifyResult {
-  /** 实际执行的验证命令（来自任务合同 verify_cmd，§6.2）。 */
-  readonly command: string;
-  /** 验证命令退出码。 */
-  readonly exitCode: number;
-  /** 验证命令输出（stdout + stderr 合并文本）。 */
-  readonly output: string;
-}
 
 /**
  * 设计文档 §8.3.5 路径二 —— Agent 只读检索工具的一条命中（进 Run 审计）。
@@ -180,99 +137,3 @@ export const REVIEW_VERDICTS = ["pass", "fail", "inconclusive"] as const;
  * 得不出结论的审查，而是一次没发生的审查，不该覆盖掉此前已有的结论。）
  */
 export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number];
-
-/** ReviewVerdict 运行时守卫。 */
-export const isReviewVerdict = createLiteralGuard(REVIEW_VERDICTS);
-
-/**
- * 设计文档 §3.1 / §6.3 —— Reviewer 对某条 Run 的一次审查结论（T7.2）。
- *
- * **它不是一条 Run。** Run 的语义是"任务的一次实际尝试"（§6.4），审查不是尝试；
- * 更要紧的是 `completeTask` 的 done 门槛只认"本任务的一条 endReason=completed 的 Run"
- * ——若审查也铸一条 Run，审查者就能替执行者把任务盖成 done。故审查结论写回**被审的
- * 那条 Run**，Run 的 attempt 序号继续只数 Worker 的尝试。
- *
- * **它也不改变任务状态。** `acceptTask` 在状态机层就只认 actor="user"（§6.3 done ≠
- * accepted），Reviewer 的结论只是给用户的参考材料，通过与否都要用户自己点。
- */
-export interface ReviewRecord {
-  /** 结论产出时间（epoch 毫秒）。 */
-  readonly reviewedAt: EpochMillis;
-  /** 执行审查的 Agent Profile（审查者通常刻意不同于执行者，故必须留档）。 */
-  readonly profileId: ProfileId;
-  /** 结论。 */
-  readonly verdict: ReviewVerdict;
-  /** 结论理由（Reviewer 原文，Markdown）。verdict 无法解析时这里存整段答复。 */
-  readonly summary: string;
-  /**
-   * 逐条问题（不通过时给出；通过时通常为空数组）。
-   * 与 summary 分开存是为了让「有哪几处不合格」可以逐条显示与逐条核对，
-   * 而不是让用户从一段散文里自己数。
-   */
-  readonly findings: readonly string[];
-  /**
-   * 审查期间实际跑过的命令 + 退出码。
-   * Reviewer 的 shell 策略是 verify_only（§7），能跑的只有任务合同的 verify_cmd；
-   * 留档是为了让「它到底验没验」可查——一份没跑过任何命令的 pass 与跑过的 pass
-   * 是两种分量的结论。
-   */
-  readonly commands: readonly CommandRecord[];
-}
-
-/**
- * 设计文档 §6.4 —— Run（执行记录）：每次尝试一条。
- * 任务 failed 后重试即产生新 Run（§6.3），attempt 递增。
- */
-export interface Run {
-  /** Run 内部唯一 ID（存储目录 run-<id>，§10.2）。 */
-  readonly id: RunId;
-  /** 设计文档 §6.4 —— task_id 所属任务。 */
-  readonly taskId: TaskId;
-  /** 设计文档 §6.4 —— 序号：该任务的第几次尝试，从 1 起。 */
-  readonly attempt: number;
-  /** 设计文档 §6.4 —— profile 用哪个 Agent Profile 执行的。 */
-  readonly profileId: ProfileId;
-  /** 设计文档 §6.4 —— started 开始时间（epoch 毫秒）。 */
-  readonly startedAt: EpochMillis;
-  /** 设计文档 §6.4 —— ended 结束时间（执行中缺省）。 */
-  readonly endedAt?: EpochMillis;
-  /** 设计文档 §6.4 —— end_reason（执行中缺省，与 endedAt 同时出现）。 */
-  readonly endReason?: RunEndReason;
-  /** 设计文档 §6.4 —— file_changes 修改文件列表 + diff。 */
-  readonly fileChanges: readonly FileChange[];
-  /** 设计文档 §6.4 —— commands 执行过的命令 + 退出码。 */
-  readonly commands: readonly CommandRecord[];
-  /** 设计文档 §6.4 —— verify_result 验证命令输出（未跑验证时缺省）。 */
-  readonly verifyResult?: VerifyResult;
-  /** 设计文档 §6.4 —— report Worker 的完成报告（Markdown，未产出时缺省）。 */
-  readonly report?: string;
-  /**
-   * 设计文档 §8.3.5 路径二 —— 本轮 Agent 对只读知识库检索工具的全部调用（按时间升序）。
-   *
-   * 缺省与空数组是两件事，界面据此给两种文案：**缺省 = 本轮没开这个工具**；
-   * **空数组 = 开了但 Agent 一次没调用**。后者是有信息量的观察（工具开着却用不上），
-   * 压成缺省就把它和「没开」混为一谈了。
-   */
-  readonly knowledgeQueries?: readonly KnowledgeQueryRecord[];
-  /**
-   * T9.1（Phase 9）—— 本轮 Agent 对工作台自配置工具的全部调用（按时间升序）。
-   * 缺省 = 本轮没开这个工具；空数组 = 开了但一次没调用（与 knowledgeQueries 同口径）。
-   */
-  readonly configToolCalls?: readonly ConfigToolCallRecord[];
-  /**
-   * 设计文档 §3.1 —— Reviewer 对本次尝试的审查结论（T7.2；未审查过时缺省）。
-   *
-   * 只保留**最后一次**审查：同一条 Run 反复审查时后者覆盖前者。历史结论不留档，
-   * 因为一条已结束的 Run 是不变的事实，对同一份不变事实的多次审查里，只有最新
-   * 那次代表当前判断；留一串会让用户去猜"以哪条为准"。
-   */
-  readonly review?: ReviewRecord;
-  /** 设计文档 §6.4 —— raw_log_path 原始日志文件路径（保留但不进主界面）。 */
-  readonly rawLogPath: string;
-  /**
-   * T9.4b —— 本轮实际下发的推理强度档。
-   * 未传记哨兵 `unset`（界面译为「未设置」），不要事后猜 CLI 默认。
-   * 旧记录缺字段 = 本单之前的 Run，界面按未设置展示。
-   */
-  readonly reasoningEffort?: string;
-}

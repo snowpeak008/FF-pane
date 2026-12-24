@@ -111,11 +111,6 @@ export function teamFileSlug(title: string, windowId: string): string {
   return `${slug}-${short}`;
 }
 
-export function threadFileName(date: Date, title: string, windowId: string): string {
-  const { day } = localParts(date);
-  return `${day}-${teamFileSlug(title, windowId)}.md`;
-}
-
 export function formatThreadBlock(record: ThreadRecord, date: Date): string {
   const { clock } = localParts(date);
   const fromRole = WORKBENCH_ROLE_LABEL[record.from.role];

@@ -3,7 +3,6 @@
  * 注入映射表在 @ff-pane/core 的 provider-injection；本文件只声明字段 / 探测 / 可选项。
  */
 
-import { createLiteralGuard } from "./common.js";
 import {
   ANTHROPIC_OFFICIAL_BASE_URL,
   DEEPSEEK_ANTHROPIC_BASE_URL,
@@ -25,17 +24,11 @@ export const PROVIDER_TEMPLATE_CLIS = [
 /** 模板适用 CLI。 */
 export type ProviderTemplateCli = (typeof PROVIDER_TEMPLATE_CLIS)[number];
 
-/** ProviderTemplateCli 运行时守卫。 */
-export const isProviderTemplateCli = createLiteralGuard(PROVIDER_TEMPLATE_CLIS);
-
 /** HTTP 探测风格（按模板声明分发，不再按旧 type switch）。 */
 export const PROVIDER_PROBE_KINDS = ["anthropic", "openai", "none"] as const;
 
 /** 探测风格。 */
 export type ProviderProbeKind = (typeof PROVIDER_PROBE_KINDS)[number];
-
-/** ProviderProbeKind 运行时守卫。 */
-export const isProviderProbeKind = createLiteralGuard(PROVIDER_PROBE_KINDS);
 
 /** 字段在表单中的出现要求。 */
 export type ProviderFieldRequirement = "required" | "optional" | "hidden";
@@ -75,9 +68,6 @@ export interface ProviderTemplateDefinition {
 
 /** Anthropic 兼容中转的认证头风格。 */
 export const ANTHROPIC_AUTH_STYLES = ["auth_token", "api_key"] as const;
-export type AnthropicAuthStyle = (typeof ANTHROPIC_AUTH_STYLES)[number];
-export const isAnthropicAuthStyle = createLiteralGuard(ANTHROPIC_AUTH_STYLES);
-
 /**
  * Codex 现行只认 responses；缺省不写 wire_api（与旧流程一致）。
  * 不再提供 chat 可选项（现行 Codex 反序列化会直接报错）。
@@ -165,15 +155,6 @@ export function getProviderTemplate(templateId: string): ProviderTemplateDefinit
     return undefined;
   }
   return TEMPLATE_BY_ID.get(templateId as ProviderTemplateId);
-}
-
-/** 取模板；未知则抛。 */
-export function requireProviderTemplate(templateId: string): ProviderTemplateDefinition {
-  const template = getProviderTemplate(templateId);
-  if (template === undefined) {
-    throw new Error(`未知的 Provider 模板：${templateId}`);
-  }
-  return template;
 }
 
 /** 模板声明的探测方式。 */

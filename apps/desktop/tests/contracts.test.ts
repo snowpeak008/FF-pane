@@ -39,27 +39,13 @@ describe("IPC 通道契约", () => {
     }
   });
 
-  it("T8.4 自定义角色 CRUD 四通道已登记到运行时清单（preload 据此放行）", () => {
-    for (const channel of ["roles:list", "roles:create", "roles:update", "roles:remove"]) {
-      expect(INVOKE_CHANNELS, `缺通道：${channel}`).toContain(channel);
-    }
-  });
-
   it("T8.7 记忆混合检索通道已登记到运行时清单（preload 据此放行）", () => {
     expect(INVOKE_CHANNELS).toContain("memory:search");
-  });
-
-  it("T9.1 配置草案裁决通道已登记到运行时清单（preload 据此放行）", () => {
-    expect(INVOKE_CHANNELS).toContain("session:respond-config-draft");
   });
 
   it("T9.2 cli_login 登录态探测与本地模型枚举通道已登记到运行时清单", () => {
     expect(INVOKE_CHANNELS).toContain("providers:probe-cli-login");
     expect(INVOKE_CHANNELS).toContain("providers:list-local-models");
-  });
-
-  it("T9.4b 推理强度档通道已登记到运行时清单", () => {
-    expect(INVOKE_CHANNELS).toContain("runtimes:reasoning-effort-levels");
   });
 
   it("技能通道已登记到运行时清单；旧的生图设置通道已去掉（T11.9）", () => {

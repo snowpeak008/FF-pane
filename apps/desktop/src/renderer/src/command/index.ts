@@ -40,7 +40,6 @@ export {
   type CommandDescriptor,
   type CommandGroup,
   commandShortcutDisplay,
-  commandsInGroup,
   type NavigationTarget,
 } from "./commands";
 export { CommandPaletteContext, type CommandPaletteContextValue } from "./context";
@@ -61,12 +60,7 @@ export {
   isCommandId,
   shortcutActionKey,
 } from "./ids";
-export {
-  filterBySearch,
-  type SearchableFields,
-  scoreField,
-  scoreSearchMatch,
-} from "./search";
+export { filterBySearch, type SearchableFields, scoreField, scoreSearchMatch } from "./search";
 export {
   chordId,
   chordIdFromEvent,

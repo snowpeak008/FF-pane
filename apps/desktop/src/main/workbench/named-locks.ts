@@ -4,7 +4,6 @@
  * 窗口终端退出或被关闭时放掉它持有的锁并退出排队，下一个排队的窗口拿到锁后由调用方提醒。
  */
 
-export const LOCK_NAME_MAX = 64;
 const LOCK_NAME = /^[\p{L}\p{N}._-]{1,64}$/u;
 
 export interface LockEntry {

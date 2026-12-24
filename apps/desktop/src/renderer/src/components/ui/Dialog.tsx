@@ -12,9 +12,6 @@ import { type DialogContentVariantProps, dialogContentVariants } from "./dialog.
  * 禁止嵌套对话框；能内联完成的编辑不要塞进对话框；不允许无标题的对话框。
  */
 export const Dialog = DialogPrimitive.Root;
-export const DialogTrigger = DialogPrimitive.Trigger;
-export const DialogClose = DialogPrimitive.Close;
-
 export type DialogContentProps = ComponentPropsWithRef<typeof DialogPrimitive.Content> &
   DialogContentVariantProps & {
     /** 右上角关闭按钮；确认类对话框关掉它，好让初始焦点落在"取消"上。 */
