@@ -441,10 +441,13 @@ test("任务清单是独立界面：编号能复制、按状态分组、筛选�
     await expect(board).toBeVisible();
     await expect(page.getByTestId("canvas-card")).toHaveCount(0);
     await expect(page.getByTestId("task-open-count")).toHaveText("Open: 4");
-    await expect(page.getByTestId("task-group-doing")).toHaveAttribute("data-count", "1");
+    // 卡住的留在开发中，标题前挂「卡住」标记，不单独一组（2026-12-23）。老账本里的 blocked 也这样读。
+    await expect(page.getByTestId("task-group-doing")).toHaveAttribute("data-count", "2");
     await expect(page.getByTestId("task-group-doing")).toContainText("Worker 1");
     await expect(page.getByTestId("task-group-doing")).toContainText("half way");
-    await expect(page.getByTestId("task-group-stuck")).toContainText("Task t-blocked");
+    await expect(page.getByTestId("task-group-doing")).toContainText("Task t-blocked");
+    await expect(page.getByTestId("task-group-stuck")).toHaveCount(0);
+    await expect(page.getByTestId("task-blocked")).toHaveCount(1);
     // 子任务挂在同组的父任务下面。
     const todoItems = page.getByTestId("task-group-todo").getByTestId("task-item");
     await expect(todoItems.nth(0)).toHaveAttribute("data-task-id", "t-todo");
@@ -467,7 +470,8 @@ test("任务清单是独立界面：编号能复制、按状态分组、筛选�
     await expect(blocked.getByTestId("task-age")).toHaveText("No update · 3 d ago");
     await expect(todoItems.nth(0).getByTestId("task-age")).toHaveText("just now");
     // 状态写中文名（这里是英文界面）。
-    await expect(blocked.getByTestId("task-status")).toHaveText("Stuck");
+    await expect(blocked.getByTestId("task-status")).toHaveText("In development");
+    await expect(blocked.getByTestId("task-blocked")).toHaveText("Blocked");
     // 点一行在右边看详情：任务说明、验收、完整执行情况、记录（新的在前）。Esc 先关详情。
     const doingRow = page.getByTestId("task-item").and(page.locator('[data-task-id="t-doing"]'));
     await doingRow.getByTestId("task-title").click();
@@ -479,7 +483,7 @@ test("任务清单是独立界面：编号能复制、按状态分组、筛选�
     const events = detail.getByTestId("task-detail-event");
     await expect(events).toHaveCount(2);
     await expect(events.nth(0)).toContainText("assigned to Worker 1");
-    await expect(events.nth(0)).toContainText("To do → In progress");
+    await expect(events.nth(0)).toContainText("To do → In development");
     await page.keyboard.press("Escape");
     await expect(detail).toHaveCount(0);
     await expect(board).toBeVisible();
@@ -507,7 +511,8 @@ test("任务清单是独立界面：编号能复制、按状态分组、筛选�
       ledgerTask("t-new", "todo", { updatedAt: now + 2000 }),
     ]);
     await expect(page.getByTestId("task-group-review")).toContainText("Task t-doing");
-    await expect(page.getByTestId("task-group-doing")).toHaveCount(0);
+    await expect(page.getByTestId("task-group-doing")).toHaveAttribute("data-count", "1");
+    await expect(page.getByTestId("task-group-doing")).toContainText("Task t-blocked");
     await expect(page.getByTestId("task-group-todo")).toHaveAttribute("data-count", "3");
     await expect(
       page.getByTestId("task-group-todo").getByTestId("task-item").first(),

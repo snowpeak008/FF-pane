@@ -81,6 +81,8 @@ CI 上 e2e 失败的重跑一次（`playwright.config.ts`），重跑才过的�
 | `workbench-mcp.spec.ts`「重启后子窗口仍被封顶，续接管理者可以再开窗口」 | **软件的 bug，2.10.14 加输入框时带进来的。** 窗口窄时，输入框里的灰色提示文字折成两行，`Composer.tsx` 按 `scrollHeight` 算高度，把它也算进去，输入框从 33 像素变成 53，向上盖住「续接上次对话」「重新开始」的下半截，按正中间点不到 | 提示文字不折行，放不下就省略（`::placeholder` 加 `white-space: nowrap`、`overflow: hidden`、`text-overflow: ellipsis`） |
 | `workbench-cli.spec.ts`「Codex 由 notify 报出会话编号」「T10.15b 同目录三个 Codex」 | **测试过时。** 71189b4（2.10.9）起，没有 rollout 文件的编号不认（防 0.179 起标题的临时对话）；假 Codex 只报编号、不写 rollout | 假 Codex 报编号前先写 `CODEX_HOME/sessions/年/月/日/rollout-<时间>-<编号>.jsonl` |
 
+第 4 条是推送 2.10.19 后 GitHub 又红才查到的：`canvas-library.spec.ts`「任务清单是独立界面」，本机因为会改剪贴板跳过了。**测试过时**：a7c23f3（2.10.13）起卡住的任务留在「开发中」组、挂标记，测试还按单独一组查。改测试，软件不动。以后这两条剪贴板测试在本机用假剪贴板跑（`test-results/scratch/e2e-debug/make-clip.cjs`），不再跳过。
+
 中文界面按量出来的字宽推算：停着的窗口窄于约 400 像素、运行中的窄于约 345 像素时会折行。运行中折行会盖住终端最下面约一行。
 
 两处改法都在临时副本里验证过（`test-results/scratch/e2e-debug/`），3 条全过。Tony 当天说开工，2.10.19 改好：`workbench-cli`、`workbench-mcp` 两个文件 19 条全过，单测 2734 通过（第一遍 `remote-recipes.test.ts`「超时结束整个进程树」超时一次，再跑三遍都过）。
