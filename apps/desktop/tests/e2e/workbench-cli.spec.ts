@@ -41,7 +41,8 @@ function writeFakeCli(dir: string, name: "claude" | "codex", envKey: string): vo
       "  try { body = Buffer.from(require('node:fs').readFileSync(argv[setAt + 1], 'utf8')).toString('base64'); } catch {}",
       "  process.stdout.write(tag + '_SETTINGS_B64=' + body + '\\n');",
       "}",
-      // 和真 Codex 一样：做完一轮后调用 notify，事件 JSON 里带 thread-id（会话编号）。
+      // 和真 Codex 一样：先写对话记录（rollout），做完一轮后调用 notify，事件 JSON 里带 thread-id（会话编号）。
+      // 没有 rollout 的编号会被当成起标题的临时对话，不认。
       "if (tag === 'FAKE_CODEX') {",
       "  const at = argv.findIndex((a) => a.startsWith('notify=['));",
       "  if (at >= 0) {",
@@ -49,6 +50,14 @@ function writeFakeCli(dir: string, name: "claude" | "codex", envKey: string): vo
       "    const hex = Date.now().toString(16).padStart(12, '0');",
       "    const rand = require('node:crypto').randomBytes(10).toString('hex');",
       "    const id = hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-7' + rand.slice(0, 3) + '-8' + rand.slice(3, 6) + '-' + rand.slice(6, 18);",
+      "    const { mkdirSync, writeFileSync } = require('node:fs');",
+      "    const { join } = require('node:path');",
+      "    const now = new Date(), two = (n) => String(n).padStart(2, '0');",
+      "    const day = [String(now.getFullYear()), two(now.getMonth() + 1), two(now.getDate())];",
+      "    const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join('-');",
+      "    const sessions = join(process.env.CODEX_HOME, 'sessions', ...day);",
+      "    mkdirSync(sessions, { recursive: true });",
+      "    writeFileSync(join(sessions, 'rollout-' + day.join('-') + 'T' + time + '-' + id + '.jsonl'), '');",
       "    const payload = JSON.stringify({ type: 'agent-turn-complete', 'thread-id': id, 'turn-id': id });",
       "    require('node:child_process').spawnSync(notify[0], [...notify.slice(1), payload], { stdio: 'ignore' });",
       "  }",

@@ -71,3 +71,18 @@ CI 上 e2e 失败的重跑一次（`playwright.config.ts`），重跑才过的�
 2026-12-16 本机（装了 Claude 沙盒）跑完整 Windows e2e：105 条全过。
 
 另外加的：Linux 上启动时日志记一行 `[secrets] safeStorage available=… backend=…`（用户的 Linux 机器上钥匙串没起来时也看得出来）；CI 上 e2e 把应用日志留进测试输出目录，失败时随报告上传。
+
+## 2026-12-25：2.10.18 推送后 e2e 又红（2.10.19 已改）
+
+推送 45bf4e6 后，GitHub 上 e2e 的 Windows、Linux 都失败。那边的日志没看（要登录），改在本机隐藏桌面上跑：94 条里 89 条通过、2 条跳过、3 条失败，重跑一次还是失败。另有 2 处会改剪贴板的没跑（`terminal-clipboard.spec.ts`，`canvas-library.spec.ts` 里任务清单那条）。本机这 3 条是不是就是 GitHub 上失败的全部，要改完推送后看那边的结果。
+
+| 失败的测试 | 原因 | 改法 |
+|---|---|---|
+| `workbench-mcp.spec.ts`「重启后子窗口仍被封顶，续接管理者可以再开窗口」 | **软件的 bug，2.10.14 加输入框时带进来的。** 窗口窄时，输入框里的灰色提示文字折成两行，`Composer.tsx` 按 `scrollHeight` 算高度，把它也算进去，输入框从 33 像素变成 53，向上盖住「续接上次对话」「重新开始」的下半截，按正中间点不到 | 提示文字不折行，放不下就省略（`::placeholder` 加 `white-space: nowrap`、`overflow: hidden`、`text-overflow: ellipsis`） |
+| `workbench-cli.spec.ts`「Codex 由 notify 报出会话编号」「T10.15b 同目录三个 Codex」 | **测试过时。** 71189b4（2.10.9）起，没有 rollout 文件的编号不认（防 0.179 起标题的临时对话）；假 Codex 只报编号、不写 rollout | 假 Codex 报编号前先写 `CODEX_HOME/sessions/年/月/日/rollout-<时间>-<编号>.jsonl` |
+
+中文界面按量出来的字宽推算：停着的窗口窄于约 400 像素、运行中的窄于约 345 像素时会折行。运行中折行会盖住终端最下面约一行。
+
+两处改法都在临时副本里验证过（`test-results/scratch/e2e-debug/`），3 条全过。Tony 当天说开工，2.10.19 改好：`workbench-cli`、`workbench-mcp` 两个文件 19 条全过，单测 2734 通过（第一遍 `remote-recipes.test.ts`「超时结束整个进程树」超时一次，再跑三遍都过）。
+
+崩溃 dump 14 份：6 份是 Playwright 调试器那种（`electron.exe +0x3cf0fa3`），1 份是故意弄崩界面的那条，7 份在 `NvMemMapStoragex.dll +0x5a7d1`（看过的一份是显卡进程，栈上有 NVIDIA 驱动）。最后这种以前没记过，对应的测试都通过；正式版的崩溃目录和近 14 天系统日志里没有。可能和隐藏桌面有关，没验证。

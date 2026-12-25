@@ -353,7 +353,8 @@ export function Composer({ id, channel }: ComposerProps): ReactElement {
               channel.multiline ? "composer.placeholder" : "composer.placeholderSingle",
             )}
             data-testid="composer-input"
-            className="min-h-6 flex-1 resize-none bg-transparent py-0.5 text-sm text-fg outline-none placeholder:text-fg-subtle"
+            // 提示文字不折行：窗口窄时折成两行会把框撑高，盖住上面的「续接上次对话」。
+            className="min-h-6 flex-1 resize-none bg-transparent py-0.5 text-sm text-fg outline-none placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap placeholder:text-fg-subtle"
             onChange={(event) => {
               setDraft(id, { text: event.target.value });
               setHistoryIndex(null);
